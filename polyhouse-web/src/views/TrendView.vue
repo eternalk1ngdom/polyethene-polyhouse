@@ -654,12 +654,10 @@ watch(
 }
 .cover-sub {
   margin: 0;
-  color: #2e4c61;
-  font-family: Georgia, 'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif;
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 1.45;
-  letter-spacing: 0.08em;
+  color: #486274;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
 }
 .cover-watermark {
@@ -978,8 +976,7 @@ select:focus-visible {
     gap: 2px 10px;
   }
   .cover-sub {
-    font-size: 13.5px;
-    letter-spacing: 0.05em;
+    font-size: 12px;
   }
   .cover-watermark {
     right: 14px;
