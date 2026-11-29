@@ -654,12 +654,12 @@ watch(
 }
 .cover-sub {
   margin: 0;
-  color: #2c4a60;
-  font-family: 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', system-ui, sans-serif;
-  font-size: 14px;
-  font-weight: 600;
+  color: #2e4c61;
+  font-family: Georgia, 'Kaiti SC', 'STKaiti', 'KaiTi', 'Noto Serif SC', serif;
+  font-size: 15px;
+  font-weight: 400;
   line-height: 1.45;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
 }
 .cover-watermark {
@@ -978,8 +978,8 @@ select:focus-visible {
     gap: 2px 10px;
   }
   .cover-sub {
-    font-size: 13px;
-    letter-spacing: 0.04em;
+    font-size: 13.5px;
+    letter-spacing: 0.05em;
   }
   .cover-watermark {
     right: 14px;
