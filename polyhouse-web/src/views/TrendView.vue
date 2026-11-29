@@ -654,14 +654,13 @@ watch(
 }
 .cover-sub {
   margin: 0;
-  color: #486274;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'Songti SC', Georgia, serif;
+  color: #2c4a60;
+  font-family: 'PingFang SC', 'Microsoft YaHei UI', 'Hiragino Sans GB', system-ui, sans-serif;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.45;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
 }
 .cover-watermark {
   position: absolute;
@@ -980,7 +979,7 @@ select:focus-visible {
   }
   .cover-sub {
     font-size: 13px;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
   }
   .cover-watermark {
     right: 14px;
