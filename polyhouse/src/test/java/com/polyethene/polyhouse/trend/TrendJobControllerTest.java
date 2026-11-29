@@ -50,6 +50,7 @@ class TrendJobControllerTest {
         if (role == UserRoleEnum.OWNER) {
             scheduleResult.andExpect(header().string("Cache-Control", "no-store"))
                     .andExpect(jsonPath("$.data.todayStatus").value("WAITING_WINDOW"))
+                    .andExpect(jsonPath("$.data.catchUpToday").value(false))
                     .andExpect(jsonPath("$.data.recentJobs[0].trigger").value("MANUAL"));
             pauseResult.andExpect(header().string("Cache-Control", "no-store"))
                     .andExpect(jsonPath("$.data.todayStatus").value("PAUSED"))

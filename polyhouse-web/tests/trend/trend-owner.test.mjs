@@ -45,6 +45,7 @@ function makeSchedule(patch = {}) {
     jobsEnabled: true,
     scheduleEnabled: true,
     schedulePaused: false,
+    catchUpToday: false,
     briefingAutoEnabled: true,
     aiReady: true,
     dailyTime: '06:30',
@@ -371,7 +372,12 @@ test('useTrendOwner 任务从运行中变为结束后自动联动刷新自动采
   const owner = scope.run(() => useTrendOwner())
   await flushMicrotasks()
 
-  const runningJob = makeJob({ state: 'RUNNING', phase: 'ANALYZING', completedAt: null, reportId: null })
+  const runningJob = makeJob({
+    state: 'RUNNING',
+    phase: 'ANALYZING',
+    completedAt: null,
+    reportId: null,
+  })
   state.handlers.submitTrendJob = async () => ({ accepted: true, replayed: false, job: runningJob })
   await owner.submit()
   assert.equal(owner.active.value, true)

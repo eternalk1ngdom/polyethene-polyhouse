@@ -135,7 +135,9 @@
 
 后台每30秒检查数据库UTC换算的北京时间。06:30～06:39:59最多受理一次；默认07:15～07:24:59最多补偿一次，日期/尝试唯一且和任务占槽同事务。忙时不排第二批，可在窗口内稍后再检查；已有当期公开日报或本次已受理事实则跳过。手动和自动共用原单槽、代数、冷却、容量、运行上限、费用及原子发布。
 
-补偿必须同时满足：首次明确FAILED且仍处COLLECTING、无公开日报、没有活动任务、全局无RESERVED/UNKNOWN费用。进入ANALYZING/PUBLISHING、已发布、过期中断都不补偿；不会自动重发结果不明的收费请求。错过首次窗口且没有首次事实，不会借补偿窗口做“首次补采”，更不会伪造旧期。采集期号仍由实际采集开始时间决定，自动不覆盖当日已有内容，屋主明确手动更新仍可生成新版。
+补偿必须同时满足：首次明确FAILED且仍处COLLECTING、无公开日报、没有活动任务、全局无RESERVED/UNKNOWN费用。进入ANALYZING/PUBLISHING、已发布、过期中断都不补偿；不会自动重发结果不明的收费请求。默认（`POLYHOUSE_TREND_SCHEDULE_CATCH_UP_TODAY=false`）错过首次窗口且没有首次事实，不会借补偿窗口做“首次补采”，更不会伪造旧期。
+
+本机长期按需使用时，可显式设置 `POLYHOUSE_TREND_SCHEDULE_CATCH_UP_TODAY=true`（对应 `polyhouse.trend.schedule.catch-up-today`，默认严格 `false`，云端继续保持 `false`）：仅在总闸 `POLYHOUSE_TREND_SCHEDULE_ENABLED=true` 且北京时间已达或超过 `dailyTime` 时生效，若当天尚无公开日报、当天无自动尝试记录（`attempt=0`）、未按急停开关、无活动任务且不在 60 秒冷却内，应用启动后 30 秒内即可自动补采一次当日首次日报（成功后按独立开关顺路生成 7 日风口简报）；同日绝不重复受理，失败补偿与 10 元硬闸门规则不变。采集期号仍由实际采集开始时间决定，自动不覆盖当日已有内容，屋主明确手动更新仍可生成新版。
 
 系统任务不存JWT或用户ID，每次调用/发布前复核配置及受理映射。未启用定时的节点不领取系统队列，避免误中断其他合格节点的任务；所有节点停用后，未领取任务仍由原30分钟期限回收，运行中执行权也需通过配置校验。手动仍按最新屋主/凭据版本校验。打开配置及重启可能受理新任务或继续已受理任务，真实小样本联调先保持定时关闭。仅验证运行中线程及可控数据库时间，未等待真实06:30或部署云端。G3d已补本地[Render外部预热/限时保活](trend-render-wake.md)，只探测匿名应用就绪，不调用生成接口；默认关闭、尚未远端启用，不能替代实际云端保障验收。
 
@@ -149,6 +151,7 @@
 | --- | --- | --- | --- | --- |
 | Render（后端） | `POLYHOUSE_TREND_SCHEDULE_ENABLED` | `true` | `false` | 开启/关闭每日自动日报受理与补偿（需先完成 `014` 迁移） |
 | Render（后端） | `POLYHOUSE_TREND_DAILY_TIME` | `06:30` | `06:30` | 每日采集时间（北京时间 `HH:mm`，可按需调整） |
+| Render / 本机（后端） | `POLYHOUSE_TREND_SCHEDULE_CATCH_UP_TODAY` | 云端保持 `false`；本机按需 `true` | `false` | 过点自动补采当日首次采集（默认严格关闭，同日仍绝不重复受理） |
 | Render（后端） | `POLYHOUSE_TREND_BRIEFING_AUTO_ENABLED` | `true` | `false` | 每日自动日报成功后顺路刷新 7 日风口简报（需先完成 `015` 迁移且 AI 就绪） |
 | GitHub Variables | `TREND_WAKE_ENABLED` | `true` | `false` | 启用/停用 `.github/workflows/trend-wake.yml` 在窗口内唤醒 Render 免费实例 |
 | GitHub Variables | `TREND_WAKE_BASE_URL` | 生产后端根地址 | 保持或清空 | 仅探测匿名只读 `/api/trend/readiness`，不携带任何凭据或触发生成 |

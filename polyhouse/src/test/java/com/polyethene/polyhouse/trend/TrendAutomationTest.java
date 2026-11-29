@@ -10,6 +10,7 @@ import com.polyethene.polyhouse.mapper.TrendScheduleMapper;
 import com.polyethene.polyhouse.model.entity.TrendBriefingRecord;
 import com.polyethene.polyhouse.model.entity.TrendCollection;
 import com.polyethene.polyhouse.model.entity.TrendJobRecord;
+import com.polyethene.polyhouse.model.entity.TrendJobSlot;
 import com.polyethene.polyhouse.model.entity.TrendScheduleRecord;
 import com.polyethene.polyhouse.model.vo.TrendBriefingContentVO;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
@@ -192,6 +194,7 @@ class TrendAutomationTest {
     void derivesTodayScheduleStatusDeterministically(
             String scenario,
             boolean scheduleEnabled,
+            boolean catchUpToday,
             LocalDateTime utcNow,
             boolean todayPublished,
             List<TrendScheduleRecord> attempts,
@@ -214,13 +217,14 @@ class TrendAutomationTest {
                 new TrendJobProperties(true),
                 new TrendAiProperties(false, "", "deepseek-flash", BigDecimal.valueOf(2), BigDecimal.valueOf(8), 10_000_000L, false, "low"),
                 txManager,
-                new TrendScheduleProperties(scheduleEnabled, "06:30", 45),
+                new TrendScheduleProperties(scheduleEnabled, "06:30", 45, catchUpToday),
                 scheduleMapper,
                 new TrendBriefingProperties(true));
 
         var status = store.scheduleStatus();
         assertThat(status.todayDate()).isEqualTo(ANCHOR);
         assertThat(status.todayStatus()).isEqualTo(expectedStatus);
+        assertThat(status.catchUpToday()).isEqualTo(scheduleEnabled && catchUpToday);
         assertThat(status.briefingAutoEnabled()).isEqualTo(scheduleEnabled);
         assertThat(status.recentJobs()).hasSize(recentJobs.size());
         assertThat(status.recentJobs()).allSatisfy(item -> assertThat(item.summary()).isNull());
@@ -231,24 +235,177 @@ class TrendAutomationTest {
     }
 
     static Stream<Arguments> scheduleStatusCases() {
-        // 北京时间 06:00 = UTC 前一日 22:00；北京时间 07:00 = UTC 前一日 23:00；北京时间 08:00 = UTC 当日 00:00
+        // 北京时间 06:00 = UTC 前一日 22:00；北京时间 06:35 = UTC 前一日 22:35；北京时间 07:00 = UTC 前一日 23:00；北京时间 08:00 = UTC 当日 00:00；北京时间 14:30 = UTC 当日 06:30
         var bj0600 = LocalDateTime.of(2026, 11, 25, 22, 0);
+        var bj0635 = LocalDateTime.of(2026, 11, 25, 22, 35);
         var bj0700 = LocalDateTime.of(2026, 11, 25, 23, 0);
         var bj0800 = LocalDateTime.of(2026, 11, 26, 0, 0);
+        var bj1430 = LocalDateTime.of(2026, 11, 26, 6, 30);
         var attempt0 = new TrendScheduleRecord(ANCHOR, 0, JOB_ID, bj0600);
         var publishedAutoJob = jobRecord(null, "SUCCEEDED", "DONE", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
         var failedCollectingJob = jobRecord(null, "FAILED", "COLLECTING", null);
         var runningAutoJob = jobRecord(null, "RUNNING", "ANALYZING", null);
 
         return Stream.of(
-                Arguments.of("定时开关关闭时返回 DISABLED 且不读 014 表", false, bj0600, false, List.of(), List.of(), "DISABLED"),
-                Arguments.of("窗口前无尝试返回 WAITING_WINDOW", true, bj0600, false, List.of(), List.of(), "WAITING_WINDOW"),
-                Arguments.of("今日自动任务运行中返回 RUNNING", true, bj0600, false, List.of(attempt0), List.of(runningAutoJob), "RUNNING"),
-                Arguments.of("今日自动发布成功返回 PUBLISHED_AUTO", true, bj0700, true, List.of(attempt0), List.of(publishedAutoJob), "PUBLISHED_AUTO"),
-                Arguments.of("今日已由屋主手动发布返回 PUBLISHED_MANUAL", true, bj0700, true, List.of(), List.of(), "PUBLISHED_MANUAL"),
-                Arguments.of("首次采集失败且未过补偿窗口返回 RETRY_PENDING", true, bj0700, false, List.of(attempt0), List.of(failedCollectingJob), "RETRY_PENDING"),
-                Arguments.of("已过今日采集窗口且无尝试返回 MISSED_WINDOW", true, bj0800, false, List.of(), List.of(), "MISSED_WINDOW")
+                Arguments.of("定时开关关闭时返回 DISABLED 且不读 014 表", false, false, bj0600, false, List.of(), List.of(), "DISABLED"),
+                Arguments.of("定时总闸关闭但误开补采仍返回 DISABLED 且 catchUpToday 为 false", false, true, bj1430, false, List.of(), List.of(), "DISABLED"),
+                Arguments.of("窄窗口模式下窗口前无尝试返回 WAITING_WINDOW", true, false, bj0600, false, List.of(), List.of(), "WAITING_WINDOW"),
+                Arguments.of("今日自动任务运行中返回 RUNNING", true, false, bj0600, false, List.of(attempt0), List.of(runningAutoJob), "RUNNING"),
+                Arguments.of("今日自动发布成功返回 PUBLISHED_AUTO", true, true, bj0700, true, List.of(attempt0), List.of(publishedAutoJob), "PUBLISHED_AUTO"),
+                Arguments.of("今日已由屋主手动发布返回 PUBLISHED_MANUAL", true, true, bj1430, true, List.of(), List.of(), "PUBLISHED_MANUAL"),
+                Arguments.of("首次采集失败且未过补偿窗口返回 RETRY_PENDING", true, false, bj0700, false, List.of(attempt0), List.of(failedCollectingJob), "RETRY_PENDING"),
+                Arguments.of("窄窗口模式下已过今日采集窗口且无尝试返回 MISSED_WINDOW", true, false, bj0800, false, List.of(), List.of(), "MISSED_WINDOW"),
+                Arguments.of("补采模式下未达 dailyTime 返回 WAITING_WINDOW", true, true, bj0600, false, List.of(), List.of(), "WAITING_WINDOW"),
+                Arguments.of("补采模式下命中首次窗口内返回 WAITING_WINDOW", true, true, bj0635, false, List.of(), List.of(), "WAITING_WINDOW"),
+                Arguments.of("补采模式下过窄窗口无尝试无日报返回 CATCH_UP_PENDING（绝不误显 MISSED_WINDOW）", true, true, bj1430, false, List.of(), List.of(), "CATCH_UP_PENDING")
         );
+    }
+
+    @ParameterizedTest(name = "过点自动补采开关与防重/急停/补偿契约：{0}")
+    @MethodSource("catchUpScheduleDueCases")
+    void admitsScheduleDueAccordingToCatchUpSwitchAndSafetyGuards(
+            String scenario,
+            boolean catchUpToday,
+            LocalDateTime utcNow,
+            boolean paused,
+            boolean published,
+            boolean activeTaskRunning,
+            boolean withinCooldown,
+            TrendScheduleRecord firstAttempt,
+            TrendJobRecord firstJob,
+            TrendScheduleRecord retryAttempt,
+            boolean hasPendingFees,
+            Integer expectedAttempt) {
+        var jobMapper = mock(TrendJobMapper.class);
+        var scheduleMapper = mock(TrendScheduleMapper.class);
+        var owners = mock(TrendOwnerAuthorization.class);
+        var archive = mock(TrendArchiveService.class);
+        var txManager = mock(PlatformTransactionManager.class);
+        when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        when(jobMapper.now()).thenReturn(utcNow);
+        var activeId = activeTaskRunning ? "99999999-2222-4333-8444-555555555555" : null;
+        var lastAcceptedAt = withinCooldown ? utcNow.minusSeconds(30) : utcNow.minusSeconds(120);
+        when(jobMapper.lockSlot()).thenReturn(new TrendJobSlot(activeId, 5L, lastAcceptedAt));
+        if (activeTaskRunning) {
+            when(jobMapper.lockJob(activeId)).thenReturn(new TrendJobRecord(
+                    activeId, null, null, false, 5L, "RUNNING", "COLLECTING",
+                    utcNow.minusMinutes(1), utcNow.minusMinutes(1), null,
+                    utcNow.plusMinutes(2), utcNow.plusMinutes(29), null, null));
+        }
+        when(jobMapper.isSchedulePaused()).thenReturn(paused);
+        when(jobMapper.hasPendingFees()).thenReturn(hasPendingFees);
+        when(jobMapper.count()).thenReturn(10L);
+        when(jobMapper.insert(any())).thenReturn(1);
+        when(jobMapper.occupy(any(), eq(6L), eq(utcNow))).thenReturn(1);
+
+        when(scheduleMapper.published(ANCHOR)).thenReturn(published);
+        when(scheduleMapper.lockAttempt(ANCHOR, 0)).thenReturn(firstAttempt);
+        when(scheduleMapper.lockAttempt(ANCHOR, 1)).thenReturn(retryAttempt);
+        if (firstAttempt != null && firstJob != null) {
+            when(jobMapper.lockJob(firstAttempt.jobId())).thenReturn(firstJob);
+        }
+        when(scheduleMapper.insert(any())).thenReturn(1);
+
+        var store = new TrendJobStore(
+                jobMapper, owners, archive,
+                new TrendProperties(true, null),
+                new TrendJobProperties(true),
+                new TrendAiProperties(false, "", "deepseek-flash", BigDecimal.valueOf(2), BigDecimal.valueOf(8), 10_000_000L, false, "low"),
+                txManager,
+                new TrendScheduleProperties(true, "06:30", 45, catchUpToday),
+                scheduleMapper,
+                new TrendBriefingProperties(true));
+
+        var admitted = store.scheduleDue();
+        if (expectedAttempt == null) {
+            assertThat(admitted).isNull();
+            verify(jobMapper, never()).insert(any());
+            verify(scheduleMapper, never()).insert(any());
+        } else {
+            assertThat(admitted).isNotNull();
+            assertThat(admitted.actorId()).isNull();
+            assertThat(admitted.credentialVersion()).isNull();
+            var captor = ArgumentCaptor.forClass(TrendScheduleRecord.class);
+            verify(scheduleMapper).insert(captor.capture());
+            assertThat(captor.getValue().periodDate()).isEqualTo(ANCHOR);
+            assertThat(captor.getValue().attempt()).isEqualTo(expectedAttempt);
+            assertThat(captor.getValue().jobId()).isEqualTo(admitted.id());
+        }
+    }
+
+    static Stream<Arguments> catchUpScheduleDueCases() {
+        // ANCHOR = 2026-11-26（北京时间）
+        var bj0629 = LocalDateTime.of(2026, 11, 25, 22, 29);
+        var bj0630 = LocalDateTime.of(2026, 11, 25, 22, 30);
+        var bj0640 = LocalDateTime.of(2026, 11, 25, 22, 40);
+        var bj0718 = LocalDateTime.of(2026, 11, 25, 23, 18);
+        var bj0730 = LocalDateTime.of(2026, 11, 25, 23, 30);
+        var bj1430 = LocalDateTime.of(2026, 11, 26, 6, 30);
+        var bj2359 = LocalDateTime.of(2026, 11, 26, 15, 59);
+
+        var attempt0 = new TrendScheduleRecord(ANCHOR, 0, JOB_ID, bj0630);
+        var attempt1 = new TrendScheduleRecord(ANCHOR, 1, "22222222-2222-4333-8444-555555555555", bj0718);
+        var failedCollecting = jobRecord(null, "FAILED", "COLLECTING", null);
+        var failedAnalyzing = jobRecord(null, "FAILED", "ANALYZING", null);
+        var succeededJob = jobRecord(null, "SUCCEEDED", "DONE", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+
+        return Stream.of(
+                // 1. 默认关闭（catchUpToday=false）：100% 保持原 10 分钟窄窗口与补偿行为不变
+                Arguments.of("关闭补采-06:29 窗口前不受理", false, bj0629, false, false, false, false, null, null, null, false, null),
+                Arguments.of("关闭补采-06:30 首次窗口受理 attempt=0", false, bj0630, false, false, false, false, null, null, null, false, 0),
+                Arguments.of("关闭补采-06:40 错过窄窗口绝不补采", false, bj0640, false, false, false, false, null, null, null, false, null),
+                Arguments.of("关闭补采-07:18 补偿窗口但无首次尝试绝不补采", false, bj0718, false, false, false, false, null, null, null, false, null),
+                Arguments.of("关闭补采-07:18 首次 FAILED/COLLECTING 且无待核对费用允许补偿 attempt=1", false, bj0718, false, false, false, false, attempt0, failedCollecting, null, false, 1),
+                Arguments.of("关闭补采-14:30 下午窗口外绝不补采", false, bj1430, false, false, false, false, null, null, null, false, null),
+
+                // 2. 开启补采（catchUpToday=true）：达 dailyTime 后无日报无尝试可补采首次，同日绝不重采，防重/急停/冷却/补偿不变
+                Arguments.of("开启补采-06:29 未达 dailyTime 绝不提前受理", true, bj0629, false, false, false, false, null, null, null, false, null),
+                Arguments.of("开启补采-06:30 准点受理 attempt=0", true, bj0630, false, false, false, false, null, null, null, false, 0),
+                Arguments.of("开启补采-06:40 刚过窄窗口可补采 attempt=0", true, bj0640, false, false, false, false, null, null, null, false, 0),
+                Arguments.of("开启补采-07:18 恰逢补偿时段但无首次尝试应补采 attempt=0（不误拒）", true, bj0718, false, false, false, false, null, null, null, false, 0),
+                Arguments.of("开启补采-14:30 下午开机补采当日 attempt=0", true, bj1430, false, false, false, false, null, null, null, false, 0),
+                Arguments.of("开启补采-23:59 深夜开机补采当日 attempt=0", true, bj2359, false, false, false, false, null, null, null, false, 0),
+                Arguments.of("开启补采-14:30 当日已有首次成功记录绝不重复受理", true, bj1430, false, false, false, false, attempt0, succeededJob, null, false, null),
+                Arguments.of("开启补采-14:30 当日已有首次失败记录（过补偿窗）绝不无限重试", true, bj1430, false, false, false, false, attempt0, failedCollecting, null, false, null),
+                Arguments.of("开启补采-14:30 当日已有公开日报自动跳过", true, bj1430, false, true, false, false, null, null, null, false, null),
+                Arguments.of("开启补采-14:30 屋主已按急停开关拦截补采", true, bj1430, true, false, false, false, null, null, null, false, null),
+                Arguments.of("开启补采-14:30 存在未过期活动任务拦截补采", true, bj1430, false, false, true, false, null, null, null, false, null),
+                Arguments.of("开启补采-14:30 处于 60 秒冷却期内拦截补采", true, bj1430, false, false, false, true, null, null, null, false, null),
+                Arguments.of("开启补采-07:18 首次 FAILED/COLLECTING 且无待核对费用仍允许唯一补偿 attempt=1", true, bj0718, false, false, false, false, attempt0, failedCollecting, null, false, 1),
+                Arguments.of("开启补采-07:18 首次已进入 ANALYZING 拒绝自动补偿", true, bj0718, false, false, false, false, attempt0, failedAnalyzing, null, false, null),
+                Arguments.of("开启补采-07:18 存在待核对费用拒绝自动补偿", true, bj0718, false, false, false, false, attempt0, failedCollecting, null, true, null),
+                Arguments.of("开启补采-07:18 已完成补偿 attempt=1 绝不产生第三次", true, bj0718, false, false, false, false, attempt0, failedCollecting, attempt1, false, null),
+                Arguments.of("开启补采-07:30 首次失败但已过补偿窄窗口不再补跑", true, bj0730, false, false, false, false, attempt0, failedCollecting, null, false, null)
+        );
+    }
+
+    @Test
+    void catchUpRejectsAdmissionWhenClockCrossesMidnightWhileWaitingForSlot() {
+        var jobMapper = mock(TrendJobMapper.class);
+        var scheduleMapper = mock(TrendScheduleMapper.class);
+        var owners = mock(TrendOwnerAuthorization.class);
+        var archive = mock(TrendArchiveService.class);
+        var txManager = mock(PlatformTransactionManager.class);
+        when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        // 锁槽前北京时间 23:59:59，拿到槽锁后已跨入次日 00:00:01（未达次日 06:30）
+        when(jobMapper.now()).thenReturn(
+                LocalDateTime.of(2026, 11, 26, 15, 59, 59),
+                LocalDateTime.of(2026, 11, 26, 16, 0, 1));
+        when(jobMapper.lockSlot()).thenReturn(new TrendJobSlot(null, 5L, null));
+
+        var store = new TrendJobStore(
+                jobMapper, owners, archive,
+                new TrendProperties(true, null),
+                new TrendJobProperties(true),
+                new TrendAiProperties(false, "", "deepseek-flash", BigDecimal.valueOf(2), BigDecimal.valueOf(8), 10_000_000L, false, "low"),
+                txManager,
+                new TrendScheduleProperties(true, "06:30", 45, true),
+                scheduleMapper,
+                new TrendBriefingProperties(true));
+
+        assertThat(store.scheduleDue()).isNull();
+        verify(jobMapper, never()).insert(any());
+        verify(scheduleMapper, never()).insert(any());
     }
 
     @Test

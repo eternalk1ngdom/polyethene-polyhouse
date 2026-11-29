@@ -53,11 +53,13 @@ polyhouse:
     # 手动任务依赖增量表，开关独立于后面的每日调度。
     jobs:
       enabled: ${POLYHOUSE_TREND_JOBS_ENABLED:false}
-    # 自动受理独立关闭；时间固定按Asia/Shanghai解释，休眠时不补造历史日报。
+    # 自动受理独立关闭；时间固定按Asia/Shanghai解释，默认休眠时不补造历史日报。
     schedule:
       enabled: ${POLYHOUSE_TREND_SCHEDULE_ENABLED:false}
       daily-time: ${POLYHOUSE_TREND_DAILY_TIME:06:30}
       retry-delay-minutes: 45
+      # 过点自动补采当日默认严格关闭，仅建议本机按需显式开启；同日仍绝不重复受理。
+      catch-up-today: ${POLYHOUSE_TREND_SCHEDULE_CATCH_UP_TODAY:false}
     # 每日自动日报发布成功后顺路自动生成 7 日风口简报（独立开关，默认关闭；复用同指纹防重与 10 元共享月预算）。
     briefing:
       auto-enabled: ${POLYHOUSE_TREND_BRIEFING_AUTO_ENABLED:false}

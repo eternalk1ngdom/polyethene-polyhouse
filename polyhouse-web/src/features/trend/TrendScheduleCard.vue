@@ -32,6 +32,7 @@ const todayLabels: Record<
   DISABLED: { text: '自动采集未开启', tone: 'muted', pill: 'idle' },
   PAUSED: { text: '屋主已暂停', tone: 'warn', pill: 'warn' },
   WAITING_WINDOW: { text: '等待今日采集窗口', tone: 'info', pill: 'active' },
+  CATCH_UP_PENDING: { text: '等待今日补采', tone: 'info', pill: 'active' },
   RUNNING: { text: '今日自动采集进行中', tone: 'info', pill: 'active' },
   PUBLISHED_AUTO: { text: '今日已自动发布', tone: 'ok', pill: 'ready' },
   PUBLISHED_MANUAL: { text: '今日已有日报，自动跳过', tone: 'ok', pill: 'ready' },
@@ -76,7 +77,8 @@ function confirmToggle(): void {
           <span class="status-pill" :class="pillMeta.pill">{{ pillMeta.text }}</span>
         </div>
         <p class="subtitle">
-          后端定时受理与 GitHub Actions 唤醒共用单槽与 10 元月预算红线；服务端总闸开启时支持屋主紧急暂停。
+          后端定时受理与 GitHub Actions 唤醒共用单槽与 10
+          元月预算红线；服务端总闸开启时支持屋主紧急暂停。
         </p>
       </div>
       <div class="actions">
@@ -94,9 +96,9 @@ function confirmToggle(): void {
     </header>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-else-if="!status" class="empty" role="status">正在读取自动采集状态…</p>
+    <p v-if="!status && !error" class="empty" role="status">正在读取自动采集状态…</p>
 
-    <template v-else>
+    <template v-if="status">
       <div class="grid">
         <div class="metric">
           <span class="label">每日自动日报</span>
@@ -111,19 +113,19 @@ function confirmToggle(): void {
             "
           >
             {{
-              !status.scheduleEnabled
-                ? '未开启'
-                : status.schedulePaused
-                  ? '屋主已暂停'
-                  : '已开启'
+              !status.scheduleEnabled ? '未开启' : status.schedulePaused ? '屋主已暂停' : '已开启'
             }}
           </strong>
           <span class="hint">
-            <template v-if="!status.scheduleEnabled">
-              由服务端配置控制，防本地调试误扣费
-            </template>
+            <template v-if="!status.scheduleEnabled"> 由服务端配置控制，防本地调试误扣费 </template>
             <template v-else-if="status.schedulePaused">
               已人工急停，随时可恢复；不影响手动更新
+            </template>
+            <template v-else-if="status.catchUpToday">
+              北京时间 {{ status.dailyTime }} 起过点自动补采当日（补偿 +{{
+                status.retryDelayMinutes
+              }}
+              分钟）
             </template>
             <template v-else>
               北京时间 {{ status.dailyTime }}（补偿 +{{ status.retryDelayMinutes }} 分钟）
@@ -178,10 +180,18 @@ function confirmToggle(): void {
       :close-on-click-modal="false"
     >
       <p v-if="confirmAction === 'pause'" class="confirm-copy">
-        暂停后，系统将不再自动触发每日 GitHub 日报采集与 7 日风口简报生成；正在执行中的任务不受影响，已发布的日报仍可正常阅读，你也可以随时手动点「更新本期日报」或在此恢复自动采集。
+        暂停后，系统将不再自动触发每日 GitHub 日报采集与 7
+        日风口简报生成；正在执行中的任务不受影响，已发布的日报仍可正常阅读，你也可以随时手动点「更新本期日报」或在此恢复自动采集。
       </p>
       <p v-else-if="confirmAction === 'resume'" class="confirm-copy">
-        恢复后，系统将在后续北京时间 {{ status?.dailyTime ?? '06:30' }} 采集窗口自动恢复运行，不会补跑今天已经错过的采集窗口。
+        <template v-if="status?.catchUpToday">
+          恢复后，系统将按过点补采模式运行：若今日尚无公开日报且无自动尝试记录，将在 30
+          秒内自动补采一次今日日报。
+        </template>
+        <template v-else>
+          恢复后，系统将在后续北京时间
+          {{ status?.dailyTime ?? '06:30' }} 采集窗口自动恢复运行，不会补跑今天已经错过的采集窗口。
+        </template>
       </p>
       <template #footer>
         <div class="dialog-actions">

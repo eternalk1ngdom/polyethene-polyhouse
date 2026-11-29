@@ -82,9 +82,11 @@ public class TrendJobStore {
     }
 
     /**
-     * 数据库北京时间命中首次/补偿十分钟窗口才受理；多实例和重启共用单槽及日期唯一事实。
-     * 补偿只接受首次明确FAILED/COLLECTING且无任何待核对费用，不重放已进入AI的执行。
-     * @return 新受理任务，窗口外、忙、已有报告/尝试或不安全补偿时为空
+     * 数据库北京时间命中受理条件才受理；多实例和重启共用单槽及日期唯一事实。
+     * 默认（catchUpToday=false）仅在首次/补偿十分钟窄窗口受理；
+     * 开启 catchUpToday 后，只要已达或超过 dailyTime 且当日尚无公开日报与首次尝试记录即可补采当日首次任务，
+     * 同日绝不重复受理，失败补偿仍仅在原十分钟补偿窗口且首次明确 FAILED/COLLECTING、无待核对费用时执行。
+     * @return 新受理任务，窗口外、忙、已有报告/尝试、已暂停、冷却中或不安全补偿时为空
      */
     public TrendJobRecord scheduleDue() {
         if (!module.enabled() || !jobs.enabled() || !schedule.ready() || scheduled == null) return null;
@@ -92,31 +94,66 @@ public class TrendJobStore {
             var now = mapper.now();
             var local = now.toInstant(ZoneOffset.UTC).atZone(ZoneId.of("Asia/Shanghai"));
             int delta = local.getHour() * 60 + local.getMinute() - schedule.startMinute();
-            int attempt = delta >= 0 && delta < 10 ? 0
-                    : delta >= schedule.retryDelayMinutes() && delta < schedule.retryDelayMinutes() + 10 ? 1 : -1;
-            if (attempt < 0) return null;
+            boolean catchUp = schedule.catchUpToday();
+            int initialAttempt = resolveAttemptWindow(delta, catchUp);
+            if (initialAttempt < 0) return null;
             var slot = slot();
             var checkedNow = mapper.now();
             var checkedLocal = checkedNow.toInstant(ZoneOffset.UTC).atZone(ZoneId.of("Asia/Shanghai"));
             int checkedDelta = checkedLocal.getHour() * 60 + checkedLocal.getMinute() - schedule.startMinute();
-            int expectedStart = attempt == 0 ? 0 : schedule.retryDelayMinutes();
-            if (!local.toLocalDate().equals(checkedLocal.toLocalDate()) || checkedDelta < expectedStart || checkedDelta >= expectedStart + 10) return null;
+            if (!local.toLocalDate().equals(checkedLocal.toLocalDate())) return null;
+            if (!catchUp) {
+                int expectedStart = initialAttempt == 0 ? 0 : schedule.retryDelayMinutes();
+                if (checkedDelta < expectedStart || checkedDelta >= expectedStart + 10) return null;
+            } else if (checkedDelta < 0) {
+                return null;
+            }
             now = checkedNow;
             // 单槽所有读取与后续写入使用同一事务，等待超时会安全拒绝而不排外部请求。
             if (isSchedulePausedSafe()) return null;
             var day = local.toLocalDate();
-            if (recover(slot, now) != null || scheduled.lockAttempt(day, attempt) != null || scheduled.published(day)) return null;
+            if (recover(slot, now) != null || scheduled.published(day)) return null;
             if (slot.lastAcceptedAt() != null && now.isBefore(slot.lastAcceptedAt().plusSeconds(60))) return null;
-            if (attempt == 1) {
+            int attempt;
+            if (!catchUp) {
+                attempt = initialAttempt;
+                if (scheduled.lockAttempt(day, attempt) != null) return null;
+                if (attempt == 1 && !canCompensate(scheduled.lockAttempt(day, 0))) return null;
+            } else {
+                // 过点补采开启时先查首次尝试，避免开机时间刚好落在原补偿窗口时被误判成补偿而拒采。
                 var first = scheduled.lockAttempt(day, 0);
-                if (first == null || mapper.hasPendingFees()) return null;
-                var previous = mapper.lockJob(first.jobId());
-                if (previous == null || !"FAILED".equals(previous.state()) || !"COLLECTING".equals(previous.phase())) return null;
+                if (first == null) {
+                    attempt = 0;
+                } else if (inRetryWindow(checkedDelta) && scheduled.lockAttempt(day, 1) == null && canCompensate(first)) {
+                    attempt = 1;
+                } else {
+                    return null;
+                }
             }
             var job = admit(java.util.UUID.randomUUID().toString(), null, null, slot, now);
             if (scheduled.insert(new TrendScheduleRecord(day, attempt, job.id(), now)) != 1) throw conflict();
             return job;
         });
+    }
+
+    private int resolveAttemptWindow(int delta, boolean catchUp) {
+        if (catchUp) {
+            return delta >= 0 ? 0 : -1;
+        }
+        if (delta >= 0 && delta < 10) return 0;
+        if (inRetryWindow(delta)) return 1;
+        return -1;
+    }
+
+    private boolean inRetryWindow(int delta) {
+        return delta >= schedule.retryDelayMinutes() && delta < schedule.retryDelayMinutes() + 10;
+    }
+
+    /** 补偿仅接受首次明确 FAILED 且仍处 COLLECTING、全局无待核对费用，绝不重放已进入 AI 的执行。 */
+    private boolean canCompensate(TrendScheduleRecord first) {
+        if (first == null || mapper.hasPendingFees()) return false;
+        var previous = mapper.lockJob(first.jobId());
+        return previous != null && "FAILED".equals(previous.state()) && "COLLECTING".equals(previous.phase());
     }
 
     private TrendJobRecord admit(String id, Long actor, Long version, TrendJobSlot slot, LocalDateTime now) {
@@ -170,7 +207,8 @@ public class TrendJobStore {
                     todayStatus,
                     todayPublished,
                     recentJobs,
-                    schedulePaused);
+                    schedulePaused,
+                    scheduleEnabled && schedule.catchUpToday());
         });
     }
 
@@ -237,7 +275,10 @@ public class TrendJobStore {
         if (!todayScheduledJobs.isEmpty()) {
             return "FAILED";
         }
-        return nowMinute < startMinute + 10 ? "WAITING_WINDOW" : "MISSED_WINDOW";
+        if (nowMinute < startMinute + 10) {
+            return "WAITING_WINDOW";
+        }
+        return schedule.catchUpToday() ? "CATCH_UP_PENDING" : "MISSED_WINDOW";
     }
 
     private static TrendJobRecord findJob(List<TrendJobRecord> recent, String jobId) {

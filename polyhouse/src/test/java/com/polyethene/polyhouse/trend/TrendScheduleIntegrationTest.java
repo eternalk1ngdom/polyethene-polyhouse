@@ -221,8 +221,90 @@ class TrendScheduleIntegrationTest {
         assertThat(store.scheduleStatus().schedulePaused()).isFalse();
     }
 
+    @Test void catchUpModeAdmitsAfterDailyTimeTriggersScheduledBriefingPreventsSameDayDuplicateAndHonorsKillSwitch() throws Exception {
+        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) {
+            migrate(connection, "018_trend_schedule_pause.sql");
+        }
+        try {
+            // 北京时间 2026-11-16 14:30（UTC 06:30），已远超默认 06:30~06:39 窄窗口。
+            var afternoon = LocalDateTime.parse("2026-11-16T06:30:00");
+            now.set(afternoon);
+
+            // 1. 默认关闭补采（catchUpToday=false）：100% 保持原窄窗口拒绝，状态显示 MISSED_WINDOW。
+            assertThat(store.scheduleDue()).isNull();
+            var narrowStatus = store.scheduleStatus();
+            assertThat(narrowStatus.catchUpToday()).isFalse();
+            assertThat(narrowStatus.todayStatus()).isEqualTo("MISSED_WINDOW");
+
+            // 2. 开启补采与顺路 7 日简报：未受理前显示 CATCH_UP_PENDING（绝不误显 MISSED_WINDOW），
+            //    启动真实定时线程与执行器后自动受理、发布日报并顺路触发 7 日风口简报。
+            var catchUpSettings = new TrendScheduleProperties(true, null, null, true);
+            var catchUpStore = service(catchUpSettings, new TrendBriefingProperties(true));
+            var beforeRunStatus = catchUpStore.scheduleStatus();
+            assertThat(beforeRunStatus.catchUpToday()).isTrue();
+            assertThat(beforeRunStatus.todayStatus()).isEqualTo("CATCH_UP_PENDING");
+
+            var source = mock(GithubTrendClient.class);
+            when(source.collect(any(Runnable.class), anySet())).thenAnswer(invocation -> {
+                ((Runnable) invocation.getArgument(0)).run();
+                return TrendAiFixture.collection();
+            });
+            var gateway = mock(DeepSeekGateway.class);
+            when(gateway.complete(any())).thenReturn(TrendAiFixture.reply(TrendAiFixture.content(), 100, 20));
+            var ai = new TrendAiService(
+                    new TrendAiLedger(aiMapper, TrendAiFixture.settings(), Clock.fixed(TrendAiFixture.NOW, ZoneOffset.UTC), manager),
+                    gateway, new TrendInsightCodec(TrendFixture.json()), TrendAiFixture.settings(),
+                    new TrendProperties(true, null), Clock.fixed(TrendAiFixture.NOW, ZoneOffset.UTC));
+            var briefings = mock(TrendBriefingService.class);
+            when(briefings.generateForScheduled(LocalDate.of(2026, 11, 16))).thenReturn("GENERATED");
+            var runner = new TrendJobRunner(catchUpStore, source, ai, mock(TrendReportService.class), briefings,
+                    new TrendProperties(true, null), new TrendJobProperties(true), new TrendBriefingProperties(true));
+            var daily = new TrendDailyScheduler(catchUpStore, runner,
+                    new TrendProperties(true, null), new TrendJobProperties(true), catchUpSettings);
+            try {
+                runner.start();
+                daily.start();
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(8)).untilAsserted(() -> {
+                    assertThat(reports.latestHeader()).isNotNull();
+                    assertThat(catchUpStore.scheduleStatus().todayStatus()).isEqualTo("PUBLISHED_AUTO");
+                    verify(briefings, times(1)).generateForScheduled(LocalDate.of(2026, 11, 16));
+                });
+            } finally {
+                daily.close();
+                runner.close();
+            }
+
+            // 3. 模拟同日二次重启：推进到 16:00 并换新 Store 实例，绝不重复受理。
+            now.set(afternoon.plusHours(2));
+            var restarted = service(catchUpSettings, new TrendBriefingProperties(true));
+            assertThat(restarted.scheduleDue()).isNull();
+            assertThat(realJobs.count()).isEqualTo(1);
+
+            // 4. 次日 15:00 验证 018 人工急停仍可立即拦截补采，恢复后回归 CATCH_UP_PENDING 并可正常受理。
+            now.set(afternoon.plusDays(1).plusMinutes(30));
+            var paused = restarted.setSchedulePaused(true);
+            assertThat(paused.schedulePaused()).isTrue();
+            assertThat(paused.todayStatus()).isEqualTo("PAUSED");
+            assertThat(restarted.scheduleDue()).isNull();
+
+            var resumed = restarted.setSchedulePaused(false);
+            assertThat(resumed.schedulePaused()).isFalse();
+            assertThat(resumed.catchUpToday()).isTrue();
+            assertThat(resumed.todayStatus()).isEqualTo("CATCH_UP_PENDING");
+            var nextDayJob = restarted.scheduleDue();
+            assertThat(nextDayJob).isNotNull();
+            assertThat(scheduled.byJob(nextDayJob.id()).periodDate()).isEqualTo(LocalDate.of(2026, 11, 17));
+            assertThat(scheduled.byJob(nextDayJob.id()).attempt()).isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE tool_trend_job_slot DROP COLUMN schedule_paused");
+        }
+    }
+
     private TrendJobStore service(TrendScheduleProperties settings) {
-        return new TrendJobStore(jobs, owners, archive, new TrendProperties(true, null), new TrendJobProperties(true), TrendAiFixture.settings(), manager, settings, scheduled);
+        return service(settings, new TrendBriefingProperties(false));
+    }
+    private TrendJobStore service(TrendScheduleProperties settings, TrendBriefingProperties briefing) {
+        return new TrendJobStore(jobs, owners, archive, new TrendProperties(true, null), new TrendJobProperties(true), TrendAiFixture.settings(), manager, settings, scheduled, briefing);
     }
     private static void migrate(Connection connection, String file) {
         ScriptUtils.executeSqlScript(connection, new EncodedResource(new FileSystemResource("sql/" + file), StandardCharsets.UTF_8));

@@ -1,16 +1,5 @@
 import { apiRequest } from './index'
-import {
-  choice,
-  date,
-  id,
-  instant,
-  list,
-  object,
-  optional,
-  text,
-  truth,
-  whole,
-} from './trendCodec'
+import { choice, date, id, instant, list, object, optional, text, truth, whole } from './trendCodec'
 
 const jobStates = ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'INTERRUPTED'] as const
 const jobPhases = ['QUEUED', 'COLLECTING', 'ANALYZING', 'PUBLISHING', 'DONE'] as const
@@ -18,6 +7,7 @@ const scheduleTodayStatuses = [
   'DISABLED',
   'PAUSED',
   'WAITING_WINDOW',
+  'CATCH_UP_PENDING',
   'RUNNING',
   'PUBLISHED_AUTO',
   'PUBLISHED_MANUAL',
@@ -34,6 +24,7 @@ export interface TrendScheduleStatus {
   jobsEnabled: boolean
   scheduleEnabled: boolean
   schedulePaused: boolean
+  catchUpToday: boolean
   briefingAutoEnabled: boolean
   aiReady: boolean
   dailyTime: string
@@ -149,6 +140,8 @@ function scheduleStatus(value: unknown): TrendScheduleStatus {
       row.schedulePaused === undefined || row.schedulePaused === null
         ? false
         : truth(row.schedulePaused),
+    catchUpToday:
+      row.catchUpToday === undefined || row.catchUpToday === null ? false : truth(row.catchUpToday),
     briefingAutoEnabled: truth(row.briefingAutoEnabled),
     aiReady: truth(row.aiReady),
     dailyTime: text(row.dailyTime),
