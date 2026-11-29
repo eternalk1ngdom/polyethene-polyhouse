@@ -4,7 +4,7 @@
 
 ## 当前焦点
 
-- **dev.30 待确认收口（`feat/trend-local-catchup-schedule`）**：新增默认关闭的星潮过点补采开关（`catch-up-today`）与 `CATCH_UP_PENDING` 展示、修急停报错清空卡片 Bug 并补本机 `018` 列；L1（831/613）与 L2 随机真库（`TrendOnly` 64/64）全绿。
+- **dev.30 已合 `dev` 并同步 `origin/dev`**：新增默认关闭的星潮过点补采开关（`catch-up-today`）与 `CATCH_UP_PENDING` 展示、修复急停报错清空卡片 Bug 并补齐本机 `018` 列、在永久钉选区登记免密隔离验收默认触发；L1（831/613）、L2 随机真库（`TrendOnly` 64/64）及本机暂停/恢复实测全绿。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 
