@@ -13,7 +13,7 @@ import {
   categoryLabel,
   categoryTone,
   shortTrendDate,
-  trendDeltaPercent,
+  trendDeltaBadge,
   trendMedianNumber,
   trendNumber,
   trendPercent,
@@ -42,14 +42,26 @@ const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
 const DEFAULT_SAMPLE_LIMIT = 3
+const DEFAULT_RECURRING_LIMIT = 5
 const expandedCategories = ref<Record<string, boolean>>({})
+const recurringExpanded = ref(false)
 
 watch(
   () => props.stats?.anchorDate,
   () => {
     expandedCategories.value = {}
+    recurringExpanded.value = false
   },
 )
+
+const hasMoreRecurring = computed(
+  () => (props.stats?.recurringRepos.length ?? 0) > DEFAULT_RECURRING_LIMIT,
+)
+
+const visibleRecurringRepos = computed(() => {
+  const list = props.stats?.recurringRepos ?? []
+  return recurringExpanded.value ? list : list.slice(0, DEFAULT_RECURRING_LIMIT)
+})
 
 const isSmallSample = computed(() => props.stats?.sampleStatus === 'INSUFFICIENT')
 
@@ -88,14 +100,16 @@ const proportionSegments = computed(() => {
     .filter((seg) => seg.share > 0)
 })
 
+const categoryEntries = computed(() =>
+  (props.stats?.categories ?? []).map((cat) => ({
+    cat,
+    delta: isSmallSample.value ? null : trendDeltaBadge(cat.shareDelta),
+  })),
+)
+
 function barWidth(share: number | null): string {
   if (share === null) return '0%'
   return `${Math.max(4, Math.round(share * 100))}%`
-}
-
-function deltaTone(delta: number | null): 'up' | 'down' | 'flat' {
-  if (delta === null || delta === 0) return 'flat'
-  return delta > 0 ? 'up' : 'down'
 }
 
 function isCategoryExpanded(category: string): boolean {
@@ -117,8 +131,8 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
 </script>
 
 <template>
-  <section class="window-view" aria-label="近 7 日榜内风向观察">
-    <div v-if="loading && !stats" class="state" role="status">正在汇总近 7 日榜内统计…</div>
+  <section class="window-view" aria-label="七日风向观察">
+    <div v-if="loading && !stats" class="state" role="status">正在汇总七日风向统计…</div>
     <div v-else-if="error && !stats" class="state" role="alert">
       <p>{{ error }}</p>
       <button type="button" class="retry-btn" @click="emit('retry')">重试统计</button>
@@ -126,7 +140,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
     <template v-else-if="stats">
       <header class="window-head">
         <div class="head-title">
-          <h2>近 7 日榜内风向观察</h2>
+          <h2>七日风向观察</h2>
           <span class="status-tag" :class="stats.sampleStatus.toLowerCase()">
             覆盖 {{ stats.coveredDays }}/{{ stats.windowDays }} 天<template v-if="sampleBadge">
               · {{ sampleBadge }}</template
@@ -249,7 +263,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
 
           <div class="category-grid">
             <article
-              v-for="cat in stats.categories"
+              v-for="{ cat, delta } in categoryEntries"
               :key="cat.category"
               class="category-item"
               :style="{ '--cat-accent': categoryTone(cat.category).accent }"
@@ -286,15 +300,15 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
               </div>
               <div class="cat-metrics-row">
                 <span class="metric-piece">
-                  本期 <strong>{{ cat.anchorDayCount }} 个</strong>
+                  今日 <strong>{{ cat.anchorDayCount }} 个</strong>
                   <span
-                    v-if="!isSmallSample && cat.shareDelta !== null"
+                    v-if="delta"
                     class="delta-badge"
-                    :class="deltaTone(cat.shareDelta)"
+                    :class="delta.tone"
+                    :title="delta.detail"
                   >
-                    <span v-if="cat.shareDelta > 0" aria-hidden="true">↑</span>
-                    <span v-else-if="cat.shareDelta < 0" aria-hidden="true">↓</span>
-                    较前序 {{ trendDeltaPercent(cat.shareDelta) }}
+                    <span v-if="delta.arrow" aria-hidden="true">{{ delta.arrow }}</span>
+                    {{ delta.label }}
                   </span>
                 </span>
                 <span class="metric-piece">
@@ -368,7 +382,11 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
 
       <section class="editorial-section" aria-labelledby="window-recurring-heading">
         <div class="section-bar">
-          <h3 id="window-recurring-heading">多日上榜仓库</h3>
+          <h3 id="window-recurring-heading">
+            多日上榜仓库<span v-if="stats.recurringRepos.length" class="section-count"
+              >（共 {{ stats.recurringRepos.length }} 个）</span
+            >
+          </h3>
           <span class="section-denom">窗口中位新增星标</span>
         </div>
         <p v-if="!stats.recurringRepos.length" class="empty-note">
@@ -378,8 +396,12 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
               : '当前窗口内暂无重复上榜的仓库。'
           }}
         </p>
-        <div v-else class="recurring-list">
-          <article v-for="repo in stats.recurringRepos" :key="repo.fullName" class="recurring-row">
+        <div v-else id="window-recurring-list" class="recurring-list">
+          <article
+            v-for="repo in visibleRecurringRepos"
+            :key="repo.fullName"
+            class="recurring-row"
+          >
             <div class="rec-days" :aria-label="`窗口内上榜 ${repo.appearanceDays} 天`">
               <strong>{{ String(repo.appearanceDays).padStart(2, '0') }}<span>天</span></strong>
               <small>连榜 {{ repo.consecutiveDays }} 天</small>
@@ -440,6 +462,21 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
               }}
             </span>
           </article>
+          <div v-if="hasMoreRecurring" class="recurring-toggle-wrap">
+            <button
+              type="button"
+              class="recurring-toggle-btn"
+              :aria-expanded="recurringExpanded"
+              aria-controls="window-recurring-list"
+              @click="recurringExpanded = !recurringExpanded"
+            >
+              {{
+                recurringExpanded
+                  ? `收起，仅看前 ${DEFAULT_RECURRING_LIMIT} 个`
+                  : `展开全部 ${stats.recurringRepos.length} 个`
+              }}
+            </button>
+          </div>
         </div>
       </section>
     </template>
@@ -670,6 +707,12 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   font-weight: 650;
   letter-spacing: -0.015em;
   color: #142f46;
+}
+.section-count {
+  font-size: 13px;
+  font-weight: 500;
+  color: #5b7182;
+  font-variant-numeric: tabular-nums;
 }
 .section-denom {
   font-size: 12px;
@@ -967,8 +1010,44 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   padding: 18px 0;
   border-bottom: 1px solid #e6eef1;
 }
-.recurring-row:last-child {
+.recurring-row:last-of-type {
   border-bottom: 0;
+}
+.recurring-toggle-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 12px;
+  border-top: 1px solid #e6eef1;
+}
+.recurring-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid #cad8de;
+  border-radius: 999px;
+  background: #f5f9fb;
+  color: #1b4d6a;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+.recurring-toggle-btn:hover {
+  background: #e7f1f5;
+}
+.recurring-toggle-btn:active {
+  border-color: #154e78;
+  background: #dfecf1;
+}
+.recurring-toggle-btn:focus-visible {
+  outline: none;
+  border-color: #154e78;
+  box-shadow: inset 0 0 0 1px #154e78;
 }
 .rec-days {
   display: flex;

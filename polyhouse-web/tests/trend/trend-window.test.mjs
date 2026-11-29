@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { nextTick } from 'vue'
+import { nextTick, reactive } from 'vue'
 import {
   collectText,
   compileSfcComponent,
@@ -291,9 +291,17 @@ test('TrendWindowOverview 整版报刊渲染区分充足样本与小样本展示
       resolveDetailHref: (name) => `#/tools/star-tide/2026-11-22/${name}?view=window`,
     })
     const fullText = collectText(root)
-    assert.ok(fullText.includes('近 7 日榜内风向观察'))
+    assert.ok(fullText.includes('七日风向观察'))
     assert.ok(fullText.includes('开发工具'))
-    assert.ok(fullText.includes('较前序 +25 个百分点'))
+    assert.ok(fullText.includes('今日 1 个'))
+    assert.ok(fullText.includes('升温 +25%'))
+    assert.ok(!fullText.includes('较前序 +25 个百分点'))
+    const deltaBadgeNode = findAll(
+      root,
+      (n) => typeof n.props?.class === 'string' && n.props.class.includes('delta-badge'),
+    )[0]
+    assert.ok(deltaBadgeNode)
+    assert.equal(deltaBadgeNode.props.title, '较前序窗口占比变化 +25 个百分点')
     assert.ok(fullText.includes('+375.5'))
     assert.ok(fullText.includes('旧稿归类提示'))
     assert.ok(fullText.includes('缺采日期：11-20、11-16'))
@@ -320,7 +328,78 @@ test('TrendWindowOverview 整版报刊渲染区分充足样本与小样本展示
     assert.equal(offDayLink.props.target, '_blank')
   })
 
-  await t.test('小样本展示温和警告且不显示占比条与较前序变化', (st) => {
+  await t.test('多日上榜仓库超过 5 条时默认折叠、展示总数、支持展开收起并在切换锚点日自动重置', async (st) => {
+    const makeRecurring = (count) =>
+      Array.from({ length: count }, (_, idx) => ({
+        fullName: `acme/streak-${idx + 1}`,
+        repoUrl: `https://github.com/acme/streak-${idx + 1}`,
+        category: 'DEVTOOLS',
+        primaryLanguage: 'TypeScript',
+        definition: `连榜工具 ${idx + 1}`,
+        appearanceDays: 3,
+        consecutiveDays: 3,
+        anchorStreakDays: 3,
+        inAnchorDay: true,
+        bestRank: idx + 1,
+        medianStarsAdded: 300 - idx * 10,
+        latestStarsAdded: 280 - idx * 10,
+        appearedDates: ['2026-11-22', '2026-11-21', '2026-11-19'],
+      }))
+
+    const state = reactive({
+      stats: makeWindowPayload({ recurringRepos: makeRecurring(7) }),
+      loading: false,
+      error: '',
+      resolveDetailHref: (name) => `#/tools/star-tide/2026-11-22/${name}?view=window`,
+    })
+    const { root } = mountHeadless(st, OverviewComp, state)
+
+    const initialText = collectText(root)
+    assert.ok(initialText.includes('多日上榜仓库（共 7 个）'))
+    assert.ok(initialText.includes('acme/streak-5'))
+    assert.ok(!initialText.includes('acme/streak-6'))
+    assert.ok(!initialText.includes('acme/streak-7'))
+
+    const toggleBtn = findAll(
+      root,
+      (n) => n.tag === 'button' && n.props?.class === 'recurring-toggle-btn',
+    )[0]
+    assert.ok(toggleBtn)
+    assert.equal(toggleBtn.props['aria-expanded'], false)
+    assert.equal(collectText(toggleBtn).trim(), '展开全部 7 个')
+
+    toggleBtn.props.onClick()
+    await nextTick()
+    assert.equal(toggleBtn.props['aria-expanded'], true)
+    assert.equal(collectText(toggleBtn).trim(), '收起，仅看前 5 个')
+    assert.ok(collectText(root).includes('acme/streak-6'))
+    assert.ok(collectText(root).includes('acme/streak-7'))
+
+    // 切换锚点日期后自动重置为收起态
+    state.stats = makeWindowPayload({
+      anchorDate: '2026-11-23',
+      recurringRepos: makeRecurring(7),
+    })
+    await nextTick()
+    assert.equal(toggleBtn.props['aria-expanded'], false)
+    assert.equal(collectText(toggleBtn).trim(), '展开全部 7 个')
+    assert.ok(!collectText(root).includes('acme/streak-6'))
+
+    // 不超过 5 条时仅展示总数，不渲染折叠按钮
+    state.stats = makeWindowPayload({
+      anchorDate: '2026-11-24',
+      recurringRepos: makeRecurring(5),
+    })
+    await nextTick()
+    assert.ok(collectText(root).includes('多日上榜仓库（共 5 个）'))
+    assert.ok(collectText(root).includes('acme/streak-5'))
+    assert.equal(
+      findAll(root, (n) => n.tag === 'button' && n.props?.class === 'recurring-toggle-btn').length,
+      0,
+    )
+  })
+
+  await t.test('小样本展示温和警告且不显示占比条与涨跌标签', (st) => {
     const { root } = mountHeadless(st, OverviewComp, {
       stats: makeWindowPayload({
         coveredDays: 2,
@@ -335,7 +414,9 @@ test('TrendWindowOverview 整版报刊渲染区分充足样本与小样本展示
     const smallText = collectText(root)
     assert.ok(smallText.includes('样本偏少'))
     assert.ok(smallText.includes('不足 3 天'))
-    assert.ok(!smallText.includes('较前序'))
+    assert.ok(!smallText.includes('升温'))
+    assert.ok(!smallText.includes('回落'))
+    assert.ok(!smallText.includes('热度持平'))
     assert.equal(findAll(root, (n) => n.props?.class === 'share-track').length, 0)
   })
 })

@@ -274,27 +274,27 @@ test('TrendProjectEntry 正确渲染新面孔、连榜上升与无基线隐藏�
   }
 })
 
-test('buildTrendHeaderMeta 完整适配开源日报与近 7 日风向两视图及跨年/空期号边界', async (t) => {
+test('buildTrendHeaderMeta 完整适配开源日刊与七日风向两视图及跨年/空期号边界', async (t) => {
   const { buildTrendHeaderMeta } = presentation
   const cases = [
     {
-      name: '开源日报带有效日期：输出期号副文与年份+月日水印',
+      name: '开源日刊带有效日期：输出无「期」后缀副文与纯年份+月日水印',
       input: { isWindowView: false, date: '2026-11-27' },
       expected: {
-        subtitle: '开源日报 · 2026-11-27 期',
+        subtitle: '开源日刊 · 2026-11-27',
         watermark: { eyebrow: '2026', dayMark: '11.27' },
       },
     },
     {
-      name: '开源日报尚未加载日期：降级纯视图名且不渲染水印',
+      name: '开源日刊尚未加载日期：降级纯视图名且不渲染水印',
       input: { isWindowView: false, date: '' },
       expected: {
-        subtitle: '开源日报',
+        subtitle: '开源日刊',
         watermark: null,
       },
     },
     {
-      name: '近 7 日风向同年窗口：右侧日期省去年份且水印标明 7D',
+      name: '七日风向同年窗口：右侧日期省去年份且水印仅显纯年份无 7D 前缀',
       input: {
         isWindowView: true,
         date: '2026-11-27',
@@ -302,12 +302,12 @@ test('buildTrendHeaderMeta 完整适配开源日报与近 7 日风向两视图�
         windowEnd: '2026-11-27',
       },
       expected: {
-        subtitle: '近 7 日风向 · 2026-11-21 — 11-27',
-        watermark: { eyebrow: '7D · 2026', dayMark: '11.27' },
+        subtitle: '七日风向 · 2026-11-21 — 11-27',
+        watermark: { eyebrow: '2026', dayMark: '11.27' },
       },
     },
     {
-      name: '近 7 日风向跨年窗口：完整保留起止年份避免跨年歧义',
+      name: '七日风向跨年窗口：完整保留起止年份且水印仅显锚点纯年份',
       input: {
         isWindowView: true,
         date: '2027-01-03',
@@ -315,16 +315,16 @@ test('buildTrendHeaderMeta 完整适配开源日报与近 7 日风向两视图�
         windowEnd: '2027-01-03',
       },
       expected: {
-        subtitle: '近 7 日风向 · 2026-12-28 — 2027-01-03',
-        watermark: { eyebrow: '7D · 2027', dayMark: '01.03' },
+        subtitle: '七日风向 · 2026-12-28 — 2027-01-03',
+        watermark: { eyebrow: '2027', dayMark: '01.03' },
       },
     },
     {
-      name: '近 7 日风向尚无窗口区间：优雅回退视图名并保留锚点水印',
+      name: '七日风向尚无窗口区间：优雅回退视图名并保留纯年份锚点水印',
       input: { isWindowView: true, date: '2026-11-27', windowStart: null, windowEnd: null },
       expected: {
-        subtitle: '近 7 日风向',
-        watermark: { eyebrow: '7D · 2026', dayMark: '11.27' },
+        subtitle: '七日风向',
+        watermark: { eyebrow: '2026', dayMark: '11.27' },
       },
     },
   ]
@@ -332,6 +332,63 @@ test('buildTrendHeaderMeta 完整适配开源日报与近 7 日风向两视图�
   for (const item of cases) {
     await t.test(item.name, () => {
       assert.deepEqual(buildTrendHeaderMeta(item.input), item.expected)
+    })
+  }
+})
+
+test('trendDeltaBadge 输出通俗涨跌短标签并在 detail 保留严谨百分点口径', async (t) => {
+  const { trendDeltaBadge } = presentation
+  const cases = [
+    {
+      name: '升温正值：输出上升箭头、升温百分比与百分点口径',
+      input: 0.06,
+      expected: {
+        tone: 'up',
+        arrow: '↑',
+        label: '升温 +6%',
+        detail: '较前序窗口占比变化 +6 个百分点',
+      },
+    },
+    {
+      name: '回落负值：输出下降箭头、回落百分比与百分点口径',
+      input: -0.06,
+      expected: {
+        tone: 'down',
+        arrow: '↓',
+        label: '回落 -6%',
+        detail: '较前序窗口占比变化 -6 个百分点',
+      },
+    },
+    {
+      name: '零变化：输出热度持平且无箭头',
+      input: 0,
+      expected: {
+        tone: 'flat',
+        arrow: '',
+        label: '热度持平',
+        detail: '较前序窗口占比持平（0 个百分点）',
+      },
+    },
+    {
+      name: '四舍五入为 0 的极小浮动：按热度持平归类，不出现误导性箭头',
+      input: 0.002,
+      expected: {
+        tone: 'flat',
+        arrow: '',
+        label: '热度持平',
+        detail: '较前序窗口占比持平（0 个百分点）',
+      },
+    },
+    {
+      name: '无对比基准：返回 null',
+      input: null,
+      expected: null,
+    },
+  ]
+
+  for (const item of cases) {
+    await t.test(item.name, () => {
+      assert.deepEqual(trendDeltaBadge(item.input), item.expected)
     })
   }
 })

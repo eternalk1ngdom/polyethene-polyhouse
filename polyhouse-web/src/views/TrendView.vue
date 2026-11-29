@@ -175,7 +175,7 @@ const returnTo = computed(() =>
 )
 const neighbors = computed(() => {
   if (!report.value || !project.value) return null
-  // 从近 7 日风向进入时沿整期排名连读；从日榜进入时沿当前筛选结果连读，不在结果内则自动退回整期。
+  // 从七日风向进入时沿整期排名连读；从日刊进入时沿当前筛选结果连读，不在结果内则自动退回整期。
   const list = inWindowContext.value ? report.value.items : entries.value
   return siblingProjects(list, report.value.items, project.value.fullName)
 })
@@ -333,7 +333,7 @@ watch(
   <div class="reader">
     <div class="sheet">
       <template v-if="directory">
-        <header class="cover" :class="{ 'is-window': isWindowView }">
+        <header class="cover">
           <div class="cover-main">
             <h1>星潮 <em lang="en">StarTide</em></h1>
             <p class="cover-sub">{{ headerMeta.subtitle }}</p>
@@ -352,7 +352,7 @@ watch(
               :aria-pressed="!isWindowView"
               @click="selectView('daily')"
             >
-              开源日报
+              开源日刊
             </button>
             <button
               type="button"
@@ -361,7 +361,7 @@ watch(
               :aria-pressed="isWindowView"
               @click="selectView('window')"
             >
-              近 7 日风向
+              七日风向
             </button>
           </div>
           <ArchiveDatePicker
@@ -430,7 +430,7 @@ watch(
       </template>
       <a v-else class="utility back" :href="router.resolve(returnTo).href" @click="goBack"
         ><ElIcon aria-hidden="true"><Back /></ElIcon>
-        {{ returnView === 'window' ? '返回近 7 日风向' : '返回当期榜单' }}</a
+        {{ returnView === 'window' ? '返回七日风向' : '返回当期榜单' }}</a
       >
       <TrendSkeleton v-if="loadingReport" :variant="directory ? 'list' : 'detail'" />
       <div v-else-if="reportError" class="state" role="alert">
@@ -455,7 +455,7 @@ watch(
         />
         <template v-else>
           <div class="section-head">
-            <h2 ref="listHeading" tabindex="-1">开源项目日报</h2>
+            <h2 ref="listHeading" tabindex="-1">开源日刊</h2>
             <p class="meta">
               <time :datetime="report.periodKey">{{ report.periodKey }}</time>
               <span>本期 {{ report.items.length }} 个项目</span>
@@ -621,28 +621,6 @@ watch(
     ),
     linear-gradient(118deg, #ecf4fa 0%, #f5f8fb 52%, #fbf7ef 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
-  transition: background 0.25s ease;
-}
-.cover.is-window {
-  background:
-    radial-gradient(
-      58% 132% at 12% 10%,
-      rgba(176, 218, 232, 0.62) 0%,
-      rgba(176, 218, 232, 0.2) 50%,
-      transparent 76%
-    ),
-    radial-gradient(
-      52% 128% at 84% 88%,
-      rgba(248, 218, 168, 0.52) 0%,
-      rgba(248, 218, 168, 0.15) 54%,
-      transparent 78%
-    ),
-    radial-gradient(
-      54% 112% at 52% 0%,
-      rgba(202, 228, 238, 0.44) 0%,
-      transparent 74%
-    ),
-    linear-gradient(122deg, #ebf4f8 0%, #f4f8fb 50%, #faf6ee 100%);
 }
 .cover-main {
   position: relative;
@@ -677,10 +655,13 @@ watch(
 .cover-sub {
   margin: 0;
   color: #486274;
-  font-size: 13px;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'STSong', 'Songti SC', Georgia, serif;
+  font-size: 14px;
   font-weight: 500;
-  letter-spacing: 0.02em;
+  line-height: 1.45;
+  letter-spacing: 0.08em;
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 .cover-watermark {
   position: absolute;
@@ -998,7 +979,8 @@ select:focus-visible {
     gap: 2px 10px;
   }
   .cover-sub {
-    font-size: 12px;
+    font-size: 13px;
+    letter-spacing: 0.05em;
   }
   .cover-watermark {
     right: 14px;

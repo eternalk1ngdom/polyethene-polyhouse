@@ -198,6 +198,46 @@ export function trendDeltaPercent(value: number | null): string {
   return points > 0 ? `+${points} 个百分点` : `${points} 个百分点`
 }
 
+/** 风向分类占比涨跌通俗标签与悬停严谨口径说明。 */
+export interface TrendDeltaBadge {
+  /** 视觉语义方向：升温/回落/持平。 */
+  tone: 'up' | 'down' | 'flat'
+  /** 方向箭头，持平时为空字符串。 */
+  arrow: '↑' | '↓' | ''
+  /** 屏幕通俗短标签（如「升温 +6%」「回落 -6%」「热度持平」）。 */
+  label: string
+  /** 悬停 title 保留严谨百分点统计口径说明。 */
+  detail: string
+}
+
+/** 将占比变化转换为通俗短标签，同时在 detail 中保留严谨百分点口径。 */
+export function trendDeltaBadge(value: number | null): TrendDeltaBadge | null {
+  if (value === null) return null
+  const points = Math.round(value * 100)
+  if (points > 0) {
+    return {
+      tone: 'up',
+      arrow: '↑',
+      label: `升温 +${points}%`,
+      detail: `较前序窗口占比变化 +${points} 个百分点`,
+    }
+  }
+  if (points < 0) {
+    return {
+      tone: 'down',
+      arrow: '↓',
+      label: `回落 ${points}%`,
+      detail: `较前序窗口占比变化 ${points} 个百分点`,
+    }
+  }
+  return {
+    tone: 'flat',
+    arrow: '',
+    label: '热度持平',
+    detail: '较前序窗口占比持平（0 个百分点）',
+  }
+}
+
 /** 中位数可能因偶数样本出现 .5，整数保留千分位，小数保留一位；缺失不显示为 0。 */
 export function trendMedianNumber(value: number | null): string {
   if (value === null) return '未知'
@@ -212,7 +252,7 @@ export function shortTrendDate(isoDate: string): string {
 
 /** 星潮页头日期水印结构。 */
 export interface TrendHeaderWatermark {
-  /** 右侧水印上方极淡眉标（年份或 7D · 年份）。 */
+  /** 右侧水印上方极淡眉标（纯年份，如 2026）。 */
   eyebrow: string
   /** 右侧大号斜体月日数字（MM.DD）。 */
   dayMark: string
@@ -220,7 +260,7 @@ export interface TrendHeaderWatermark {
 
 /** 星潮页头纯前端元数据展示模型。 */
 export interface TrendHeaderMeta {
-  /** 左侧克制副文（适配开源日报与近 7 日风向两视图及实时期号/区间）。 */
+  /** 左侧克制副文（适配开源日刊与七日风向两视图及实时期号/区间）。 */
   subtitle: string
   /** 右侧极淡大号斜体日期水印；尚无有效日期时为 null。 */
   watermark: TrendHeaderWatermark | null
@@ -239,7 +279,7 @@ export function buildTrendHeaderMeta(options: {
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(options.date)
   const watermark: TrendHeaderWatermark | null = isoMatch
     ? {
-        eyebrow: options.isWindowView ? `7D · ${isoMatch[1]}` : isoMatch[1]!,
+        eyebrow: isoMatch[1]!,
         dayMark: `${isoMatch[2]}.${isoMatch[3]}`,
       }
     : null
@@ -250,13 +290,13 @@ export function buildTrendHeaderMeta(options: {
     if (/^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end)) {
       const sameYear = start.slice(0, 4) === end.slice(0, 4)
       const rangeText = sameYear ? `${start} — ${shortTrendDate(end)}` : `${start} — ${end}`
-      return { subtitle: `近 7 日风向 · ${rangeText}`, watermark }
+      return { subtitle: `七日风向 · ${rangeText}`, watermark }
     }
-    return { subtitle: '近 7 日风向', watermark }
+    return { subtitle: '七日风向', watermark }
   }
 
   return {
-    subtitle: isoMatch ? `开源日报 · ${options.date} 期` : '开源日报',
+    subtitle: isoMatch ? `开源日刊 · ${options.date}` : '开源日刊',
     watermark,
   }
 }
