@@ -141,6 +141,34 @@ class TrendBriefingInputBuilderTest {
         assertThat(input.candidates().getFirst().fullName()).isEqualTo("acme/d23-repo-1");
     }
 
+    @Test void excludesNonCandidateRecurringReposFromModelMaterialWhilePreservingWindowStats() {
+        var day23 = report(ANCHOR, List.of(
+                radarRepo(1, "101", "Acme/Agent-New", "AI_AGENT", 320L, "代理工具从单脚本转向插件协议"),
+                radarRepo(2, "102", "acme/cli-guard", "DEVTOOLS", 210L, "提交前配置校验逐渐普及"),
+                docListRepo(3, "199", "acme/awesome-recurring", 900L)
+        ));
+        var day22 = report(ANCHOR.minusDays(1), List.of(
+                radarRepo(1, "101", "Acme/Agent-New", "AI_AGENT", 290L, "代理工具从单脚本转向插件协议"),
+                radarRepo(2, "103", "acme/sandbox", "AI_INFRA", 180L, "代码执行隔离向轻量容器收敛"),
+                docListRepo(3, "199", "acme/awesome-recurring", 880L)
+        ));
+        var day21 = report(ANCHOR.minusDays(2), List.of(
+                radarRepo(1, "104", "acme/schema-kit", "DEVTOOLS", 150L, "契约校验向声明式规则集中"),
+                radarRepo(2, "105", "acme/trace-ui", "FRONTEND", 120L, "调用链排查面板趋于本地化")
+        ));
+
+        var input = TrendBriefingInputBuilder.build(ANCHOR, List.of(day23, day22, day21));
+
+        // 公开 7 日统计仍完整保留多日上榜仓库，发给模型的 JSON 材料则严格过滤为候选白名单子集。
+        assertThat(input.stats().recurringRepos())
+                .extracting("fullName")
+                .contains("Acme/Agent-New", "acme/awesome-recurring");
+        assertThat(input.allowedReposByLowerName()).containsKey("acme/agent-new")
+                .doesNotContainKey("acme/awesome-recurring");
+        assertThat(input.materialJson()).contains("Acme/Agent-New")
+                .doesNotContain("acme/awesome-recurring");
+    }
+
     private static TrendReportVO report(LocalDate day, List<TrendProjectVO> items) {
         return new TrendReportVO(UUID.randomUUID().toString(), "DAILY", day, NOW, NOW,
                 GithubTrendingParser.SOURCE, false, items);

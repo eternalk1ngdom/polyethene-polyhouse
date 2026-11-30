@@ -323,6 +323,25 @@ test('TrendBriefingControl.vue 按门槛与最新状态控制按钮可用性并�
       expectedText: /今日自动日报已发布，但本期 7 日风口简报暂未落库/,
       clickTriggers: false,
     },
+    {
+      name: '切换查看历史任务日期且该日已有简报时标示所选历史锚点日',
+      briefing: makeBriefingPayload({ status: 'READY', stale: false, anchorDate: '2026-11-29' }),
+      extraProps: { targetDate: '2026-11-29' },
+      buttonLabel: '本期已是最新',
+      expectedDisabled: true,
+      expectedText: /所选历史锚点日 2026-11-29/,
+      expectedLinkHref: '/star-tide?view=window&date=2026-11-29',
+      clickTriggers: false,
+    },
+    {
+      name: '切换查看无已发布日刊的历史日期时展示该日暂无日刊并禁用生成',
+      briefing: null,
+      extraProps: { targetDate: '2026-11-25' },
+      buttonLabel: '生成本期风口简报',
+      expectedDisabled: true,
+      expectedText: /该日暂无日刊[\s\S]*锚点日 2026-11-25 暂无已发布日刊/,
+      clickTriggers: false,
+    },
   ]
 
   for (const item of cases) {

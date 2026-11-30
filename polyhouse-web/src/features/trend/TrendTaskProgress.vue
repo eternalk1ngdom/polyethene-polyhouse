@@ -85,19 +85,38 @@ function isStepCompleted(phase: (typeof steps)[number]['phase']): boolean {
     </header>
     <div class="body">
       <div class="result" aria-live="polite">
-        <template v-if="published && job?.summary">
-          <p>
-            收录 {{ job.summary.total }} 项 · 新生成 {{ job.summary.generated }} 篇 · 有效复用
-            {{ job.summary.reused }} 篇 · 沿用旧稿 {{ job.summary.stale }} 篇
+        <div class="summary-fixed">
+          <template v-if="published && job?.summary">
+            <p class="summary-lead">
+              收录 {{ job.summary.total }} 项 · 新生成 {{ job.summary.generated }} 篇 · 有效复用
+              {{ job.summary.reused }} 篇 · 沿用旧稿 {{ job.summary.stale }} 篇
+            </p>
+            <p v-if="job.summary.skipped || job.summary.missing">
+              无需解读 {{ job.summary.skipped }} 项 · 缺少正文 {{ job.summary.missing }} 项
+            </p>
+            <p v-if="job.summary.rejected || job.summary.pending">
+              本次生成记录：未通过校验 {{ job.summary.rejected }} 项 · 结果待核对
+              {{ job.summary.pending }} 项
+            </p>
+          </template>
+          <p v-if="!job && !tracking" class="empty-hint">
+            暂无历史发布任务。点击右上角「更新本期日报」或等待每日自动采集后，可在此查看完整收录与解读统计。
           </p>
-          <p v-if="job.summary.skipped || job.summary.missing">
-            无需解读 {{ job.summary.skipped }} 项 · 缺少正文 {{ job.summary.missing }} 项
+          <p v-if="note">{{ note }}</p>
+          <p v-if="job" class="meta-line">
+            {{ job.trigger === 'MANUAL' ? '屋主手动' : '定时自动' }} ·
+            {{ job.aiRequested ? '含 AI 解读' : '仅采集资料' }} · 受理于
+            {{ trendTime(job.createdAt) }}（北京时间）
           </p>
-          <p v-if="job.summary.rejected || job.summary.pending">
-            本次生成记录：未通过校验 {{ job.summary.rejected }} 项 · 结果待核对
-            {{ job.summary.pending }} 项
-          </p>
-          <details>
+          <p v-if="job?.reason">{{ reasons[job.reason] ?? '任务返回原因码：' + job.reason }}</p>
+          <p v-if="stopped">此前发布的日刊仍可阅读。</p>
+        </div>
+
+        <div
+          v-if="(published && job?.summary) || job?.startedAt || job?.completedAt"
+          class="details-group"
+        >
+          <details v-if="published && job?.summary" class="detail-item">
             <summary>资料与正文覆盖</summary>
             <p>取得 README {{ job.summary.readmeAvailable }} / {{ job.summary.total }} 项</p>
             <p v-if="job.summary.eligible">
@@ -111,24 +130,14 @@ function isStepCompleted(phase: (typeof steps)[number]['phase']): boolean {
               缺少正文的项目中，{{ job.summary.missingDescription }} 项也没有仓库简介。
             </p>
           </details>
-        </template>
-        <p v-if="!job && !tracking" class="empty-hint">
-          暂无历史发布任务。点击右上角「更新本期日报」或等待每日自动采集后，可在此查看完整收录与解读统计。
-        </p>
-        <p v-if="note">{{ note }}</p>
-        <p v-if="job">
-          {{ job.trigger === 'MANUAL' ? '屋主手动' : '定时自动' }} ·
-          {{ job.aiRequested ? '含 AI 解读' : '仅采集资料' }}
-        </p>
-        <p v-if="job">受理于 {{ trendTime(job.createdAt) }}（北京时间）</p>
-        <details v-if="job?.startedAt || job?.completedAt">
-          <summary>执行时间</summary>
-          <p v-if="job.startedAt">开始于 {{ trendTime(job.startedAt) }}（北京时间）</p>
-          <p v-if="job.completedAt">结束于 {{ trendTime(job.completedAt) }}（北京时间）</p>
-        </details>
-        <p v-if="job?.reason">{{ reasons[job.reason] ?? '任务返回原因码：' + job.reason }}</p>
-        <p v-if="stopped">此前发布的日刊仍可阅读。</p>
-        <RouterLink v-if="job?.reportId" :to="starTide.route"
+          <details v-if="job?.startedAt || job?.completedAt" class="detail-item">
+            <summary>执行时间</summary>
+            <p v-if="job.startedAt">开始于 {{ trendTime(job.startedAt) }}（北京时间）</p>
+            <p v-if="job.completedAt">结束于 {{ trendTime(job.completedAt) }}（北京时间）</p>
+          </details>
+        </div>
+
+        <RouterLink v-if="job?.reportId" :to="starTide.route" class="read-link"
           >阅读最新日刊 <ElIcon aria-hidden="true"><Right /></ElIcon
         ></RouterLink>
       </div>
@@ -222,44 +231,78 @@ h2 {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.summary-fixed {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 .result p,
 .error {
-  margin: 6px 0 0;
+  margin: 0;
   font-size: 14px;
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
 }
-.result > p:first-child {
-  margin-top: 0;
+.summary-lead {
+  color: #1c3446;
+  font-weight: 550;
 }
 .result p {
   color: #435765;
+}
+.result .meta-line {
+  font-size: 13px;
+  color: #566b79;
 }
 .result .empty-hint {
   color: #5b6e7c;
 }
 .error {
+  margin-top: 8px;
   color: #903624;
+}
+.details-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 12px;
+  border-radius: 10px;
+  background: #f6f9fa;
+  border: 1px solid #dde7ea;
+}
+.detail-item + .detail-item {
+  border-top: 1px dashed #dce6ea;
+}
+.detail-item p {
+  margin: 0 0 8px;
+  font-size: 13.5px;
 }
 summary {
   width: fit-content;
-  padding-block: 12px;
+  padding-block: 11px;
   min-height: 44px;
-  font-size: 14px;
+  line-height: 22px;
+  font-size: 13.5px;
+  font-weight: 550;
   color: #28566f;
   cursor: pointer;
 }
-a {
+.read-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  width: fit-content;
   min-height: 44px;
   color: #155c72;
   font-weight: 650;
 }
-a:hover {
+.read-link:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 ol {
   flex: 1.3;

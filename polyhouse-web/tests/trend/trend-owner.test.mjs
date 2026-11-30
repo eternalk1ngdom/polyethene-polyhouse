@@ -652,6 +652,87 @@ test('useTrendOwner 支持点击历史记录切换详情，刷新出现新任务
   assert.equal(owner.job.value?.jobId, brandNewId)
 })
 
+test('useTrendOwner 切换已终结历史任务命中缓存零重复请求、联动简报日期，且查任务 429 不误锁提交冷却', async (t) => {
+  const { useTrendOwner, state, ApiError } = await setupOwnerHarness(t)
+  const todayId = 'aaaaaaaa-2222-4333-8444-555555555555'
+  const yesterdayId = 'bbbbbbbb-2222-4333-8444-555555555555'
+  const jobs = {
+    [todayId]: makeJob({
+      jobId: todayId,
+      trigger: 'SCHEDULED',
+      createdAt: '2026-11-29T22:30:00Z',
+      completedAt: '2026-11-29T22:30:35Z',
+    }),
+    [yesterdayId]: makeJob({
+      jobId: yesterdayId,
+      trigger: 'MANUAL',
+      createdAt: '2026-11-29T06:05:00Z',
+      completedAt: '2026-11-29T06:06:10Z',
+    }),
+  }
+  const jobCalls = []
+  const briefingQueries = []
+  state.handlers.getTrendScheduleStatus = async () =>
+    makeSchedule({
+      todayDate: '2026-11-30',
+      todayStatus: 'PUBLISHED_AUTO',
+      recentJobs: [jobs[todayId], jobs[yesterdayId]],
+    })
+  state.handlers.getTrendJob = async (_t, id) => {
+    jobCalls.push(id)
+    return jobs[id]
+  }
+  state.handlers.getTrendBriefing = async (periodKey) => {
+    briefingQueries.push(periodKey ?? 'LATEST')
+    if (periodKey === '2026-11-29') {
+      return makeBriefing({ status: 'READY', anchorDate: '2026-11-29', headline: '昨日已生成简报' })
+    }
+    return makeBriefing({
+      status: 'ABSENT',
+      anchorDate: '2026-11-30',
+      headline: null,
+      overview: null,
+      generatedAt: null,
+    })
+  }
+
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const owner = scope.run(() => useTrendOwner())
+  await flushMicrotasks(8)
+  assert.equal(owner.job.value?.jobId, todayId)
+  assert.equal(owner.briefing.value?.status, 'ABSENT')
+  assert.deepEqual(jobCalls, [todayId])
+
+  // 第 1 次点昨天：查一次昨天任务，并自动联动查 2026-11-29 简报。
+  await owner.selectJob(yesterdayId)
+  await flushMicrotasks(8)
+  assert.equal(owner.job.value?.jobId, yesterdayId)
+  assert.equal(owner.briefingPeriodKey.value, '2026-11-29')
+  assert.equal(owner.briefing.value?.status, 'READY')
+  assert.equal(owner.briefing.value?.headline, '昨日已生成简报')
+  assert.deepEqual(jobCalls, [todayId, yesterdayId])
+
+  // 随后连续来回切换 4 次：全部命中终态缓存，零次新增 getTrendJob 请求。
+  await owner.selectJob(todayId)
+  await owner.selectJob(yesterdayId)
+  await owner.selectJob(todayId)
+  await owner.selectJob(yesterdayId)
+  await flushMicrotasks(8)
+  assert.deepEqual(jobCalls, [todayId, yesterdayId])
+  assert.equal(owner.briefingPeriodKey.value, '2026-11-29')
+  assert.equal(briefingQueries.at(-1), '2026-11-29')
+
+  // 手动点「重查任务」遇 429 只冷却查询，绝不误锁顶部更新按钮的 waiting。
+  state.handlers.getTrendJob = async () => {
+    throw new ApiError('too many requests', 429, 2)
+  }
+  await owner.refreshJob({ cascade: false })
+  assert.equal(owner.jobQueryWaiting.value, true)
+  assert.equal(owner.waiting.value, false)
+  assert.match(owner.jobError.value, /查询较频繁/)
+})
+
 function installManualTimers(t) {
   let nextId = 1
   const pending = new Map()
@@ -981,6 +1062,14 @@ test('TrendTaskProgress.vue 去除常驻「按需」副文案，按状态对齐�
         (n) => n.tag === 'li' && String(n.props.class ?? '').includes('completed'),
       )
       assert.equal(completedSteps.length, item.expectedCompletedCount)
+      // 固定摘要必须完整位于折叠详情区之前，避免两个折叠项夹断固定文本。
+      if (item.job?.summary) {
+        const metaIndex = text.indexOf('受理于')
+        const detailsIndex = text.indexOf('资料与正文覆盖')
+        const timeIndex = text.indexOf('执行时间')
+        assert.ok(metaIndex >= 0 && detailsIndex > metaIndex, '资料与正文覆盖应位于受理时间等固定文本下方')
+        assert.ok(timeIndex > detailsIndex, '执行时间应紧跟资料与正文覆盖统一收纳在下方')
+      }
     })
   }
 })

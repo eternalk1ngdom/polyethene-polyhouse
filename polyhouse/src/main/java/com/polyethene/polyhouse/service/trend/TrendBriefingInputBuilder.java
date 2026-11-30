@@ -83,18 +83,26 @@ public final class TrendBriefingInputBuilder {
         }
 
         // 先构造窗口固定摘要，再按优先级逐条装入候选仓库，同时满足「最多 45 条」与「转义后用户材料 <= 16 KiB」双硬界。
+        // 发给模型的 recurringRepos 必须与已入选候选白名单保持严格子集一致，避免模型引用资料中的多日仓后被防幻觉校验误拒。
         Map<String, Object> baseMaterial = buildBaseMaterial(stats);
         List<CandidateRepo> selected = new ArrayList<>();
+        Set<String> selectedLowerNames = new HashSet<>();
         List<Map<String, Object>> candidatePayload = new ArrayList<>();
-        String materialJson = writeCanonicalMaterial(baseMaterial, candidatePayload);
+        String materialJson = writeCanonicalMaterial(baseMaterial, List.of(), candidatePayload);
 
         for (var candidate : uniqueByName) {
             if (selected.size() >= MAX_CANDIDATE_REPOS) break;
             var entry = candidateToMap(candidate);
+            String lower = TrendWindowIdentity.lowerName(candidate.fullName());
             candidatePayload.add(entry);
-            String attempt = writeCanonicalMaterial(baseMaterial, candidatePayload);
+            selectedLowerNames.add(lower);
+            String attempt = writeCanonicalMaterial(
+                    baseMaterial,
+                    filterRecurringSummary(stats, selectedLowerNames),
+                    candidatePayload);
             if (escapedJsonStringBytes(attempt) > MAX_ESCAPED_MATERIAL_BYTES) {
                 candidatePayload.removeLast();
+                selectedLowerNames.remove(lower);
                 break;
             }
             selected.add(candidate);
@@ -149,9 +157,17 @@ public final class TrendBriefingInputBuilder {
             categorySummary.add(item);
         }
         root.put("categorySummary", categorySummary);
+        return root;
+    }
 
+    /** 仅向模型提供已入选候选池（白名单）的多日上榜仓库，防止模型引用未入白名单仓库触发 UNLISTED_EVIDENCE_REPO。 */
+    private static List<Map<String, Object>> filterRecurringSummary(
+            TrendWindowStatsVO stats, Set<String> selectedLowerNames) {
         List<Map<String, Object>> recurringSummary = new ArrayList<>();
         for (var rec : stats.recurringRepos()) {
+            if (!selectedLowerNames.contains(TrendWindowIdentity.lowerName(rec.fullName()))) {
+                continue;
+            }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("fullName", rec.fullName());
             item.put("category", rec.category());
@@ -160,8 +176,7 @@ public final class TrendBriefingInputBuilder {
             item.put("anchorStreakDays", rec.anchorStreakDays());
             recurringSummary.add(item);
         }
-        root.put("recurringRepos", recurringSummary);
-        return root;
+        return recurringSummary;
     }
 
     private static Map<String, Object> candidateToMap(CandidateRepo candidate) {
@@ -175,8 +190,12 @@ public final class TrendBriefingInputBuilder {
         return item;
     }
 
-    private static String writeCanonicalMaterial(Map<String, Object> baseMaterial, List<Map<String, Object>> candidates) {
+    private static String writeCanonicalMaterial(
+            Map<String, Object> baseMaterial,
+            List<Map<String, Object>> recurringSummary,
+            List<Map<String, Object>> candidates) {
         Map<String, Object> full = new LinkedHashMap<>(baseMaterial);
+        full.put("recurringRepos", recurringSummary);
         full.put("candidates", candidates);
         try {
             return CANONICAL_JSON.writeValueAsString(full);

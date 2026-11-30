@@ -30,6 +30,15 @@ const BRIEFING_RECHECK_DELAY_MS = 8000
 const BRIEFING_RECHECK_MAX_ATTEMPTS = 3
 /** 进页时若最近一次定时任务刚在此时长内结束，也顺带做一次有界简报复查以防撞上收尾窗口。 */
 const RECENT_SCHEDULED_WINDOW_MS = 60_000
+/** 会话内终态任务详情缓存上限，切换最近 5 条历史任务零重复请求，切账号/退出立即清空。 */
+const JOB_CACHE_MAX = 10
+
+const beijingDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
 
 function isJobActive(state: TrendJob['state'] | undefined): boolean {
   return state === 'QUEUED' || state === 'RUNNING'
@@ -37,6 +46,24 @@ function isJobActive(state: TrendJob['state'] | undefined): boolean {
 
 function isJobPublished(state: TrendJob['state'] | undefined): boolean {
   return state === 'SUCCEEDED' || state === 'PARTIAL'
+}
+
+function isJobTerminal(state: TrendJob['state'] | undefined): boolean {
+  return (
+    state === 'SUCCEEDED' ||
+    state === 'PARTIAL' ||
+    state === 'FAILED' ||
+    state === 'INTERRUPTED'
+  )
+}
+
+/** 将任务时间换算为北京日期（YYYY-MM-DD），用于联动查询对应历史日期的 7 日风口简报。 */
+function trendBeijingDate(instant: string | null | undefined): string | null {
+  if (!instant) return null
+  const parsed = new Date(instant)
+  if (Number.isNaN(parsed.getTime())) return null
+  const formatted = beijingDateFormatter.format(parsed)
+  return /^\d{4}-\d{2}-\d{2}$/.test(formatted) ? formatted : null
 }
 
 /** 丢失提交响应时保留原编号，只有屋主再次点击才发送同一请求。 */
@@ -47,6 +74,7 @@ export function useTrendOwner() {
   )
   const job = ref<TrendJob | null>(null)
   const briefing = ref<TrendBriefing | null>(null)
+  const briefingPeriodKey = ref<string | undefined>(undefined)
   const scheduleStatus = ref<TrendScheduleStatus | null>(null)
   const intent = ref<string | null>(null)
   const knownJobId = ref<string | null>(null)
@@ -61,21 +89,36 @@ export function useTrendOwner() {
   const scheduleError = ref('')
   const submissionNote = ref('')
   const briefingNote = ref('')
-  const jobWaitUntil = ref(0)
+  const submitWaitUntil = ref(0)
+  const jobQueryWaitUntil = ref(0)
   const briefingWaitUntil = ref(0)
   const scheduleWaitUntil = ref(0)
   const waiting = ref(false)
+  const jobQueryWaiting = ref(false)
   const briefingWaiting = ref(false)
   const active = computed(() => isJobActive(job.value?.state))
+  const jobCache = new Map<string, TrendJob>()
   let session: OwnerSession | undefined
   let poll: ReturnType<typeof setTimeout> | undefined
-  let unblock: ReturnType<typeof setTimeout> | undefined
+  let unblockSubmit: ReturnType<typeof setTimeout> | undefined
+  let unblockJobQuery: ReturnType<typeof setTimeout> | undefined
   let briefingUnblock: ReturnType<typeof setTimeout> | undefined
   let briefingRecheckTimer: ReturnType<typeof setTimeout> | undefined
   let briefingRecheckRemaining = 0
   let jobRequestSeq = 0
+  let briefingRequestSeq = 0
   let pinnedHistoryJobId: string | null = null
   let lastLatestRecentJobId: string | null = null
+
+  function cacheTerminalJob(record: TrendJob): void {
+    if (!isJobTerminal(record.state)) return
+    jobCache.delete(record.jobId)
+    jobCache.set(record.jobId, record)
+    if (jobCache.size > JOB_CACHE_MAX) {
+      const oldest = jobCache.keys().next().value
+      if (oldest) jobCache.delete(oldest)
+    }
+  }
 
   function cancelBriefingRecheck(): void {
     clearTimeout(briefingRecheckTimer)
@@ -94,14 +137,18 @@ export function useTrendOwner() {
       for (const wake of waiters) wake()
     }
     clearTimeout(poll)
-    clearTimeout(unblock)
+    clearTimeout(unblockSubmit)
+    clearTimeout(unblockJobQuery)
     clearTimeout(briefingUnblock)
     cancelBriefingRecheck()
+    jobCache.clear()
     jobRequestSeq += 1
+    briefingRequestSeq += 1
     pinnedHistoryJobId = null
     lastLatestRecentJobId = null
     job.value = null
     briefing.value = null
+    briefingPeriodKey.value = undefined
     scheduleStatus.value = null
     intent.value = null
     knownJobId.value = null
@@ -115,10 +162,12 @@ export function useTrendOwner() {
     scheduleError.value = ''
     submissionNote.value = ''
     briefingNote.value = ''
-    jobWaitUntil.value = 0
+    submitWaitUntil.value = 0
+    jobQueryWaitUntil.value = 0
     briefingWaitUntil.value = 0
     scheduleWaitUntil.value = 0
     waiting.value = false
+    jobQueryWaiting.value = false
     briefingWaiting.value = false
   }
 
@@ -175,15 +224,26 @@ export function useTrendOwner() {
     }, delay)
   }
 
-  function onJobRateLimit(failure: ApiError): void {
+  function onSubmitRateLimit(failure: ApiError): void {
     const delay = (failure.retryAfterSeconds ?? 5) * 1000
-    jobWaitUntil.value = Date.now() + delay
+    submitWaitUntil.value = Date.now() + delay
     waiting.value = true
-    clearTimeout(unblock)
-    unblock = setTimeout(() => {
+    clearTimeout(unblockSubmit)
+    unblockSubmit = setTimeout(() => {
       waiting.value = false
     }, delay)
     jobError.value = '请求较频繁或更新正在冷却，请稍后重试。'
+  }
+
+  function onJobQueryRateLimit(failure: ApiError): void {
+    const delay = (failure.retryAfterSeconds ?? 3) * 1000
+    jobQueryWaitUntil.value = Date.now() + delay
+    jobQueryWaiting.value = true
+    clearTimeout(unblockJobQuery)
+    unblockJobQuery = setTimeout(() => {
+      jobQueryWaiting.value = false
+    }, delay)
+    jobError.value = '任务查询较频繁，请稍后再试。'
   }
 
   function isBriefingCaughtUp(): boolean {
@@ -292,7 +352,7 @@ export function useTrendOwner() {
       !current ||
       !target ||
       (!options?.allowWhileBusy && jobBusy.value) ||
-      Date.now() < jobWaitUntil.value
+      Date.now() < jobQueryWaitUntil.value
     ) {
       return
     }
@@ -307,6 +367,7 @@ export function useTrendOwner() {
       if (!result || session !== current || seq !== jobRequestSeq) return
       const wasActive = active.value
       job.value = result
+      cacheTerminalJob(result)
       knownJobId.value = result.jobId
       if (intent.value === target) intent.value = null
       remember(current)
@@ -317,8 +378,8 @@ export function useTrendOwner() {
     } catch (failure: unknown) {
       if (session !== current || seq !== jobRequestSeq) return
       if (failure instanceof ApiError && failure.status === 429) {
-        onJobRateLimit(failure)
-        if (active.value) schedulePoll(Math.max(5000, jobWaitUntil.value - Date.now() + 100))
+        onJobQueryRateLimit(failure)
+        if (active.value) schedulePoll(Math.max(5000, jobQueryWaitUntil.value - Date.now() + 100))
       } else if (failure instanceof ApiError && failure.status === 404) {
         job.value = null
         knownJobId.value = null
@@ -332,21 +393,45 @@ export function useTrendOwner() {
     }
   }
 
-  /** 屋主在「最近 5 条任务记录」中点选任意历史/定时任务，加载其完整执行统计到上方卡片。 */
+  /** 屋主在「最近 5 条任务记录」中点选任意历史/定时任务，终态命中缓存 0 请求秒切，并同步联动对应日期的 7 日风口简报。 */
   async function selectJob(jobId: string): Promise<void> {
     const current = session
     if (!current || !isTrendId(jobId) || intent.value) return
-    const latestId = scheduleStatus.value?.recentJobs[0]?.jobId ?? null
-    pinnedHistoryJobId = latestId && jobId !== latestId ? jobId : null
+    const recentList = scheduleStatus.value?.recentJobs ?? []
+    const latestId = recentList[0]?.jobId ?? null
+    const isLatest = Boolean(latestId && jobId === latestId)
+    pinnedHistoryJobId = isLatest ? null : jobId
     submissionNote.value = ''
+    jobError.value = ''
     knownJobId.value = jobId
     remember(current)
+
+    const cached = jobCache.get(jobId)
+    const listed = recentList.find((item) => item.jobId === jobId)
+    const targetBriefingDate = isLatest
+      ? undefined
+      : (trendBeijingDate(cached?.completedAt ?? cached?.createdAt ?? listed?.completedAt ?? listed?.createdAt) ??
+        undefined)
+    const briefingDateChanged = targetBriefingDate !== briefingPeriodKey.value
+    briefingPeriodKey.value = targetBriefingDate
+    if (briefingDateChanged) {
+      briefingNote.value = ''
+      void refreshBriefing({ periodKey: targetBriefingDate })
+    }
+
+    if (cached && isJobTerminal(cached.state)) {
+      clearTimeout(poll)
+      jobRequestSeq += 1
+      jobBusy.value = false
+      job.value = cached
+      return
+    }
     await refreshJob({ cascade: false, targetId: jobId, allowWhileBusy: true })
   }
 
   async function submit(): Promise<void> {
     const current = session
-    if (!current || jobBusy.value || active.value || Date.now() < jobWaitUntil.value) return
+    if (!current || jobBusy.value || active.value || Date.now() < submitWaitUntil.value) return
     if (!intent.value && !globalThis.crypto?.randomUUID) {
       jobError.value = '请在安全连接下提交更新。'
       return
@@ -354,6 +439,7 @@ export function useTrendOwner() {
     const hadPriorIntent = intent.value !== null
     const requestId = intent.value ?? globalThis.crypto.randomUUID()
     pinnedHistoryJobId = null
+    briefingPeriodKey.value = undefined
     intent.value = requestId
     remember(current)
     const seq = ++jobRequestSeq
@@ -366,6 +452,7 @@ export function useTrendOwner() {
       )
       if (!result || session !== current || seq !== jobRequestSeq) return
       job.value = result.job
+      cacheTerminalJob(result.job)
       knownJobId.value = result.job.jobId
       intent.value = null
       remember(current)
@@ -390,7 +477,7 @@ export function useTrendOwner() {
         remember(current)
       }
       if (failure instanceof ApiError && failure.status === 429) {
-        onJobRateLimit(failure)
+        onSubmitRateLimit(failure)
       } else if (definiteRejection && failure instanceof ApiError) {
         jobError.value = failure.message || '当前无法发起本次更新，请刷新后重试。'
       } else {
@@ -422,26 +509,31 @@ export function useTrendOwner() {
     return '当前无法连接模型或请求未发出，未产生费用。'
   }
 
-  async function refreshBriefing(options?: { keepRecheck?: boolean }): Promise<void> {
+  async function refreshBriefing(options?: {
+    keepRecheck?: boolean
+    periodKey?: string
+  }): Promise<void> {
     const current = session
-    if (!current || briefingBusy.value || briefingGenerating.value) return
+    if (!current || briefingGenerating.value) return
+    const targetPeriodKey = options && 'periodKey' in options ? options.periodKey : briefingPeriodKey.value
     if (!options?.keepRecheck) cancelBriefingRecheck()
+    const seq = ++briefingRequestSeq
     briefingBusy.value = true
     briefingError.value = ''
     try {
-      const result = await getTrendBriefing(undefined, current.requests.signal)
-      if (session !== current) return
+      const result = await getTrendBriefing(targetPeriodKey, current.requests.signal)
+      if (session !== current || seq !== briefingRequestSeq) return
       briefing.value = result
       if (isBriefingCaughtUp()) cancelBriefingRecheck()
     } catch (failure: unknown) {
-      if (session !== current) return
+      if (session !== current || seq !== briefingRequestSeq) return
       if (failure instanceof ApiError && failure.status === 404) {
         briefing.value = null
       } else {
         briefingError.value = '暂时无法读取风口简报状态，请稍后重试。'
       }
     } finally {
-      if (session === current) briefingBusy.value = false
+      if (session === current && seq === briefingRequestSeq) briefingBusy.value = false
     }
   }
 
@@ -449,6 +541,7 @@ export function useTrendOwner() {
     const current = session
     if (!current || briefingGenerating.value || Date.now() < briefingWaitUntil.value) return
     cancelBriefingRecheck()
+    const seq = ++briefingRequestSeq
     briefingGenerating.value = true
     briefingError.value = ''
     briefingNote.value = ''
@@ -456,15 +549,15 @@ export function useTrendOwner() {
       const result = await runManaged(current, () =>
         generateTrendBriefing(
           current.token,
-          briefing.value?.anchorDate,
+          briefing.value?.anchorDate ?? briefingPeriodKey.value,
           current.requests.signal,
         ),
       )
-      if (!result || session !== current) return
+      if (!result || session !== current || seq !== briefingRequestSeq) return
       briefing.value = result.briefing
       briefingNote.value = briefingOutcomeNote(result.outcome)
     } catch (failure: unknown) {
-      if (session !== current) return
+      if (session !== current || seq !== briefingRequestSeq) return
       if (failure instanceof ApiError && failure.status === 429) {
         onBriefingRateLimit(failure)
       } else if (failure instanceof ApiError && failure.message) {
@@ -473,7 +566,7 @@ export function useTrendOwner() {
         briefingError.value = '风口简报生成未收到完整确认，请先刷新状态确认结果。'
       }
     } finally {
-      if (session === current) briefingGenerating.value = false
+      if (session === current && seq === briefingRequestSeq) briefingGenerating.value = false
     }
   }
 
@@ -509,13 +602,14 @@ export function useTrendOwner() {
     // 管理槽已释放后再串行拉取最新任务完整摘要，保证初始化在途并发严格 ≤ 1。
     if (nextSyncCandidate) {
       pinnedHistoryJobId = null
+      briefingPeriodKey.value = undefined
       submissionNote.value = ''
       knownJobId.value = nextSyncCandidate.jobId
       remember(current)
       await refreshJob({ cascade: false, targetId: nextSyncCandidate.jobId })
       if (session !== current) return
       if (previousLatestJobId && previousLatestJobId !== nextSyncCandidate.jobId) {
-        void refreshBriefing()
+        void refreshBriefing({ periodKey: undefined })
       }
       const synced = job.value
       if (synced && shouldRecheckScheduledBriefing(synced, result, true)) {
@@ -586,6 +680,7 @@ export function useTrendOwner() {
     allowed,
     job,
     briefing,
+    briefingPeriodKey,
     scheduleStatus,
     intent,
     knownJobId,
@@ -602,6 +697,7 @@ export function useTrendOwner() {
     briefingNote,
     active,
     waiting,
+    jobQueryWaiting,
     briefingWaiting,
     refreshJob,
     selectJob,

@@ -20,6 +20,8 @@ interface Props {
   rechecking?: boolean
   /** 今日自动日报已发布且开启了自动串联简报，但本期简报暂未落库。 */
   autoPublishMissingHint?: boolean
+  /** 当屋主在下方历史列表切换日期时，当前查看的目标锚点日（YYYY-MM-DD）；null 表示跟随最新一期。 */
+  targetDate?: string | null
   /** 状态读取或触发失败的提示。 */
   error: string
   /** 最近一次生成动作的结果说明。 */
@@ -35,7 +37,7 @@ const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
 const statusText = computed(() => {
-  if (!props.briefing) return '暂无日报'
+  if (!props.briefing) return props.targetDate ? '该日暂无日刊' : '暂无日报'
   if (props.briefing.status === 'ABSENT') return '未生成'
   return props.briefing.stale ? '快照已更新' : '已是最新'
 })
@@ -92,7 +94,11 @@ const thresholdHint = computed(() => {
         </div>
         <p class="subtitle">
           <template v-if="briefing">
-            锚点日 {{ briefing.anchorDate }} · 单次模型调用，同指纹输入零费用复用
+            {{ targetDate ? '所选历史锚点日' : '锚点日' }} {{ briefing.anchorDate }} ·
+            单次模型调用，同指纹输入零费用复用
+          </template>
+          <template v-else-if="targetDate">
+            锚点日 {{ targetDate }} 暂无已发布日刊，无法查看或生成对应 7 日风口简报
           </template>
           <template v-else> 按需生成近 7 日跨项目技术风口导读（需至少 3 天样本） </template>
         </p>

@@ -23,11 +23,18 @@ public class TrendConfiguration {
         return registration;
     }
 
-    /** 先于会话Redis和数据库拒绝管理入口过载；共享地址使用同一预算，伪造头不能增加额度。 */
+    /**
+     * 先于会话 Redis 和数据库拒绝管理入口过载；共享地址使用同一预算，伪造头不能增加额度。
+     * 写/付费操作（POST 等）维持严格预算（30/分、突发 6、并发 2），只读查询（GET/HEAD）使用独立读预算
+     * （60/分、突发 15、并发 2），防止屋主连续查看最近历史任务误撞写操作限流。
+     */
     @Bean
     public FilterRegistrationBean<ApiRequestLimitFilter> trendManagementLimit(ObjectMapper json) {
-        var budget = new ApiRequestBudget(new ApiLimitProperties.Budget(30, 6, 2), System::nanoTime);
-        var registration = new FilterRegistrationBean<>(new ApiRequestLimitFilter(json, request -> budget));
+        var readBudget = new ApiRequestBudget(new ApiLimitProperties.Budget(60, 15, 2), System::nanoTime);
+        var writeBudget = new ApiRequestBudget(new ApiLimitProperties.Budget(30, 6, 2), System::nanoTime);
+        var registration = new FilterRegistrationBean<>(new ApiRequestLimitFilter(json, request ->
+                HttpMethod.GET.matches(request.getMethod()) || HttpMethod.HEAD.matches(request.getMethod())
+                        ? readBudget : writeBudget));
         registration.setName("trendManagementLimit");
         registration.addUrlPatterns("/api/manage/trend/*");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 14);

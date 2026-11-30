@@ -47,13 +47,28 @@ class TrendManagementLimitHttpTest {
                     .POST(HttpRequest.BodyPublishers.ofString("x".repeat(384 * 1024 + 1))).build(), HttpResponse.BodyHandlers.ofString());
             assertThat(large.statusCode()).isEqualTo(413); verifyNoInteractions(auth, jobs, fees);
             HttpResponse<String> rateLimited = null;
-            for (int i = 0; i < 12; i++) {
+            // 只读管理 GET 拥有独立读预算（burst=15），循环足够次数以验证超额必返 429 + Retry-After。
+            for (int i = 0; i < 20; i++) {
                 String path = i % 2 == 0 ? "/api/manage/trend/jobs?jobId=" + ID : "/api/manage/trend/fees";
                 var response = client.send(request(path, i + 5).GET().build(), HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() == 429) { limited(response); rateLimited = response; break; }
                 assertThat(response.statusCode()).isEqualTo(200);
             }
             assertThat(rateLimited).isNotNull();
+            // 写操作 POST 独立走严格写预算（burst=6），不因只读桶放宽而松懈，也不被只读桶耗尽连坐。
+            when(jobs.submit(any(), any())).thenReturn(new TrendJobSubmissionVO(true, false,
+                    new TrendJobVO(ID, "QUEUED", "QUEUED", false, TrendAiFixture.NOW,
+                            null, null, TrendAiFixture.NOW.plusSeconds(1800), null, null)));
+            HttpResponse<String> writeLimited = null;
+            String body = "{\"requestId\":\"" + ID + "\"}";
+            for (int i = 0; i < 10; i++) {
+                var response = client.send(request("/api/manage/trend/jobs", i + 40)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() == 429) { limited(response); writeLimited = response; break; }
+                assertThat(response.statusCode()).isEqualTo(202);
+            }
+            assertThat(writeLimited).isNotNull();
             // 按 429 响应携带的 Retry-After 有界轮询恢复，避免单次固定 sleep 在调度抖动时误红。
             int retryAfter = Integer.parseInt(rateLimited.headers().firstValue("Retry-After").orElseThrow());
             assertThat(awaitRecovery(client, "/api/manage/trend/fees", 20, retryAfter)).isEqualTo(200);

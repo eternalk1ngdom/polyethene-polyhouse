@@ -17,6 +17,7 @@ const {
   allowed,
   job,
   briefing,
+  briefingPeriodKey,
   scheduleStatus,
   intent,
   knownJobId,
@@ -33,6 +34,7 @@ const {
   briefingNote,
   active,
   waiting,
+  jobQueryWaiting,
   briefingWaiting,
   refreshJob,
   selectJob,
@@ -45,10 +47,11 @@ const {
 
 const selectedJobId = computed(() => (intent.value ? null : (job.value?.jobId ?? knownJobId.value)))
 
-/** 今日自动日报已发布且开启了自动简报串联，但本期简报仍未落库时，在简报卡给出清晰解释。 */
+/** 仅查看今日且今日自动日报已发布、开启自动串联简报但本期简报暂未落库时，在简报卡给出清晰解释。 */
 const autoBriefingMissingHint = computed(
   () =>
     !briefingRechecking.value &&
+    (!briefingPeriodKey.value || briefingPeriodKey.value === scheduleStatus.value?.todayDate) &&
     scheduleStatus.value?.todayStatus === 'PUBLISHED_AUTO' &&
     scheduleStatus.value.briefingAutoEnabled &&
     briefing.value?.status === 'ABSENT' &&
@@ -110,7 +113,7 @@ const autoBriefingMissingHint = computed(
           :job="intent ? null : job"
           :tracking="Boolean(intent || knownJobId)"
           :busy="jobBusy"
-          :waiting="waiting"
+          :waiting="jobQueryWaiting"
           :error="jobError"
           :note="submissionNote"
           @refresh="refreshJob"
@@ -122,6 +125,7 @@ const autoBriefingMissingHint = computed(
           :waiting="briefingWaiting"
           :rechecking="briefingRechecking"
           :auto-publish-missing-hint="autoBriefingMissingHint"
+          :target-date="briefingPeriodKey ?? null"
           :error="briefingError"
           :note="briefingNote"
           @refresh="refreshBriefing"
