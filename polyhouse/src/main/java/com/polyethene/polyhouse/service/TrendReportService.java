@@ -13,12 +13,15 @@ import com.polyethene.polyhouse.model.entity.TrendReportRecord;
 import com.polyethene.polyhouse.model.vo.TrendPeriodsVO;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.model.vo.TrendWindowStatsVO;
+import com.polyethene.polyhouse.service.trend.TrendMemoryCache;
 import com.polyethene.polyhouse.service.trend.TrendPresenceCalculator;
 import com.polyethene.polyhouse.service.trend.TrendWindowAggregator;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -28,39 +31,89 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** 公开查询以数据库发布指针为准，可选内容Redis与身份无关，阅读不会触发生成。 */
+/** 公开查询以数据库发布指针为准，并辅以有界进程内热点缓存降压；可选内容 Redis 与身份无关，阅读不会触发生成。 */
 @Service
 public class TrendReportService {
     private static final Logger LOGGER = LoggerFactory.getLogger(TrendReportService.class);
+    private static final String LATEST_KEY = "LATEST";
+    private static final int REPORT_CACHE_LIMIT = 24;
+    private static final int WINDOW_CACHE_LIMIT = 24;
+    private static final int PERIODS_CACHE_LIMIT = 32;
+    private static final Duration LATEST_TTL = Duration.ofSeconds(60);
+    private static final Duration SPECIFIC_TTL = Duration.ofMinutes(5);
+    private static final Duration PERIODS_TTL = Duration.ofSeconds(60);
+
     private final TrendMapper mapper;
     private final ObjectMapper json;
     private final TrendProperties settings;
     private final TrendReportCache cache;
+    private final AtomicLong cacheEpoch = new AtomicLong();
+    private final TrendMemoryCache<String, TrendReportVO> reportHotCache;
+    private final TrendMemoryCache<String, TrendWindowStatsVO> windowHotCache;
+    private final TrendMemoryCache<String, TrendPeriodsVO> periodsHotCache;
 
     /** 延迟到实际查询才访问新表，未迁移的既有应用仍可正常启动。 */
     public TrendReportService(TrendMapper mapper, ObjectMapper json, TrendProperties settings) {
-        this(mapper, json, settings, null);
+        this(mapper, json, settings, null, Clock.systemUTC());
     }
 
-    /** 内容缓存独立开关，旧内部构造/未启用配置保持原查询路径。 */
-    @Autowired
+    /** 兼容既有测试构造：使用默认 UTC 时钟初始化进程内热点缓存。 */
     public TrendReportService(TrendMapper mapper, ObjectMapper json, TrendProperties settings, TrendReportCache cache) {
+        this(mapper, json, settings, cache, Clock.systemUTC());
+    }
+
+    /** 内容缓存独立开关，统一注入时钟驱动进程内有界热点缓存过期与主动失效。 */
+    @Autowired
+    public TrendReportService(TrendMapper mapper, ObjectMapper json, TrendProperties settings,
+                              TrendReportCache cache, Clock clock) {
         this.mapper = mapper;
         this.json = json;
         this.settings = settings;
         this.cache = cache;
+        Clock effectiveClock = clock == null ? Clock.systemUTC() : clock;
+        this.reportHotCache = new TrendMemoryCache<>(REPORT_CACHE_LIMIT, effectiveClock);
+        this.windowHotCache = new TrendMemoryCache<>(WINDOW_CACHE_LIMIT, effectiveClock);
+        this.periodsHotCache = new TrendMemoryCache<>(PERIODS_CACHE_LIMIT, effectiveClock);
     }
 
-    /** 校验日期与周期，读取最新或某日当前发布版本并实时附加前 7 日榜单异动；无报告返回 404。 */
+    /** 当前发布代数：日报发布主动失效时递增，供简报查询零循环依赖感知底层日榜变更。 */
+    public long cacheEpoch() {
+        return cacheEpoch.get();
+    }
+
+    /** 发布新日报后主动清空全部进程内热点缓存；先递增代数再清空，防止并发回源把旧版写回新代数。 */
+    public void evictHotCache() {
+        cacheEpoch.incrementAndGet();
+        reportHotCache.clear();
+        windowHotCache.clear();
+        periodsHotCache.clear();
+    }
+
+    /** 校验日期与周期，优先命中进程内有界热点缓存，未命中时回源并实时附加前 7 日榜单异动；无报告返回 404。 */
     public TrendReportVO report(TrendReportQueryDTO request) {
         requireEnabled();
         if (!"DAILY".equals(request.periodType())) throw invalid();
         LocalDate date = date(request.periodKey());
-        return enrichWithPresence(loadPublishedReport(date));
+        String cacheKey = date == null ? LATEST_KEY : date.toString();
+        long epoch = cacheEpoch.get();
+        TrendReportVO cached = reportHotCache.get(cacheKey, epoch);
+        if (cached != null) {
+            return cached;
+        }
+        EnrichedReport enriched = enrichWithPresence(loadPublishedReport(date));
+        if (enriched.cacheable() && epoch == cacheEpoch.get()) {
+            Duration ttl = date == null ? LATEST_TTL : SPECIFIC_TTL;
+            reportHotCache.put(cacheKey, enriched.view(), ttl, epoch);
+            if (date == null) {
+                reportHotCache.put(enriched.view().periodKey().toString(), enriched.view(), SPECIFIC_TTL, epoch);
+            }
+        }
+        return enriched.view();
     }
 
     /** 只用最近已发布版本中的稳定 ID 排采集顺序；没有历史或读不到提示时仍可生成首份日报。 */
@@ -100,19 +153,20 @@ public class TrendReportService {
     }
 
     /**
-     * 基于前 7 个自然日已发布快照实时计算异动身份；历史查询或单条归档异常时优雅降级，不阻断当期主日报阅读。
+     * 基于前 7 个自然日已发布快照实时计算异动身份；历史查询或单条归档异常时优雅降级，
+     * 仅在未发生数据库降级时标记可缓存，防止短暂连接抖动把降级结果写入热点缓存。
      */
-    private TrendReportVO enrichWithPresence(TrendReportVO current) {
+    private EnrichedReport enrichWithPresence(TrendReportVO current) {
         LocalDate anchor = current.periodKey();
         List<TrendReportRecord> priorRecords;
         try {
             priorRecords = mapper.publishedRange(anchor.minusDays(TrendPresenceCalculator.LOOKBACK_DAYS), anchor.minusDays(1));
         } catch (DataAccessException failure) {
             LOGGER.warn("星潮前 7 日历史快照读取失败，降级隐藏当期异动标识");
-            return current;
+            return new EnrichedReport(current, false);
         }
         if (priorRecords == null || priorRecords.isEmpty()) {
-            return current;
+            return new EnrichedReport(current, true);
         }
         List<TrendReportVO> priorViews = new ArrayList<>(priorRecords.size());
         for (var record : priorRecords) {
@@ -122,37 +176,69 @@ public class TrendReportService {
                 LOGGER.warn("星潮历史快照损坏已跳过：periodDate={}", record.periodDate());
             }
         }
-        return TrendPresenceCalculator.enrich(current, priorViews);
+        return new EnrichedReport(TrendPresenceCalculator.enrich(current, priorViews), true);
     }
 
-    /** 支持游标分页与按月查询两种有界模式（互斥），并附带全局最早/最晚日期边界，不计算全表 COUNT。 */
+    /** 支持游标分页与按月查询两种有界模式（互斥），优先命中 60 秒热点缓存，不计算全表 COUNT。 */
     public TrendPeriodsVO periods(TrendPeriodsQueryDTO request) {
         requireEnabled();
         if (!"DAILY".equals(request.periodType()) || request.limit() < 1 || request.limit() > 30) throw invalid();
         if (request.month() != null && request.before() != null) throw invalid();
         YearMonth month = yearMonth(request.month());
         LocalDate before = date(request.before());
+        String cacheKey = month != null
+                ? "M:" + month
+                : "B:" + (before == null ? "FIRST" : before) + ":" + request.limit();
+        long epoch = cacheEpoch.get();
+        TrendPeriodsVO cached = periodsHotCache.get(cacheKey, epoch);
+        if (cached != null) {
+            return cached;
+        }
         try {
             var bounds = mapper.periodBounds();
             LocalDate earliest = bounds == null ? null : bounds.earliestDate();
             LocalDate latest = bounds == null ? null : bounds.latestDate();
+            final TrendPeriodsVO result;
             if (month != null) {
                 var monthDates = mapper.periodsInMonth(month.atDay(1), month.atEndOfMonth());
-                return new TrendPeriodsVO("DAILY", monthDates == null ? List.of() : monthDates, null, earliest, latest);
+                result = new TrendPeriodsVO("DAILY", monthDates == null ? List.of() : monthDates, null, earliest, latest);
+            } else {
+                var dates = mapper.periods(before, request.limit() + 1);
+                boolean more = dates.size() > request.limit();
+                var page = dates.subList(0, Math.min(dates.size(), request.limit()));
+                result = new TrendPeriodsVO("DAILY", page, more ? page.getLast() : null, earliest, latest);
             }
-            var dates = mapper.periods(before, request.limit() + 1);
-            boolean more = dates.size() > request.limit();
-            var page = dates.subList(0, Math.min(dates.size(), request.limit()));
-            return new TrendPeriodsVO("DAILY", page, more ? page.getLast() : null, earliest, latest);
+            if (epoch == cacheEpoch.get()) {
+                periodsHotCache.put(cacheKey, result, PERIODS_TTL, epoch);
+            }
+            return result;
         } catch (DataAccessException failure) { throw unavailable(); }
     }
 
-    /** 基于已发布日榜做 7 日窗口确定性统计；锚点无日报返回 404，绝不触发采集或模型调用。 */
+    /** 基于已发布日榜做 7 日窗口确定性统计；优先命中进程内热点缓存，锚点无日报返回 404，绝不触发采集或模型调用。 */
     public TrendWindowStatsVO window(TrendWindowQueryDTO request) {
         if (request == null || !"DAILY".equals(request.periodType())) throw invalid();
+        requireEnabled();
+        LocalDate requested = date(request.periodKey());
+        String cacheKey = requested == null ? LATEST_KEY : requested.toString();
+        long epoch = cacheEpoch.get();
+        TrendWindowStatsVO cached = windowHotCache.get(cacheKey, epoch);
+        if (cached != null) {
+            return cached;
+        }
         var snapshot = windowSnapshot(request.periodKey());
-        return TrendWindowAggregator.aggregate(snapshot.anchorDate(), snapshot.reports());
+        var stats = TrendWindowAggregator.aggregate(snapshot.anchorDate(), snapshot.reports());
+        if (epoch == cacheEpoch.get()) {
+            Duration ttl = requested == null ? LATEST_TTL : SPECIFIC_TTL;
+            windowHotCache.put(cacheKey, stats, ttl, epoch);
+            if (requested == null) {
+                windowHotCache.put(stats.anchorDate().toString(), stats, SPECIFIC_TTL, epoch);
+            }
+        }
+        return stats;
     }
+
+    private record EnrichedReport(TrendReportVO view, boolean cacheable) { }
 
     /** 读取指定锚点日（默认最新已发布日）的近 7 日已发布日报快照，供 2A 统计与 2B 简报共用同一数据口径。 */
     public WindowSnapshot windowSnapshot(String periodKey) {

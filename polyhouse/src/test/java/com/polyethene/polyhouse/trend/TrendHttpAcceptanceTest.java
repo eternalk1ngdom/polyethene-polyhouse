@@ -6,6 +6,7 @@ import com.polyethene.polyhouse.common.exception.BusinessException;
 import com.polyethene.polyhouse.model.entity.TrendCollection;
 import com.polyethene.polyhouse.service.TrendJobRunner;
 import com.polyethene.polyhouse.service.TrendArchiveService;
+import com.polyethene.polyhouse.service.TrendReportService;
 import com.polyethene.polyhouse.service.trend.DeepSeekGateway;
 import com.polyethene.polyhouse.service.trend.GithubTrendClient;
 import org.junit.jupiter.api.*;
@@ -40,6 +41,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
     private static TrendAcceptanceSandbox sandbox;
     @Autowired private TrendJobRunner runner;
     @Autowired private TrendArchiveService archive;
+    @Autowired private TrendReportService reportService;
     @MockBean private GithubTrendClient source;
     @MockBean private DeepSeekGateway gateway;
     private final AtomicInteger collected = new AtomicInteger();
@@ -127,7 +129,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
         assertThat(report.body()).doesNotContain(TrendAiFixture.KEY, "readmeText", "credentialVersion", "passwordHash");
         var window = call("GET", "/api/trend/window", null, null);
         assertThat(window.statusCode()).isEqualTo(200);
-        assertThat(window.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(window.headers().firstValue("Cache-Control")).contains("max-age=60, public");
         assertThat(data(window).path("windowDays").asInt()).isEqualTo(7);
         assertThat(data(window).path("coveredDays").asInt()).isEqualTo(1);
         assertThat(data(window).path("windowSummary").path("radar3ReadyCount").asInt()).isEqualTo(1);
@@ -148,6 +150,8 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
         assertThat(first.path("items").size()).isEqualTo(25);
         assertThat(redis.opsForHash().get(CACHE_KEY, "id")).isEqualTo(id);
         redis.opsForHash().put(CACHE_KEY, "payload", "{");
+        // 清空进程内热点缓存，确保本次请求穿透至被污染的 Redis 以验证回源修复防线。
+        reportService.evictHotCache();
         assertThat(data(call("GET", "/api/trend/report", null, null))).isEqualTo(first);
         assertThat(redis.opsForHash().get(CACHE_KEY, "payload").toString()).contains(id);
         verifyNoInteractions(source, gateway);

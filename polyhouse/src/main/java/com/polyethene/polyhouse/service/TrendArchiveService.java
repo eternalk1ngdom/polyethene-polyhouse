@@ -13,6 +13,8 @@ import com.polyethene.polyhouse.service.trend.GithubTrendingParser;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.*;
@@ -79,7 +81,9 @@ public class TrendArchiveService {
         try { payload = json.writeValueAsString(view); }
         catch (JsonProcessingException failure) { throw new BusinessException(ErrorCode.INTERNAL_ERROR); }
         if (payload.length() > 256 * 1024) throw new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE);
-        return transaction.execute(status -> {
+        boolean[] evictionRegistered = {false};
+        boolean[] newlyPublished = {false};
+        TrendReportVO published = transaction.execute(status -> {
             mapper.ensureDay(date);
             var current = mapper.lockDay(date);
             var previous = mapper.findVersion(publicationId);
@@ -94,8 +98,23 @@ public class TrendArchiveService {
             }
             mapper.insertVersion(new TrendReportRecord(publicationId, date, utc(collection.capturedAt()), payload));
             if (mapper.publish(date, publicationId) != 1) throw new BusinessException(ErrorCode.CONFLICT);
+            newlyPublished[0] = true;
+            // 在外层或本层事务真正提交后再清理热点缓存，防止并发读线程在提交前把旧数据回填进缓存。
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        reports.evictHotCache();
+                    }
+                });
+                evictionRegistered[0] = true;
+            }
             return view;
         });
+        if (newlyPublished[0] && !evictionRegistered[0]) {
+            reports.evictHotCache();
+        }
+        return published;
     }
 
     private static LocalDateTime utc(Instant instant) {

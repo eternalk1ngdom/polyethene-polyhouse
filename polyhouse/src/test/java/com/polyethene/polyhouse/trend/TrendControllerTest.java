@@ -38,24 +38,44 @@ class TrendControllerTest {
         when(reports.report(any())).thenReturn(sampleReport);
         when(reports.periods(any())).thenReturn(new TrendPeriodsVO("DAILY", List.of(), null));
         when(reports.window(any())).thenReturn(TrendWindowAggregator.aggregate(sampleReport.periodKey(), List.of(sampleReport)));
+        var readyBriefing = new TrendBriefingVO("READY", sampleReport.periodKey(),
+                sampleReport.periodKey().minusDays(6), sampleReport.periodKey(), 7, "SUFFICIENT", 7, 10,
+                true, null, false, sampleReport.publishedAt(), "deepseek-flash", "briefing-1",
+                "标题", "概述", List.of(), List.of());
         when(briefings.query(any())).thenReturn(new TrendBriefingVO("ABSENT", sampleReport.periodKey(),
                 sampleReport.periodKey().minusDays(6), sampleReport.periodKey(), 1, "INSUFFICIENT", 1, 0,
                 false, "INSUFFICIENT_COVERED_DAYS", false, null, null, null, null, null, List.of(), List.of()));
+        // 未传日期（最新一期）返回 60s 公共缓存，指定历史日期返回 300s 公共缓存。
         mvc.perform(get("/api/trend/report")).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0))
-                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Cache-Control", "max-age=60, public"))
                 .andExpect(jsonPath("$.data.items[0].insightStatus").value("NOT_ANALYZED"))
                 .andExpect(jsonPath("$.data.items[0].readmeText").doesNotExist());
-        mvc.perform(get("/api/trend/periods")).andExpect(status().isOk()).andExpect(jsonPath("$.data.items").isEmpty());
+        mvc.perform(get("/api/trend/report?periodKey=2026-11-16")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=300, public"));
+        mvc.perform(get("/api/trend/periods")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=60, public"))
+                .andExpect(jsonPath("$.data.items").isEmpty());
         mvc.perform(get("/api/trend/periods?month=2026-11")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=60, public"))
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.items").isEmpty());
         mvc.perform(get("/api/trend/window")).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0))
-                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Cache-Control", "max-age=60, public"))
                 .andExpect(jsonPath("$.data.windowDays").value(7))
                 .andExpect(jsonPath("$.data.coveredDays").value(1));
+        mvc.perform(get("/api/trend/window?periodKey=2026-11-16")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=300, public"));
+        // 简报 ABSENT 维持 no-store 以防发布台 8 秒复查读旧缓存；READY 返回公共缓存。
         mvc.perform(get("/api/trend/briefing")).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0))
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.data.status").value("ABSENT"));
+        when(briefings.query(any())).thenReturn(readyBriefing);
+        mvc.perform(get("/api/trend/briefing")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=60, public"))
+                .andExpect(jsonPath("$.data.status").value("READY"));
+        mvc.perform(get("/api/trend/briefing?periodKey=2026-11-16")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=300, public"))
+                .andExpect(jsonPath("$.data.status").value("READY"));
         verifyNoInteractions(auth);
     }
 
@@ -75,7 +95,9 @@ class TrendControllerTest {
             "/api/trend/periods?month=bad"
     })
     void rejectsUnsupportedCycleMalformedDateAndUnboundedPageBeforeService(String path) throws Exception {
-        mvc.perform(get(path)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(40000));
+        mvc.perform(get(path)).andExpect(status().isBadRequest())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.code").value(40000));
         verifyNoInteractions(reports, briefings, auth);
     }
 }

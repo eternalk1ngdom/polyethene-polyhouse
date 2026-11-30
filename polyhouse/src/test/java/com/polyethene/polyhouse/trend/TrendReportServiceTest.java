@@ -142,7 +142,8 @@ class TrendReportServiceTest {
         assertThat(stats.coveredDays()).isEqualTo(1);
         assertThat(stats.missingDates()).hasSize(6);
 
-        // 区间内任一快照损坏时拒绝伪装为完整窗口统计。
+        // 清空进程内热点缓存后模拟区间内快照损坏，确认回源拒绝伪装为完整窗口统计。
+        service.evictHotCache();
         when(mapper.publishedRange(anchor.minusDays(6), anchor))
                 .thenReturn(List.of(full, new TrendReportRecord("bad-id", anchor.minusDays(1), null, "{}")));
         assertCode(() -> service.window(new TrendWindowQueryDTO("DAILY", null)), ErrorCode.SERVICE_UNAVAILABLE);
@@ -177,7 +178,8 @@ class TrendReportServiceTest {
         assertThat(enriched.presenceSummary().droppedItems()).hasSize(1);
         assertThat(enriched.presenceSummary().droppedItems().getFirst().fullName()).isEqualTo("org/yesterday-gone");
 
-        // 历史查询异常或快照损坏时优雅降级隐藏异动标识，绝不阻断当期日报主阅读。
+        // 清空进程内热点缓存后模拟历史查询异常，验证优雅降级隐藏异动标识，绝不阻断当期日报主阅读。
+        service.evictHotCache();
         when(mapper.publishedRange(anchor.minusDays(7), anchor.minusDays(1)))
                 .thenThrow(new DataAccessResourceFailureException("history timeout"));
         var degraded = service.report(new TrendReportQueryDTO(null, null));

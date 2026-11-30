@@ -16,6 +16,7 @@ import com.polyethene.polyhouse.service.trend.DeepSeekGateway;
 import com.polyethene.polyhouse.service.trend.TrendBriefingCodec;
 import com.polyethene.polyhouse.service.trend.TrendBriefingInputBuilder;
 import com.polyethene.polyhouse.service.trend.TrendJobThrottle;
+import com.polyethene.polyhouse.service.trend.TrendMemoryCache;
 import com.polyethene.polyhouse.service.trend.TrendOwnerAuthorization;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,6 +45,11 @@ public class TrendBriefingService {
     private static final Logger LOGGER = LoggerFactory.getLogger(TrendBriefingService.class);
     /** 连续付费尝试的最小冷却秒数，防止屋主误双击或高频触发。 */
     static final long COOLDOWN_SECONDS = 15;
+    private static final String LATEST_KEY = "LATEST";
+    private static final int BRIEFING_CACHE_LIMIT = 24;
+    private static final Duration LATEST_READY_TTL = Duration.ofSeconds(60);
+    private static final Duration SPECIFIC_READY_TTL = Duration.ofMinutes(5);
+    private static final Duration ABSENT_TTL = Duration.ofSeconds(30);
 
     private final TrendReportService reports;
     private final TrendBriefingLedger ledger;
@@ -54,6 +60,7 @@ public class TrendBriefingService {
     private final TrendAiProperties ai;
     private final Clock clock;
     private final TransactionTemplate authTransaction;
+    private final TrendMemoryCache<String, TrendBriefingVO> briefingHotCache;
     private final Semaphore active = new Semaphore(1);
     private final Object cooldownLock = new Object();
     private Instant lastPaidAttemptAt;
@@ -72,18 +79,50 @@ public class TrendBriefingService {
         this.clock = clock;
         this.authTransaction = new TransactionTemplate(manager);
         this.authTransaction.setTimeout(5);
+        this.briefingHotCache = new TrendMemoryCache<>(BRIEFING_CACHE_LIMIT, clock);
+    }
+
+    /** 主动清空全部简报进程内热点缓存。 */
+    public void evictHotCache() {
+        briefingHotCache.clear();
+    }
+
+    /** 简报落库后精准失效指定锚点日及最新槽位，确保发布台与阅读页立刻读到新简报。 */
+    private void evictHotCache(LocalDate anchorDate) {
+        briefingHotCache.remove(LATEST_KEY);
+        if (anchorDate != null) {
+            briefingHotCache.remove(anchorDate.toString());
+        }
     }
 
     /**
      * 匿名只读查询指定锚点日（默认最新已发布日）的 7 日风口简报；
-     * 锚点日无已发布日报返回 404，有日报但无有效简报返回 HTTP 200 且 status=ABSENT，绝不触发生成。
+     * 优先命中进程内有界热点缓存（绑定日报发布代数），锚点日无已发布日报返回 404，
+     * 有日报但无有效简报返回 HTTP 200 且 status=ABSENT，绝不触发生成。
      */
     public TrendBriefingVO query(TrendBriefingQueryDTO request) {
         String periodKey = request == null ? null : request.periodKey();
+        String cacheKey = periodKey == null ? LATEST_KEY : periodKey;
+        long epoch = reports.cacheEpoch();
+        TrendBriefingVO cached = briefingHotCache.get(cacheKey, epoch);
+        if (cached != null) {
+            return cached;
+        }
         var snapshot = reports.windowSnapshot(periodKey);
         var input = TrendBriefingInputBuilder.build(snapshot.anchorDate(), snapshot.reports());
         TrendBriefingRecord saved = readBriefing(snapshot.anchorDate());
-        return toView(input, saved);
+        TrendBriefingVO view = toView(input, saved);
+        if (epoch == reports.cacheEpoch()) {
+            boolean ready = "READY".equals(view.status());
+            Duration ttl = ready
+                    ? (periodKey == null ? LATEST_READY_TTL : SPECIFIC_READY_TTL)
+                    : ABSENT_TTL;
+            briefingHotCache.put(cacheKey, view, ttl, epoch);
+            if (periodKey == null && ready) {
+                briefingHotCache.put(view.anchorDate().toString(), view, SPECIFIC_READY_TTL, epoch);
+            }
+        }
+        return view;
     }
 
     /**
@@ -206,6 +245,7 @@ public class TrendBriefingService {
             var payload = new TrendBriefingLedger.SettlementPayload(stats.windowStart(), stats.windowEnd(),
                     stats.coveredDays(), stats.sampleStatus(), codec.encode(content), generatedAt);
             settleSafely(requestId, envelope.input(), envelope.output(), envelope.cacheHit(), envelope.cacheMiss(), payload);
+            evictHotCache(anchorDate);
             TrendBriefingRecord latest = readBriefing(anchorDate);
             return new TrendBriefingGenerateVO("GENERATED", true,
                     latest != null && latest.payload() != null ? toView(input, latest)

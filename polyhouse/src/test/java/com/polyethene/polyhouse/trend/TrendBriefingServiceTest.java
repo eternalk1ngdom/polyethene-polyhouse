@@ -79,6 +79,7 @@ class TrendBriefingServiceTest {
         assertThat(absent.themes()).isEmpty();
 
         // 有效且指纹一致返回 READY + stale=false，并补齐证据仓库站内/外链信息。
+        service.evictHotCache();
         var freshRecord = record(input.sourceFingerprint(), validBriefingJson());
         when(ledger.briefing(ANCHOR)).thenReturn(freshRecord);
         var ready = service.query(new TrendBriefingQueryDTO(null));
@@ -89,6 +90,7 @@ class TrendBriefingServiceTest {
         assertThat(ready.themes().getFirst().evidenceRepos().getFirst().repositoryId()).isEqualTo("101");
 
         // 指纹已变化时仍展示旧稿并标记 stale=true。
+        service.evictHotCache();
         var staleRecord = record("f".repeat(64), validBriefingJson());
         when(ledger.briefing(ANCHOR)).thenReturn(staleRecord);
         var stale = service.query(new TrendBriefingQueryDTO(null));
@@ -96,6 +98,7 @@ class TrendBriefingServiceTest {
         assertThat(stale.stale()).isTrue();
 
         // 数据库中损坏的 JSON 安全降级为 ABSENT，不向外泄露异常。
+        service.evictHotCache();
         when(ledger.briefing(ANCHOR)).thenReturn(record(input.sourceFingerprint(), "{\"broken\":true}"));
         assertThat(service.query(new TrendBriefingQueryDTO(null)).status()).isEqualTo("ABSENT");
         verifyNoInteractions(gateway, owners);
