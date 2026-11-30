@@ -268,26 +268,19 @@ h2 {
 .details-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 2px 12px;
-  border-radius: 10px;
-  background: #f6f9fa;
-  border: 1px solid #dde7ea;
-}
-.detail-item + .detail-item {
-  border-top: 1px dashed #dce6ea;
+  gap: 0;
 }
 .detail-item p {
-  margin: 0 0 8px;
-  font-size: 13.5px;
+  margin: 0 0 6px;
+  font-size: 13px;
 }
 summary {
   width: fit-content;
-  padding-block: 11px;
-  min-height: 44px;
-  line-height: 22px;
-  font-size: 13.5px;
-  font-weight: 550;
+  padding-block: 8px;
+  min-height: 36px;
+  line-height: 20px;
+  font-size: 13px;
+  font-weight: 400;
   color: #28566f;
   cursor: pointer;
 }
