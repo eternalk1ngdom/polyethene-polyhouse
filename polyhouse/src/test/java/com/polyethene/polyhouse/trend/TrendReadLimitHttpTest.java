@@ -25,7 +25,8 @@ class TrendReadLimitHttpTest {
     @MockBean private TrendReportService reports;
 
     @Test void sharedAddressesSpoofedHeadersConcurrencyAndRecoveryRemainBounded() throws Exception {
-        var entered = new CountDownLatch(2);
+        // L4 公开只读预算已放宽至并发 4（覆盖风向页 report+periods+window+briefing 并行），第 5 路并发必须立即 429 拦截。
+        var entered = new CountDownLatch(4);
         var finish = new CountDownLatch(1);
         when(reports.periods(any())).thenAnswer(invocation -> {
             entered.countDown();
@@ -42,20 +43,28 @@ class TrendReadLimitHttpTest {
                     HttpResponse.BodyHandlers.ofString());
             assertThat(head.statusCode()).isEqualTo(200);
             assertThat(head.body()).isEmpty();
-            var one = client.sendAsync(request("/api/trend/periods?a=1"), HttpResponse.BodyHandlers.ofString());
-            var two = client.sendAsync(request("/api/trend/periods?a=2"), HttpResponse.BodyHandlers.ofString());
+            var concurrentRequests = List.of(
+                    client.sendAsync(request("/api/trend/periods?a=1"), HttpResponse.BodyHandlers.ofString()),
+                    client.sendAsync(request("/api/trend/periods?a=2"), HttpResponse.BodyHandlers.ofString()),
+                    client.sendAsync(request("/api/trend/periods?a=3"), HttpResponse.BodyHandlers.ofString()),
+                    client.sendAsync(request("/api/trend/periods?a=4"), HttpResponse.BodyHandlers.ofString()));
             try {
                 assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
-                limited(client.send(request("/api/%74rend/readiness;fixture=one?a=3"), HttpResponse.BodyHandlers.ofString()));
+                limited(client.send(request("/api/%74rend/readiness;fixture=one?a=5"), HttpResponse.BodyHandlers.ofString()));
             } finally { finish.countDown(); }
-            assertThat(one.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
-            assertThat(two.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+            for (var future : concurrentRequests) {
+                assertThat(future.get(5, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+            }
+            // L4 短突发预算为 30（此前已消耗 6 个令牌，仍有充足余量支撑连续翻页，超出后必返 429 + Retry-After）。
             HttpResponse<String> rateLimited = null;
-            for (int i = 0; i < 20; i++) {
+            int succeeded = 0;
+            for (int i = 0; i < 45; i++) {
                 var response = client.send(request("/api/trend/periods?nonce=" + i), HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() == 429) { limited(response); rateLimited = response; break; }
                 assertThat(response.statusCode()).isEqualTo(200);
+                succeeded++;
             }
+            assertThat(succeeded).isGreaterThanOrEqualTo(20);
             assertThat(rateLimited).isNotNull();
             // 按 429 响应携带的 Retry-After 有界轮询恢复，避免固定 sleep 在本机调度抖动下偶发失败。
             int retryAfter = Integer.parseInt(rateLimited.headers().firstValue("Retry-After").orElseThrow());

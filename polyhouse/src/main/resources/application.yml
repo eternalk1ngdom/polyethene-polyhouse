@@ -77,6 +77,38 @@ polyhouse:
       # 轻度思考默认关闭；仅允许 low 档，开启后输出上限 3000 token、超时 60s。
       thinking-enabled: ${POLYHOUSE_TREND_AI_THINKING_ENABLED:false}
       thinking-effort: ${POLYHOUSE_TREND_AI_THINKING_EFFORT:low}
+  # 统一 L1～L4 分级限流默认预算（与 ProductionConfig / TrendConfiguration 共用配置源）。
+  api-limits:
+    # 全站总闸（仅 prod 生效，总并发 6 守住 Render 512MB + TiDB 3 连接，突发 32 覆盖 L4 公开读突发）。
+    api:
+      requests-per-minute: 600
+      burst: 32
+      concurrent: 6
+    # L1：登录认证防爆破（最严格）。
+    login:
+      requests-per-minute: 30
+      burst: 3
+      concurrent: 1
+    # L2：全站敏感写操作（改密、注销、资料提交、账号管理写）。
+    sensitive:
+      requests-per-minute: 60
+      burst: 4
+      concurrent: 2
+    # L2：星潮管理写/付费触发（POST 等）。
+    trend-manage-write:
+      requests-per-minute: 30
+      burst: 6
+      concurrent: 2
+    # L3：星潮管理只读查询（GET/HEAD，独立于写桶防误伤）。
+    trend-manage-read:
+      requests-per-minute: 60
+      burst: 15
+      concurrent: 2
+    # L4：星潮公开只读阅读（配合前端缓存防抖与后端热缓存，合理放宽突发至 30、并发至 4）。
+    trend-read:
+      requests-per-minute: 180
+      burst: 30
+      concurrent: 4
   jwt:
     # 标准 Base64 编码的 32 字节安全随机密钥；空值不影响未接入鉴权的模块，实际签发/验证前必须配置。
     secret: ${POLYHOUSE_JWT_SECRET:}

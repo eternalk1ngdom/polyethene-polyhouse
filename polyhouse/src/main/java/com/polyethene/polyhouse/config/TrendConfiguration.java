@@ -8,12 +8,16 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpMethod;
 
-/** 公开读与管理入口各有固定预算，拒绝发生在身份存储前，不改变现有全站限额。 */
+/**
+ * 星潮入口体积与分级限流装配：与 ProductionConfig 共用 ApiLimitProperties 统一预算源，
+ * 拒绝发生在身份存储与数据库之前，不改变既有全站总闸顺序。
+ */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({TrendProperties.class, TrendAiProperties.class, TrendJobProperties.class,
-        TrendScheduleProperties.class, TrendBriefingProperties.class, TrendCacheProperties.class})
+        TrendScheduleProperties.class, TrendBriefingProperties.class, TrendCacheProperties.class,
+        ApiLimitProperties.class})
 public class TrendConfiguration {
-    /** 本地与生产都先限定JSON读取体积；生产全站已检查的缓冲请求仍受相同上界保护。 */
+    /** 本地与生产都先限定 JSON 读取体积；生产全站已检查的缓冲请求仍受相同上界保护。 */
     @Bean
     public FilterRegistrationBean<ApiBodyLimitFilter> trendManagementBody(ObjectMapper json) {
         var registration = new FilterRegistrationBean<>(new ApiBodyLimitFilter(json));
@@ -24,14 +28,14 @@ public class TrendConfiguration {
     }
 
     /**
-     * 先于会话 Redis 和数据库拒绝管理入口过载；共享地址使用同一预算，伪造头不能增加额度。
-     * 写/付费操作（POST 等）维持严格预算（30/分、突发 6、并发 2），只读查询（GET/HEAD）使用独立读预算
-     * （60/分、突发 15、并发 2），防止屋主连续查看最近历史任务误撞写操作限流。
+     * 先于会话 Redis 和数据库拒绝星潮管理入口过载；共享地址使用同一预算，伪造头不能增加额度。
+     * 写/付费操作（POST 等）走 L2 严格写预算（trendManageWrite），只读查询（GET/HEAD）走 L3 管理读预算（trendManageRead）。
      */
     @Bean
-    public FilterRegistrationBean<ApiRequestLimitFilter> trendManagementLimit(ObjectMapper json) {
-        var readBudget = new ApiRequestBudget(new ApiLimitProperties.Budget(60, 15, 2), System::nanoTime);
-        var writeBudget = new ApiRequestBudget(new ApiLimitProperties.Budget(30, 6, 2), System::nanoTime);
+    public FilterRegistrationBean<ApiRequestLimitFilter> trendManagementLimit(ObjectMapper json,
+                                                                              ApiLimitProperties limits) {
+        var readBudget = new ApiRequestBudget(limits.trendManageRead(), System::nanoTime);
+        var writeBudget = new ApiRequestBudget(limits.trendManageWrite(), System::nanoTime);
         var registration = new FilterRegistrationBean<>(new ApiRequestLimitFilter(json, request ->
                 HttpMethod.GET.matches(request.getMethod()) || HttpMethod.HEAD.matches(request.getMethod())
                         ? readBudget : writeBudget));
@@ -41,10 +45,14 @@ public class TrendConfiguration {
         return registration;
     }
 
-    /** 无来源键的固定大小预算，不信任转发头；生产环境仍先经过原 CORS 和全站预算。 */
+    /**
+     * 星潮公开只读入口走 L4 公开读预算（trendRead），无来源键固定预算、不信任转发头；
+     * 生产环境仍先经过原 CORS 和全站 api 总闸预算。
+     */
     @Bean
-    public FilterRegistrationBean<ApiRequestLimitFilter> trendReadLimit(ObjectMapper json) {
-        var budget = new ApiRequestBudget(new ApiLimitProperties.Budget(60, 12, 2), System::nanoTime);
+    public FilterRegistrationBean<ApiRequestLimitFilter> trendReadLimit(ObjectMapper json,
+                                                                        ApiLimitProperties limits) {
+        var budget = new ApiRequestBudget(limits.trendRead(), System::nanoTime);
         var registration = new FilterRegistrationBean<>(new ApiRequestLimitFilter(json, request ->
                 HttpMethod.GET.matches(request.getMethod()) || HttpMethod.HEAD.matches(request.getMethod()) ? budget : null));
         registration.setName("trendReadLimit");
