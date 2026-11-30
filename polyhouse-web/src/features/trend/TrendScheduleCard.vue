@@ -9,10 +9,15 @@ interface Props {
   busy: boolean
   toggling?: boolean
   error: string
+  /** 上方「本次任务」当前正在展示的任务编号，用于高亮对应历史记录。 */
+  selectedJobId?: string | null
+  /** 当存在未确认的手动提交时，暂停切换历史任务以免冲掉原编号追踪。 */
+  selectDisabled?: boolean
 }
 interface Emits {
   refresh: []
   togglePause: [paused: boolean]
+  selectJob: [jobId: string]
 }
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
@@ -155,19 +160,32 @@ function confirmToggle(): void {
       </div>
 
       <div class="recent">
-        <h3>最近 5 条任务记录</h3>
+        <div class="recent-head">
+          <h3>最近 5 条任务记录</h3>
+          <span v-if="status.recentJobs.length" class="recent-tip">点击条目可在上方查看完整统计</span>
+        </div>
         <p v-if="!status.recentJobs.length" class="empty">暂无历史任务记录。</p>
         <ul v-else class="job-list">
-          <li v-for="item in status.recentJobs" :key="item.jobId" class="job-row">
-            <span
-              class="trigger"
-              :class="item.trigger === 'SCHEDULED' ? 'trigger-auto' : 'trigger-manual'"
+          <li v-for="item in status.recentJobs" :key="item.jobId" class="job-row-item">
+            <button
+              type="button"
+              class="job-row"
+              :class="{ 'is-selected': selectedJobId === item.jobId }"
+              :aria-pressed="selectedJobId === item.jobId"
+              :disabled="selectDisabled"
+              @click="emit('selectJob', item.jobId)"
             >
-              {{ item.trigger === 'SCHEDULED' ? '定时自动' : '屋主手动' }}
-            </span>
-            <span class="state">{{ jobStateLabels[item.state] }}</span>
-            <span class="ai-flag">{{ item.aiRequested ? '含 AI 解读' : '仅基础资料' }}</span>
-            <time class="time" :datetime="item.createdAt">{{ trendTime(item.createdAt) }}</time>
+              <span
+                class="trigger"
+                :class="item.trigger === 'SCHEDULED' ? 'trigger-auto' : 'trigger-manual'"
+              >
+                {{ item.trigger === 'SCHEDULED' ? '定时自动' : '屋主手动' }}
+              </span>
+              <span class="state">{{ jobStateLabels[item.state] }}</span>
+              <span v-if="selectedJobId === item.jobId" class="current-tag">当前查看</span>
+              <span class="ai-flag">{{ item.aiRequested ? '含 AI 解读' : '仅基础资料' }}</span>
+              <time class="time" :datetime="item.createdAt">{{ trendTime(item.createdAt) }}</time>
+            </button>
           </li>
         </ul>
       </div>
@@ -334,27 +352,73 @@ h2 {
   padding-top: 14px;
   border-top: 1px solid #d6e0df;
 }
+.recent-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
 .recent h3 {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 14px;
   color: #213951;
+}
+.recent-tip {
+  font-size: 12px;
+  color: #5b717f;
 }
 .job-list {
   list-style: none;
   margin: 0;
   padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.job-row-item {
+  border-bottom: 1px dashed #dce6ea;
+  padding-bottom: 4px;
+}
+.job-row-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
 }
 .job-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 9px 0;
-  border-bottom: 1px dashed #dce6ea;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
   font-size: 13.5px;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
 }
-.job-row:last-child {
-  border-bottom: none;
+.job-row:hover:not(:disabled) {
+  background: #f1f6f8;
+}
+.job-row:active:not(:disabled) {
+  border-color: #7ea0b3;
+}
+.job-row.is-selected {
+  background: #edf5f8;
+  border-color: #b7d0dc;
+}
+.job-row.is-selected:hover:not(:disabled) {
+  background: #e4f0f5;
+}
+.job-row:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
 }
 .trigger {
   font-size: 11.5px;
@@ -374,6 +438,16 @@ h2 {
 .state {
   font-weight: 600;
   color: #1d3548;
+  margin-right: auto;
+}
+.current-tag {
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #d8e9f2;
+  color: #144966;
+  white-space: nowrap;
 }
 .ai-flag,
 .time {
@@ -387,7 +461,10 @@ h2 {
     grid-template-columns: 1fr;
   }
   .job-row {
-    grid-template-columns: auto minmax(0, 1fr);
+    padding: 10px;
+  }
+  .state {
+    flex: 1 1 auto;
   }
 }
 </style>

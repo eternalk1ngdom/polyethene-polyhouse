@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { effectScope, reactive } from 'vue'
-import { dataUrl, patchGlobal, typeScriptModuleUrl } from '../helpers/test-runtime.mjs'
+import { effectScope, nextTick, reactive } from 'vue'
+import {
+  collectText,
+  compileSfcComponent,
+  dataUrl,
+  findAll,
+  mountHeadless,
+  patchGlobal,
+  typeScriptModuleUrl,
+} from '../helpers/test-runtime.mjs'
 
 function deferred() {
   let resolve
@@ -438,4 +446,541 @@ test('useTrendOwner 切换账号或退出登录时中止在途请求并释放排
   await Promise.all([p1, p2, p3])
   assert.equal(owner.job.value, null)
   assert.equal(owner.scheduleStatus.value, null)
+})
+
+test('useTrendOwner 初始化自动同步最新/进行中任务并严守串行与 intent 保护', async (t) => {
+  const autoJobId = '44444444-2222-4333-8444-555555555555'
+  const oldManualId = '55555555-2222-4333-8444-555555555555'
+  const runningAutoId = '66666666-2222-4333-8444-555555555555'
+  const pendingIntentId = '77777777-2222-4333-8444-555555555555'
+  const summarySample = {
+    total: 16,
+    generated: 10,
+    reused: 4,
+    stale: 2,
+    skipped: 0,
+    missing: 0,
+    rejected: 0,
+    pending: 0,
+    readmeAvailable: 15,
+    eligible: 16,
+    currentEligible: 14,
+    missingDescription: 0,
+  }
+
+  const cases = [
+    {
+      name: '空 sessionStorage 时自动接管后端最新定时任务并拉取完整摘要',
+      storedJob: null,
+      storedIntent: null,
+      recentJobs: [
+        makeJob({
+          jobId: autoJobId,
+          trigger: 'SCHEDULED',
+          createdAt: '2026-11-30T06:30:00Z',
+          completedAt: '2026-11-30T06:30:35Z',
+          summary: null,
+        }),
+      ],
+      jobById: {
+        [autoJobId]: makeJob({
+          jobId: autoJobId,
+          trigger: 'SCHEDULED',
+          createdAt: '2026-11-30T06:30:00Z',
+          completedAt: '2026-11-30T06:30:35Z',
+          summary: summarySample,
+        }),
+      },
+      expectJobId: autoJobId,
+      expectSummaryTotal: 16,
+      expectActive: false,
+      expectIntent: null,
+    },
+    {
+      name: '本地存有旧手动任务但后端出现更新的定时任务时自动切到最新定时任务',
+      storedJob: oldManualId,
+      storedIntent: null,
+      recentJobs: [
+        makeJob({
+          jobId: autoJobId,
+          trigger: 'SCHEDULED',
+          createdAt: '2026-11-30T06:30:00Z',
+          summary: null,
+        }),
+        makeJob({
+          jobId: oldManualId,
+          trigger: 'MANUAL',
+          createdAt: '2026-11-29T14:05:00Z',
+          summary: null,
+        }),
+      ],
+      jobById: {
+        [oldManualId]: makeJob({
+          jobId: oldManualId,
+          trigger: 'MANUAL',
+          createdAt: '2026-11-29T14:05:00Z',
+          summary: summarySample,
+        }),
+        [autoJobId]: makeJob({
+          jobId: autoJobId,
+          trigger: 'SCHEDULED',
+          createdAt: '2026-11-30T06:30:00Z',
+          summary: { ...summarySample, total: 18 },
+        }),
+      },
+      expectJobId: autoJobId,
+      expectSummaryTotal: 18,
+      expectActive: false,
+      expectIntent: null,
+    },
+    {
+      name: '后端存在进行中的定时任务时优先接管并进入活跃态防误触',
+      storedJob: oldManualId,
+      storedIntent: null,
+      recentJobs: [
+        makeJob({
+          jobId: runningAutoId,
+          state: 'RUNNING',
+          phase: 'ANALYZING',
+          trigger: 'SCHEDULED',
+          createdAt: '2026-11-30T06:30:00Z',
+          completedAt: null,
+          reportId: null,
+          summary: null,
+        }),
+      ],
+      jobById: {
+        [oldManualId]: makeJob({ jobId: oldManualId, createdAt: '2026-11-29T14:05:00Z' }),
+        [runningAutoId]: makeJob({
+          jobId: runningAutoId,
+          state: 'RUNNING',
+          phase: 'ANALYZING',
+          trigger: 'SCHEDULED',
+          createdAt: '2026-11-30T06:30:00Z',
+          completedAt: null,
+          reportId: null,
+          summary: null,
+        }),
+      },
+      expectJobId: runningAutoId,
+      expectSummaryTotal: null,
+      expectActive: true,
+      expectIntent: null,
+    },
+    {
+      name: '本地存在未确认手动 intent 时绝不被后端定时任务覆盖',
+      storedJob: null,
+      storedIntent: pendingIntentId,
+      recentJobs: [
+        makeJob({
+          jobId: autoJobId,
+          trigger: 'SCHEDULED',
+          createdAt: '2026-11-30T06:30:00Z',
+        }),
+      ],
+      jobById: {},
+      expectJobId: null,
+      expectSummaryTotal: null,
+      expectActive: false,
+      expectIntent: pendingIntentId,
+    },
+  ]
+
+  for (const item of cases) {
+    await t.test(item.name, async (st) => {
+      const { useTrendOwner, storage, state, ApiError } = await setupOwnerHarness(st)
+      if (item.storedJob) storage.setItem('polyhouse:star-tide:42:job', item.storedJob)
+      if (item.storedIntent) storage.setItem('polyhouse:star-tide:42:intent', item.storedIntent)
+
+      state.handlers.getTrendScheduleStatus = async () =>
+        makeSchedule({ todayStatus: 'PUBLISHED_AUTO', recentJobs: item.recentJobs })
+      state.handlers.getTrendJob = async (_t, id) => {
+        if (id in item.jobById) return item.jobById[id]
+        throw new ApiError('not found', 404)
+      }
+
+      const scope = effectScope()
+      st.after(() => scope.stop())
+      const owner = scope.run(() => useTrendOwner())
+      await flushMicrotasks(8)
+
+      assert.equal(owner.job.value?.jobId ?? null, item.expectJobId)
+      assert.equal(owner.job.value?.summary?.total ?? null, item.expectSummaryTotal)
+      assert.equal(owner.active.value, item.expectActive)
+      assert.equal(owner.intent.value, item.expectIntent)
+      assert.equal(state.maxManaged, 1)
+    })
+  }
+})
+
+test('useTrendOwner 支持点击历史记录切换详情，刷新出现新任务时自动切回最新', async (t) => {
+  const { useTrendOwner, state } = await setupOwnerHarness(t)
+  const latestId = 'aaaaaaaa-1111-4333-8444-555555555555'
+  const olderId = 'bbbbbbbb-1111-4333-8444-555555555555'
+  const brandNewId = 'cccccccc-1111-4333-8444-555555555555'
+
+  const jobs = {
+    [latestId]: makeJob({ jobId: latestId, trigger: 'SCHEDULED', createdAt: '2026-11-30T06:30:00Z' }),
+    [olderId]: makeJob({ jobId: olderId, trigger: 'MANUAL', createdAt: '2026-11-29T14:05:00Z' }),
+    [brandNewId]: makeJob({
+      jobId: brandNewId,
+      trigger: 'SCHEDULED',
+      createdAt: '2026-12-01T06:30:00Z',
+    }),
+  }
+  let currentRecent = [jobs[latestId], jobs[olderId]]
+  state.handlers.getTrendScheduleStatus = async () =>
+    makeSchedule({ todayStatus: 'PUBLISHED_AUTO', recentJobs: currentRecent })
+  state.handlers.getTrendJob = async (_t, id) => jobs[id]
+
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const owner = scope.run(() => useTrendOwner())
+  await flushMicrotasks(8)
+  assert.equal(owner.job.value?.jobId, latestId)
+
+  await owner.selectJob(olderId)
+  assert.equal(owner.job.value?.jobId, olderId)
+
+  // 刷新状态时后端列表未变，应保留屋主主动查看的历史记录。
+  await owner.refreshScheduleStatus()
+  assert.equal(owner.job.value?.jobId, olderId)
+
+  // 后端出现比上次更新的新任务后，刷新自动同步到最新任务。
+  currentRecent = [jobs[brandNewId], jobs[latestId]]
+  await owner.refreshScheduleStatus()
+  assert.equal(owner.job.value?.jobId, brandNewId)
+})
+
+function installManualTimers(t) {
+  let nextId = 1
+  const pending = new Map()
+  patchGlobal(t, 'setTimeout', (fn, delay) => {
+    const id = nextId++
+    pending.set(id, { fn, delay })
+    return id
+  })
+  patchGlobal(t, 'clearTimeout', (id) => {
+    pending.delete(id)
+  })
+  return {
+    pendingCount: () => pending.size,
+    async runNext() {
+      const first = pending.entries().next()
+      if (first.done) return false
+      const [id, entry] = first.value
+      pending.delete(id)
+      entry.fn()
+      await flushMicrotasks(8)
+      return true
+    },
+  }
+}
+
+test('useTrendOwner 定时自动任务发布后有界复查 7 日风口简报，拿到最新即停且卸载彻底清理定时器', async (t) => {
+  const autoId = 'dddddddd-1111-4333-8444-555555555555'
+
+  await t.test('第 2 次复查拿到当日最新简报后立即停止复查', async (st) => {
+    const timers = installManualTimers(st)
+    const { useTrendOwner, storage, state } = await setupOwnerHarness(st)
+    storage.setItem('polyhouse:star-tide:42:job', autoId)
+    let jobDone = false
+    let briefingCalls = 0
+    state.handlers.getTrendJob = async () =>
+      jobDone
+        ? makeJob({
+            jobId: autoId,
+            trigger: 'SCHEDULED',
+            state: 'SUCCEEDED',
+            phase: 'DONE',
+            completedAt: new Date().toISOString(),
+          })
+        : makeJob({
+            jobId: autoId,
+            trigger: 'SCHEDULED',
+            state: 'RUNNING',
+            phase: 'PUBLISHING',
+            completedAt: null,
+            reportId: null,
+          })
+    state.handlers.getTrendScheduleStatus = async () =>
+      makeSchedule({
+        todayDate: '2026-11-30',
+        todayStatus: 'PUBLISHED_AUTO',
+        briefingAutoEnabled: true,
+        recentJobs: [makeJob({ jobId: autoId, trigger: 'SCHEDULED' })],
+      })
+    state.handlers.getTrendBriefing = async () => {
+      briefingCalls += 1
+      // 第 1 次初始化 + 第 2 次任务结束初查 + 第 3 次首次复查均为 ABSENT，第 4 次（第 2 次复查）落库 READY。
+      if (briefingCalls < 4) {
+        return makeBriefing({
+          status: 'ABSENT',
+          anchorDate: '2026-11-30',
+          headline: null,
+          overview: null,
+          generatedAt: null,
+        })
+      }
+      return makeBriefing({ status: 'READY', stale: false, anchorDate: '2026-11-30' })
+    }
+
+    const scope = effectScope()
+    st.after(() => scope.stop())
+    const owner = scope.run(() => useTrendOwner())
+    await flushMicrotasks(8)
+    assert.equal(owner.active.value, true)
+
+    jobDone = true
+    await owner.refreshJob()
+    await flushMicrotasks(8)
+    assert.equal(owner.briefingRechecking.value, true)
+    assert.equal(timers.pendingCount(), 1)
+
+    await timers.runNext()
+    assert.equal(owner.briefingRechecking.value, true)
+    assert.equal(briefingCalls, 3)
+
+    await timers.runNext()
+    assert.equal(owner.briefing.value?.status, 'READY')
+    assert.equal(owner.briefingRechecking.value, false)
+    assert.equal(timers.pendingCount(), 0)
+    assert.equal(briefingCalls, 4)
+  })
+
+  await t.test('连续复查达到上限（3 次）仍为 ABSENT 时自动停止，卸载作用域清空在途定时器', async (st) => {
+    const timers = installManualTimers(st)
+    const { useTrendOwner, storage, state } = await setupOwnerHarness(st)
+    storage.setItem('polyhouse:star-tide:42:job', autoId)
+    let jobDone = false
+    let briefingCalls = 0
+    state.handlers.getTrendJob = async () =>
+      jobDone
+        ? makeJob({
+            jobId: autoId,
+            trigger: 'SCHEDULED',
+            state: 'SUCCEEDED',
+            phase: 'DONE',
+            completedAt: new Date().toISOString(),
+          })
+        : makeJob({
+            jobId: autoId,
+            trigger: 'SCHEDULED',
+            state: 'RUNNING',
+            phase: 'PUBLISHING',
+            completedAt: null,
+            reportId: null,
+          })
+    state.handlers.getTrendScheduleStatus = async () =>
+      makeSchedule({
+        todayDate: '2026-11-30',
+        todayStatus: 'PUBLISHED_AUTO',
+        briefingAutoEnabled: true,
+        recentJobs: [makeJob({ jobId: autoId, trigger: 'SCHEDULED' })],
+      })
+    state.handlers.getTrendBriefing = async () => {
+      briefingCalls += 1
+      return makeBriefing({
+        status: 'ABSENT',
+        anchorDate: '2026-11-30',
+        headline: null,
+        overview: null,
+        generatedAt: null,
+      })
+    }
+
+    const scope = effectScope()
+    st.after(() => scope.stop())
+    const owner = scope.run(() => useTrendOwner())
+    await flushMicrotasks(8)
+
+    jobDone = true
+    await owner.refreshJob()
+    await flushMicrotasks(8)
+    assert.equal(owner.briefingRechecking.value, true)
+
+    await timers.runNext()
+    await timers.runNext()
+    await timers.runNext()
+    assert.equal(owner.briefingRechecking.value, false)
+    assert.equal(timers.pendingCount(), 0)
+    // 1 次初始化 + 1 次结束初查 + 最多 3 次有界复查 = 5 次。
+    assert.equal(briefingCalls, 5)
+  })
+
+  await t.test('复查中途卸载作用域时立即取消在途定时器并停止后续请求', async (st) => {
+    const timers = installManualTimers(st)
+    const { useTrendOwner, storage, state } = await setupOwnerHarness(st)
+    storage.setItem('polyhouse:star-tide:42:job', autoId)
+    let jobDone = false
+    let briefingCalls = 0
+    state.handlers.getTrendJob = async () =>
+      jobDone
+        ? makeJob({
+            jobId: autoId,
+            trigger: 'SCHEDULED',
+            state: 'SUCCEEDED',
+            phase: 'DONE',
+            completedAt: new Date().toISOString(),
+          })
+        : makeJob({
+            jobId: autoId,
+            trigger: 'SCHEDULED',
+            state: 'RUNNING',
+            phase: 'PUBLISHING',
+            completedAt: null,
+            reportId: null,
+          })
+    state.handlers.getTrendScheduleStatus = async () =>
+      makeSchedule({
+        todayDate: '2026-11-30',
+        todayStatus: 'PUBLISHED_AUTO',
+        briefingAutoEnabled: true,
+        recentJobs: [makeJob({ jobId: autoId, trigger: 'SCHEDULED' })],
+      })
+    state.handlers.getTrendBriefing = async () => {
+      briefingCalls += 1
+      return makeBriefing({
+        status: 'ABSENT',
+        anchorDate: '2026-11-30',
+        headline: null,
+        overview: null,
+        generatedAt: null,
+      })
+    }
+
+    const scope = effectScope()
+    const owner = scope.run(() => useTrendOwner())
+    await flushMicrotasks(8)
+    jobDone = true
+    await owner.refreshJob()
+    await flushMicrotasks(8)
+    assert.equal(owner.briefingRechecking.value, true)
+    assert.equal(timers.pendingCount(), 1)
+
+    scope.stop()
+    assert.equal(owner.briefingRechecking.value, false)
+    assert.equal(timers.pendingCount(), 0)
+    assert.equal(await timers.runNext(), false)
+    assert.equal(briefingCalls, 2)
+  })
+})
+
+test('TrendTaskProgress.vue 去除常驻「按需」副文案，按状态对齐步骤条与空态提示', async (t) => {
+  const fakeRouter = dataUrl(`
+    import { h } from '${import.meta.resolve('vue')}'
+    export const RouterLink = {
+      props: ['to'],
+      render() {
+        return h('a', { href: typeof this.to === 'string' ? this.to : '' }, this.$slots.default?.())
+      },
+    }
+  `)
+  const fakeEl = dataUrl(`
+    import { h } from '${import.meta.resolve('vue')}'
+    export const ElButton = {
+      props: ['disabled'],
+      emits: ['click'],
+      render() {
+        return h('button', { disabled: this.disabled, onClick: () => this.$emit('click') }, this.$slots.default?.())
+      },
+    }
+    export const ElIcon = { render() { return null } }
+  `)
+  const fakeIcons = dataUrl(`
+    const icon = { render() { return null } }
+    export const Clock = icon
+    export const Collection = icon
+    export const MagicStick = icon
+    export const Promotion = icon
+    export const Right = icon
+  `)
+  const fakeConfig = dataUrl(`export const starTide = { route: '/star-tide' }`)
+  const fakePres = dataUrl(`export function trendTime() { return '11月30日 06:30' }`)
+
+  const Comp = await compileSfcComponent(
+    new URL('../../src/features/trend/TrendTaskProgress.vue', import.meta.url),
+    'trend-task-progress-test',
+    {
+      "'vue-router'": `'${fakeRouter}'`,
+      "'element-plus'": `'${fakeEl}'`,
+      "'@element-plus/icons-vue'": `'${fakeIcons}'`,
+      "'../../config/starTide'": `'${fakeConfig}'`,
+      "'./presentation'": `'${fakePres}'`,
+    },
+  )
+
+  const cases = [
+    {
+      name: '空闲无任务时不展示按需并给出温和空态提示',
+      job: null,
+      expectText: ['暂无任务记录', '暂无历史发布任务'],
+      forbidText: ['按需', '本次跳过'],
+      expectedCompletedCount: 0,
+    },
+    {
+      name: '定时含 AI 已发布任务不展示按需，4 个步骤全部点亮完成态并展示统计与直达链接',
+      job: makeJob({
+        trigger: 'SCHEDULED',
+        aiRequested: true,
+        state: 'SUCCEEDED',
+        phase: 'DONE',
+        summary: {
+          total: 16,
+          generated: 12,
+          reused: 3,
+          stale: 1,
+          skipped: 0,
+          missing: 0,
+          rejected: 0,
+          pending: 0,
+          readmeAvailable: 16,
+          eligible: 16,
+          currentEligible: 15,
+          missingDescription: 0,
+        },
+      }),
+      expectText: ['收录 16 项', '定时自动', '含 AI 解读', '已发布', '阅读最新日刊'],
+      forbidText: ['按需', '本次跳过'],
+      expectedCompletedCount: 4,
+    },
+    {
+      name: '仅采集资料任务在 AI 解读步骤展示本次跳过且不标完成态',
+      job: makeJob({
+        trigger: 'MANUAL',
+        aiRequested: false,
+        state: 'SUCCEEDED',
+        phase: 'DONE',
+      }),
+      expectText: ['屋主手动', '仅采集资料', '本次跳过'],
+      forbidText: ['按需'],
+      expectedCompletedCount: 3,
+    },
+  ]
+
+  for (const item of cases) {
+    await t.test(item.name, async (st) => {
+      const { root } = mountHeadless(st, Comp, {
+        job: item.job,
+        tracking: Boolean(item.job),
+        busy: false,
+        waiting: false,
+        error: '',
+        note: '',
+      })
+      await nextTick()
+      const text = collectText(root)
+      for (const expected of item.expectText) {
+        assert.ok(text.includes(expected), `应包含 "${expected}"，实际：${text}`)
+      }
+      for (const forbidden of item.forbidText) {
+        assert.ok(!text.includes(forbidden), `不应包含 "${forbidden}"，实际：${text}`)
+      }
+      const completedSteps = findAll(
+        root,
+        (n) => n.tag === 'li' && String(n.props.class ?? '').includes('completed'),
+      )
+      assert.equal(completedSteps.length, item.expectedCompletedCount)
+    })
+  }
 })

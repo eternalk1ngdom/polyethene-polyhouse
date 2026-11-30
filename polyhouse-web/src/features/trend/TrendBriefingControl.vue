@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ElButton } from 'element-plus'
+import { RouterLink } from 'vue-router'
+import { ElButton, ElIcon } from 'element-plus'
+import { Right } from '@element-plus/icons-vue'
 import type { TrendBriefing } from '../../api/trend'
+import { starTide } from '../../config/starTide'
 import { trendTime } from './presentation'
 
 interface Props {
@@ -13,6 +16,10 @@ interface Props {
   generating: boolean
   /** 处于 15 秒付费冷却期。 */
   waiting: boolean
+  /** 定时自动日报刚发布后，正在后台有界复查自动串联的简报结果。 */
+  rechecking?: boolean
+  /** 今日自动日报已发布且开启了自动串联简报，但本期简报暂未落库。 */
+  autoPublishMissingHint?: boolean
   /** 状态读取或触发失败的提示。 */
   error: string
   /** 最近一次生成动作的结果说明。 */
@@ -107,14 +114,29 @@ const thresholdHint = computed(() => {
     </header>
 
     <p v-if="briefing" class="threshold">{{ thresholdHint }}</p>
+    <p v-if="rechecking" class="rechecking" role="status">
+      定时自动采集已完成，正在后台复查自动串联的 7 日风口简报结果…
+    </p>
+    <p v-else-if="autoPublishMissingHint && !note && !error" class="auto-hint" role="status">
+      今日自动日报已发布，但本期 7 日风口简报暂未落库（可能仍在后台收尾，或本次自动生成未通过校验 /
+      受预算与模型波动影响）。可先点「刷新状态」确认，或直接点击右侧按钮手动补生成。
+    </p>
     <p v-if="note" class="note" role="status">{{ note }}</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
     <div v-if="briefing?.status === 'READY' && briefing.headline" class="current-preview">
-      <strong class="preview-headline">{{ briefing.headline }}</strong>
-      <span v-if="briefing.generatedAt" class="preview-time">
-        生成于 {{ trendTime(briefing.generatedAt) }}（北京时间）
-      </span>
+      <div class="preview-main">
+        <strong class="preview-headline">{{ briefing.headline }}</strong>
+        <span v-if="briefing.generatedAt" class="preview-time">
+          生成于 {{ trendTime(briefing.generatedAt) }}（北京时间）
+        </span>
+      </div>
+      <RouterLink
+        class="preview-link"
+        :to="{ path: starTide.route, query: { view: 'window', date: briefing.anchorDate } }"
+      >
+        查看七日风向 <ElIcon aria-hidden="true"><Right /></ElIcon>
+      </RouterLink>
     </div>
   </section>
 </template>
@@ -176,6 +198,8 @@ h2 {
 
 .subtitle,
 .threshold,
+.rechecking,
+.auto-hint,
 .note,
 .error {
   margin: 6px 0 0;
@@ -186,6 +210,21 @@ h2 {
 
 .threshold {
   font-variant-numeric: tabular-nums;
+}
+
+.rechecking {
+  color: #16486b;
+  font-weight: 550;
+}
+
+.auto-hint {
+  margin-top: 10px;
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: #f6f9fa;
+  border: 1px solid #d6e2e5;
+  color: #435a68;
+  font-size: 13.5px;
 }
 
 .note {
@@ -222,9 +261,17 @@ h2 {
   border: 1px solid #d5e0e2;
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px 14px;
+  gap: 8px 16px;
+}
+
+.preview-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 240px;
 }
 
 .preview-headline {
@@ -237,5 +284,21 @@ h2 {
   font-size: 12.5px;
   color: #475c69;
   font-variant-numeric: tabular-nums;
+}
+
+.preview-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  color: #155c72;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.preview-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 </style>

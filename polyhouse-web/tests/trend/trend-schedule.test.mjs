@@ -351,4 +351,71 @@ test('TrendScheduleCard 清晰展示自动采集开关、今日状态、人工�
       })
     }
   })
+
+  await t.test('最近 5 条任务记录支持点击派发 selectJob、高亮当前查看项并遵守禁用态', async (st) => {
+    const selected = []
+    const jobA = '11111111-2222-4333-8444-555555555555'
+    const jobB = '22222222-2222-4333-8444-555555555555'
+    const mounted = mountHeadless(st, Card, {
+      status: {
+        moduleEnabled: true,
+        jobsEnabled: true,
+        scheduleEnabled: true,
+        schedulePaused: false,
+        catchUpToday: false,
+        briefingAutoEnabled: true,
+        aiReady: true,
+        dailyTime: '06:30',
+        retryDelayMinutes: 45,
+        todayDate: '2026-11-30',
+        todayStatus: 'PUBLISHED_AUTO',
+        todayPublished: true,
+        recentJobs: [
+          {
+            jobId: jobA,
+            state: 'SUCCEEDED',
+            phase: 'DONE',
+            aiRequested: true,
+            createdAt: '2026-11-29T22:30:00Z',
+            startedAt: null,
+            completedAt: null,
+            deadline: '2026-11-29T23:00:00Z',
+            reportId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+            reason: null,
+            trigger: 'SCHEDULED',
+            summary: null,
+          },
+          {
+            jobId: jobB,
+            state: 'SUCCEEDED',
+            phase: 'DONE',
+            aiRequested: true,
+            createdAt: '2026-11-29T06:05:00Z',
+            startedAt: null,
+            completedAt: null,
+            deadline: '2026-11-29T06:35:00Z',
+            reportId: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+            reason: null,
+            trigger: 'MANUAL',
+            summary: null,
+          },
+        ],
+      },
+      busy: false,
+      error: '',
+      selectedJobId: jobA,
+      selectDisabled: false,
+      onSelectJob: (id) => selected.push(id),
+    })
+
+    const rows = findAll(mounted.root, (n) => n.tag === 'button' && n.props.class?.includes('job-row'))
+    assert.equal(rows.length, 2)
+    assert.equal(rows[0].props['aria-pressed'], true)
+    assert.equal(rows[1].props['aria-pressed'], false)
+    assert.ok(collectText(rows[0]).includes('当前查看'))
+    assert.ok(!collectText(rows[1]).includes('当前查看'))
+
+    rows[1].props.onClick()
+    assert.deepEqual(selected, [jobB])
+  })
 })

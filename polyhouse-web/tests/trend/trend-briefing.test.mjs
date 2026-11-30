@@ -214,7 +214,20 @@ test('TrendWindowBriefing.vue 在 ABSENT 时零占位渲染，在 READY 时渲�
   })
 })
 
-test('TrendBriefingControl.vue 按门槛与最新状态控制按钮可用性', async (t) => {
+test('TrendBriefingControl.vue 按门槛与最新状态控制按钮可用性并展示自动串联提示与直达入口', async (t) => {
+  const fakeRouter = dataUrl(`
+    import { h } from '${import.meta.resolve('vue')}'
+    export const RouterLink = {
+      props: ['to'],
+      render() {
+        const href =
+          typeof this.to === 'string'
+            ? this.to
+            : this.to.path + (this.to.query ? '?' + new URLSearchParams(this.to.query).toString() : '')
+        return h('a', { href }, this.$slots.default?.())
+      },
+    }
+  `)
   const fakeEl = dataUrl(`
     import { h } from '${import.meta.resolve('vue')}'
     export const ElButton = {
@@ -224,13 +237,19 @@ test('TrendBriefingControl.vue 按门槛与最新状态控制按钮可用性', a
         return h('button', { disabled: this.disabled, onClick: () => this.$emit('click') }, this.$slots.default?.())
       }
     }
+    export const ElIcon = { render() { return null } }
   `)
+  const fakeIcons = dataUrl(`export const Right = { render() { return null } }`)
+  const fakeConfig = dataUrl(`export const starTide = { route: '/star-tide' }`)
   const fakePres = dataUrl(`export function trendTime() { return '2026/11/23 10:10' }`)
   const Comp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendBriefingControl.vue', import.meta.url),
     'briefing-owner',
     {
+      "'vue-router'": `'${fakeRouter}'`,
       "'element-plus'": `'${fakeEl}'`,
+      "'@element-plus/icons-vue'": `'${fakeIcons}'`,
+      "'../../config/starTide'": `'${fakeConfig}'`,
       "'./presentation'": `'${fakePres}'`,
     },
   )
@@ -268,11 +287,40 @@ test('TrendBriefingControl.vue 按门槛与最新状态控制按钮可用性', a
       clickTriggers: true,
     },
     {
-      name: '已是最新时禁用重复触发并提示本期已是最新',
-      briefing: makeBriefingPayload({ status: 'READY', stale: false }),
+      name: '已是最新时禁用重复触发、展示最新状态并提供查看七日风向直达链接',
+      briefing: makeBriefingPayload({ status: 'READY', stale: false, anchorDate: '2026-11-30' }),
       buttonLabel: '本期已是最新',
       expectedDisabled: true,
-      expectedText: /本期已是最新/,
+      expectedText: /查看七日风向/,
+      expectedLinkHref: '/star-tide?view=window&date=2026-11-30',
+      clickTriggers: false,
+    },
+    {
+      name: '定时任务刚发布正在后台复查自动简报时展示复查提示',
+      briefing: makeBriefingPayload({
+        status: 'ABSENT',
+        eligible: true,
+        themes: [],
+        watchouts: [],
+      }),
+      extraProps: { rechecking: true, autoPublishMissingHint: true },
+      buttonLabel: '生成本期风口简报',
+      expectedDisabled: false,
+      expectedText: /正在后台复查自动串联的 7 日风口简报结果/,
+      clickTriggers: false,
+    },
+    {
+      name: '今日自动日报已发布但简报未落库时展示清晰解释提示',
+      briefing: makeBriefingPayload({
+        status: 'ABSENT',
+        eligible: true,
+        themes: [],
+        watchouts: [],
+      }),
+      extraProps: { rechecking: false, autoPublishMissingHint: true },
+      buttonLabel: '生成本期风口简报',
+      expectedDisabled: false,
+      expectedText: /今日自动日报已发布，但本期 7 日风口简报暂未落库/,
       clickTriggers: false,
     },
   ]
@@ -287,6 +335,7 @@ test('TrendBriefingControl.vue 按门槛与最新状态控制按钮可用性', a
         waiting: false,
         error: '',
         note: '',
+        ...item.extraProps,
         onGenerate: () => {
           triggered++
         },
@@ -299,6 +348,11 @@ test('TrendBriefingControl.vue 按门槛与最新状态控制按钮可用性', a
       )[0]
       assert.ok(actionBtn, `未找到文案为「${item.buttonLabel}」的操作按钮`)
       assert.equal(actionBtn.props.disabled, item.expectedDisabled)
+      if (item.expectedLinkHref) {
+        const link = findAll(root, (n) => n.tag === 'a')[0]
+        assert.ok(link, 'READY 状态应提供查看七日风向直达链接')
+        assert.equal(link.props.href, item.expectedLinkHref)
+      }
       if (item.clickTriggers) {
         actionBtn.props.onClick()
         assert.equal(triggered, 1)

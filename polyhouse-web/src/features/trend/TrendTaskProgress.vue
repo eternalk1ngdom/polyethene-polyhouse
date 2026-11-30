@@ -40,10 +40,16 @@ const reasons: Record<string, string> = {
   EXECUTION_REVOKED: '任务的执行权限已收回。',
   EXECUTION_FAILED: '执行期间出错，本次更新未发布。',
 }
+const stepOrder = ['QUEUED', 'COLLECTING', 'ANALYZING', 'PUBLISHING'] as const
+const activeStepIndex = computed(() => {
+  const phase = props.job?.phase
+  if (!phase || phase === 'DONE') return -1
+  return stepOrder.indexOf(phase)
+})
 const headline = computed(() => {
   if (props.job) return states[props.job.state]
   if (props.tracking) return props.busy ? '正在核对本次更新' : '本次更新待确认'
-  return '暂无本页跟踪的任务'
+  return '暂无任务记录'
 })
 const published = computed(() => props.job?.state === 'SUCCEEDED' || props.job?.state === 'PARTIAL')
 const stopped = computed(() => props.job?.state === 'FAILED' || props.job?.state === 'INTERRUPTED')
@@ -55,6 +61,15 @@ const statusClass = computed(() => {
   if (state === 'QUEUED' || state === 'RUNNING') return 'active'
   return 'idle'
 })
+
+/** 已发布或推进到后续阶段时，点亮已走完的前序步骤；明确跳过 AI 解读的步骤保持中性。 */
+function isStepCompleted(phase: (typeof steps)[number]['phase']): boolean {
+  if (!props.job) return false
+  if (phase === 'ANALYZING' && !props.job.aiRequested) return false
+  if (published.value) return true
+  const index = stepOrder.indexOf(phase)
+  return activeStepIndex.value > index
+}
 </script>
 
 <template>
@@ -97,10 +112,13 @@ const statusClass = computed(() => {
             </p>
           </details>
         </template>
+        <p v-if="!job && !tracking" class="empty-hint">
+          暂无历史发布任务。点击右上角「更新本期日报」或等待每日自动采集后，可在此查看完整收录与解读统计。
+        </p>
         <p v-if="note">{{ note }}</p>
         <p v-if="job">
-          {{ job.trigger === 'MANUAL' ? '手动触发' : '定时触发' }} ·
-          {{ job.aiRequested ? '请求 AI 解读' : '仅采集资料' }}
+          {{ job.trigger === 'MANUAL' ? '屋主手动' : '定时自动' }} ·
+          {{ job.aiRequested ? '含 AI 解读' : '仅采集资料' }}
         </p>
         <p v-if="job">受理于 {{ trendTime(job.createdAt) }}（北京时间）</p>
         <details v-if="job?.startedAt || job?.completedAt">
@@ -109,9 +127,9 @@ const statusClass = computed(() => {
           <p v-if="job.completedAt">结束于 {{ trendTime(job.completedAt) }}（北京时间）</p>
         </details>
         <p v-if="job?.reason">{{ reasons[job.reason] ?? '任务返回原因码：' + job.reason }}</p>
-        <p v-if="stopped">此前发布的日报仍可阅读。</p>
+        <p v-if="stopped">此前发布的日刊仍可阅读。</p>
         <RouterLink v-if="job?.reportId" :to="starTide.route"
-          >阅读最新日报 <ElIcon aria-hidden="true"><Right /></ElIcon
+          >阅读最新日刊 <ElIcon aria-hidden="true"><Right /></ElIcon
         ></RouterLink>
       </div>
       <ol aria-label="日报发布阶段">
@@ -119,16 +137,17 @@ const statusClass = computed(() => {
           v-for="step in steps"
           :key="step.phase"
           :aria-current="job?.phase === step.phase ? 'step' : undefined"
-          :class="{ published: published && step.phase === 'PUBLISHING' }"
+          :class="{
+            completed: isStepCompleted(step.phase),
+            published: published && step.phase === 'PUBLISHING',
+          }"
         >
           <span class="marker"
             ><ElIcon aria-hidden="true"><component :is="step.icon" /></ElIcon
           ></span>
           <strong>{{ step.label }}</strong>
           <small v-if="step.phase === job?.phase">{{ stopped ? '停止于此' : '当前阶段' }}</small>
-          <small v-else-if="step.phase === 'ANALYZING'">{{
-            job && !job.aiRequested ? '本次跳过' : '按需'
-          }}</small>
+          <small v-else-if="step.phase === 'ANALYZING' && job && !job.aiRequested">本次跳过</small>
           <small v-else-if="published && step.phase === 'PUBLISHING'">已发布</small>
         </li>
       </ol>
@@ -217,6 +236,9 @@ h2 {
 .result p {
   color: #435765;
 }
+.result .empty-hint {
+  color: #5b6e7c;
+}
 .error {
   color: #903624;
 }
@@ -276,9 +298,18 @@ li[aria-current] .marker {
   color: white;
   border-color: #174f61;
 }
+.completed:not(:last-child)::after {
+  border-top-color: #8cc2ad;
+}
+.completed .marker {
+  background: #e3f4ec;
+  color: #1a5c46;
+  border-color: #9ccbb7;
+}
 .published .marker {
   background: #ceeadc;
   color: #145448;
+  border-color: #84be9f;
 }
 small {
   display: block;

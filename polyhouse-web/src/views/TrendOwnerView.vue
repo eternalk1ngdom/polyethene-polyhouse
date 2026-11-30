@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ElButton, ElIcon } from 'element-plus'
 import { Back, Refresh } from '@element-plus/icons-vue'
@@ -21,6 +22,7 @@ const {
   knownJobId,
   jobBusy,
   briefingBusy,
+  briefingRechecking,
   scheduleBusy,
   scheduleToggling,
   briefingGenerating,
@@ -33,19 +35,33 @@ const {
   waiting,
   briefingWaiting,
   refreshJob,
+  selectJob,
   submit,
   refreshBriefing,
   refreshScheduleStatus,
   toggleSchedulePaused,
   generateBriefing,
 } = useTrendOwner()
+
+const selectedJobId = computed(() => (intent.value ? null : (job.value?.jobId ?? knownJobId.value)))
+
+/** 今日自动日报已发布且开启了自动简报串联，但本期简报仍未落库时，在简报卡给出清晰解释。 */
+const autoBriefingMissingHint = computed(
+  () =>
+    !briefingRechecking.value &&
+    scheduleStatus.value?.todayStatus === 'PUBLISHED_AUTO' &&
+    scheduleStatus.value.briefingAutoEnabled &&
+    briefing.value?.status === 'ABSENT' &&
+    briefing.value.eligible &&
+    briefing.value.anchorDate === scheduleStatus.value.todayDate,
+)
 </script>
 
 <template>
   <div class="owner-page">
     <div class="sheet">
       <RouterLink :to="starTide.route" class="back">
-        <ElIcon aria-hidden="true"><Back /></ElIcon> 返回星潮日报
+        <ElIcon aria-hidden="true"><Back /></ElIcon> 返回星潮日刊
       </RouterLink>
       <header class="masthead" :class="{ 'has-actions': allowed }">
         <div class="mast-main">
@@ -104,6 +120,8 @@ const {
           :busy="briefingBusy"
           :generating="briefingGenerating"
           :waiting="briefingWaiting"
+          :rechecking="briefingRechecking"
+          :auto-publish-missing-hint="autoBriefingMissingHint"
           :error="briefingError"
           :note="briefingNote"
           @refresh="refreshBriefing"
@@ -113,9 +131,12 @@ const {
           :status="scheduleStatus"
           :busy="scheduleBusy"
           :toggling="scheduleToggling"
+          :selected-job-id="selectedJobId"
+          :select-disabled="Boolean(intent)"
           :error="scheduleError"
           @refresh="refreshScheduleStatus"
           @toggle-pause="toggleSchedulePaused"
+          @select-job="selectJob"
         />
       </template>
     </div>

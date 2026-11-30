@@ -25,6 +25,19 @@ interface OwnerSession {
 
 /** 与后端 /api/manage/trend/* 并发预算（并发=2）对齐，杜绝发布台多卡并发撞穿限流。 */
 const MAX_MANAGED_CONCURRENCY = 2
+/** 定时日报发布后，后端异步串联生成 7 日简报的公开只读复查间隔（毫秒）与最大次数。 */
+const BRIEFING_RECHECK_DELAY_MS = 8000
+const BRIEFING_RECHECK_MAX_ATTEMPTS = 3
+/** 进页时若最近一次定时任务刚在此时长内结束，也顺带做一次有界简报复查以防撞上收尾窗口。 */
+const RECENT_SCHEDULED_WINDOW_MS = 60_000
+
+function isJobActive(state: TrendJob['state'] | undefined): boolean {
+  return state === 'QUEUED' || state === 'RUNNING'
+}
+
+function isJobPublished(state: TrendJob['state'] | undefined): boolean {
+  return state === 'SUCCEEDED' || state === 'PARTIAL'
+}
 
 /** 丢失提交响应时保留原编号，只有屋主再次点击才发送同一请求。 */
 export function useTrendOwner() {
@@ -39,6 +52,7 @@ export function useTrendOwner() {
   const knownJobId = ref<string | null>(null)
   const jobBusy = ref(false)
   const briefingBusy = ref(false)
+  const briefingRechecking = ref(false)
   const scheduleBusy = ref(false)
   const scheduleToggling = ref(false)
   const briefingGenerating = ref(false)
@@ -52,11 +66,23 @@ export function useTrendOwner() {
   const scheduleWaitUntil = ref(0)
   const waiting = ref(false)
   const briefingWaiting = ref(false)
-  const active = computed(() => job.value?.state === 'QUEUED' || job.value?.state === 'RUNNING')
+  const active = computed(() => isJobActive(job.value?.state))
   let session: OwnerSession | undefined
   let poll: ReturnType<typeof setTimeout> | undefined
   let unblock: ReturnType<typeof setTimeout> | undefined
   let briefingUnblock: ReturnType<typeof setTimeout> | undefined
+  let briefingRecheckTimer: ReturnType<typeof setTimeout> | undefined
+  let briefingRecheckRemaining = 0
+  let jobRequestSeq = 0
+  let pinnedHistoryJobId: string | null = null
+  let lastLatestRecentJobId: string | null = null
+
+  function cancelBriefingRecheck(): void {
+    clearTimeout(briefingRecheckTimer)
+    briefingRecheckTimer = undefined
+    briefingRecheckRemaining = 0
+    briefingRechecking.value = false
+  }
 
   function reset(): void {
     const previous = session
@@ -70,6 +96,10 @@ export function useTrendOwner() {
     clearTimeout(poll)
     clearTimeout(unblock)
     clearTimeout(briefingUnblock)
+    cancelBriefingRecheck()
+    jobRequestSeq += 1
+    pinnedHistoryJobId = null
+    lastLatestRecentJobId = null
     job.value = null
     briefing.value = null
     scheduleStatus.value = null
@@ -156,35 +186,136 @@ export function useTrendOwner() {
     jobError.value = '请求较频繁或更新正在冷却，请稍后重试。'
   }
 
-  /** 任务结束后联动刷新自动采集状态与公开 7 日简报，确保各卡片即时一致。 */
-  async function refreshAfterJobFinished(current: OwnerSession): Promise<void> {
-    void refreshBriefing()
-    if (session !== current) return
-    await refreshScheduleStatus()
+  function isBriefingCaughtUp(): boolean {
+    const currentBriefing = briefing.value
+    if (!currentBriefing || currentBriefing.status !== 'READY' || currentBriefing.stale) {
+      return false
+    }
+    const todayDate = scheduleStatus.value?.todayDate
+    return !todayDate || currentBriefing.anchorDate === todayDate
   }
 
-  async function refreshJob(options?: { cascade?: boolean }): Promise<void> {
+  function startAutoBriefingRecheck(current: OwnerSession): void {
+    if (session !== current || isBriefingCaughtUp()) {
+      cancelBriefingRecheck()
+      return
+    }
+    clearTimeout(briefingRecheckTimer)
+    briefingRecheckRemaining = BRIEFING_RECHECK_MAX_ATTEMPTS
+    briefingRechecking.value = true
+    const scheduleNext = () => {
+      if (session !== current || briefingRecheckRemaining <= 0 || isBriefingCaughtUp()) {
+        cancelBriefingRecheck()
+        return
+      }
+      briefingRecheckTimer = setTimeout(async () => {
+        if (session !== current) return
+        briefingRecheckRemaining -= 1
+        await refreshBriefing({ keepRecheck: true })
+        if (session !== current) return
+        if (isBriefingCaughtUp() || briefingRecheckRemaining <= 0) {
+          cancelBriefingRecheck()
+          return
+        }
+        scheduleNext()
+      }, BRIEFING_RECHECK_DELAY_MS)
+    }
+    scheduleNext()
+  }
+
+  function shouldRecheckScheduledBriefing(
+    finishedJob: TrendJob,
+    schedule: TrendScheduleStatus | null,
+    requireRecentWindow: boolean,
+  ): boolean {
+    if (
+      finishedJob.trigger !== 'SCHEDULED' ||
+      !isJobPublished(finishedJob.state) ||
+      !schedule?.briefingAutoEnabled ||
+      isBriefingCaughtUp()
+    ) {
+      return false
+    }
+    if (!requireRecentWindow) return true
+    if (!finishedJob.completedAt) return false
+    const elapsed = Date.now() - Date.parse(finishedJob.completedAt)
+    return Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= RECENT_SCHEDULED_WINDOW_MS
+  }
+
+  /** 任务结束后联动刷新自动采集状态与公开 7 日简报；定时任务发布后额外做有界简报复查以消解异步收尾竞态。 */
+  async function refreshAfterJobFinished(
+    current: OwnerSession,
+    finishedJob: TrendJob,
+  ): Promise<void> {
+    const briefingPromise = refreshBriefing()
+    if (session !== current) return
+    await refreshScheduleStatus({ syncLatest: false })
+    await briefingPromise
+    if (session !== current) return
+    if (shouldRecheckScheduledBriefing(finishedJob, scheduleStatus.value, false)) {
+      startAutoBriefingRecheck(current)
+    }
+  }
+
+  /** 从后端最近任务中挑出应自动同步到上方任务卡的候选：优先进行中任务，其次最新一条，绝不覆盖未确认手动提交。 */
+  function pickAutoSyncCandidate(
+    recentJobs: readonly TrendJob[],
+    previousLatestJobId: string | null,
+  ): TrendJob | null {
+    if (intent.value || !recentJobs.length) return null
+    const running = recentJobs.find((item) => isJobActive(item.state))
+    const latest = running ?? recentJobs[0] ?? null
+    if (!latest) return null
+    if (running && running.jobId !== knownJobId.value) return running
+    if (!knownJobId.value && !job.value) return latest
+    // 若屋主主动点击查看某条历史任务，只有服务端出现了比上次所知更新的新任务时才切回最新。
+    if (pinnedHistoryJobId && latest.jobId === previousLatestJobId) return null
+    if (latest.jobId === knownJobId.value) return null
+    if (!job.value) return latest
+    const latestTs = Date.parse(latest.createdAt)
+    const currentTs = Date.parse(job.value.createdAt)
+    if (Number.isFinite(latestTs) && Number.isFinite(currentTs) && latestTs > currentTs) {
+      return latest
+    }
+    return null
+  }
+
+  async function refreshJob(options?: {
+    cascade?: boolean
+    targetId?: string
+    allowWhileBusy?: boolean
+  }): Promise<void> {
     const cascade = options?.cascade ?? true
     const current = session
-    const target = intent.value ?? knownJobId.value
-    if (!current || !target || jobBusy.value || Date.now() < jobWaitUntil.value) return
+    const target = options?.targetId ?? intent.value ?? knownJobId.value
+    if (
+      !current ||
+      !target ||
+      (!options?.allowWhileBusy && jobBusy.value) ||
+      Date.now() < jobWaitUntil.value
+    ) {
+      return
+    }
     clearTimeout(poll)
+    const seq = ++jobRequestSeq
     jobBusy.value = true
     jobError.value = ''
     try {
       const result = await runManaged(current, () =>
         getTrendJob(current.token, target, current.requests.signal),
       )
-      if (!result || session !== current) return
+      if (!result || session !== current || seq !== jobRequestSeq) return
       const wasActive = active.value
       job.value = result
       knownJobId.value = result.jobId
       if (intent.value === target) intent.value = null
       remember(current)
       if (active.value) schedulePoll()
-      else if (cascade && (wasActive || !scheduleStatus.value)) void refreshAfterJobFinished(current)
+      else if (cascade && (wasActive || !scheduleStatus.value)) {
+        void refreshAfterJobFinished(current, result)
+      }
     } catch (failure: unknown) {
-      if (session !== current) return
+      if (session !== current || seq !== jobRequestSeq) return
       if (failure instanceof ApiError && failure.status === 429) {
         onJobRateLimit(failure)
         if (active.value) schedulePoll(Math.max(5000, jobWaitUntil.value - Date.now() + 100))
@@ -197,8 +328,20 @@ export function useTrendOwner() {
           : '该任务记录已不可用。'
       } else jobError.value = '暂时无法读取任务状态，可以手动重查。'
     } finally {
-      if (session === current) jobBusy.value = false
+      if (session === current && seq === jobRequestSeq) jobBusy.value = false
     }
+  }
+
+  /** 屋主在「最近 5 条任务记录」中点选任意历史/定时任务，加载其完整执行统计到上方卡片。 */
+  async function selectJob(jobId: string): Promise<void> {
+    const current = session
+    if (!current || !isTrendId(jobId) || intent.value) return
+    const latestId = scheduleStatus.value?.recentJobs[0]?.jobId ?? null
+    pinnedHistoryJobId = latestId && jobId !== latestId ? jobId : null
+    submissionNote.value = ''
+    knownJobId.value = jobId
+    remember(current)
+    await refreshJob({ cascade: false, targetId: jobId, allowWhileBusy: true })
   }
 
   async function submit(): Promise<void> {
@@ -210,8 +353,10 @@ export function useTrendOwner() {
     }
     const hadPriorIntent = intent.value !== null
     const requestId = intent.value ?? globalThis.crypto.randomUUID()
+    pinnedHistoryJobId = null
     intent.value = requestId
     remember(current)
+    const seq = ++jobRequestSeq
     jobBusy.value = true
     jobError.value = ''
     submissionNote.value = ''
@@ -219,7 +364,7 @@ export function useTrendOwner() {
       const result = await runManaged(current, () =>
         submitTrendJob(current.token, requestId, current.requests.signal),
       )
-      if (!result || session !== current) return
+      if (!result || session !== current || seq !== jobRequestSeq) return
       job.value = result.job
       knownJobId.value = result.job.jobId
       intent.value = null
@@ -230,9 +375,9 @@ export function useTrendOwner() {
           ? '已查到同一次更新。'
           : '已有任务在执行，正在查看该任务。'
       if (active.value) schedulePoll()
-      else void refreshAfterJobFinished(current)
+      else void refreshAfterJobFinished(current, result.job)
     } catch (failure: unknown) {
-      if (session !== current) return
+      if (session !== current || seq !== jobRequestSeq) return
       // 明确被限流/参数/权限拒绝的新请求必然未被服务端受理，须立即清理 intent 避免残留「本次更新待确认」。
       const definiteRejection =
         failure instanceof ApiError &&
@@ -252,7 +397,7 @@ export function useTrendOwner() {
         jobError.value = '未收到更新确认。可以先重查任务，也可以用原编号继续。'
       }
     } finally {
-      if (session === current) jobBusy.value = false
+      if (session === current && seq === jobRequestSeq) jobBusy.value = false
     }
   }
 
@@ -277,15 +422,17 @@ export function useTrendOwner() {
     return '当前无法连接模型或请求未发出，未产生费用。'
   }
 
-  async function refreshBriefing(): Promise<void> {
+  async function refreshBriefing(options?: { keepRecheck?: boolean }): Promise<void> {
     const current = session
     if (!current || briefingBusy.value || briefingGenerating.value) return
+    if (!options?.keepRecheck) cancelBriefingRecheck()
     briefingBusy.value = true
     briefingError.value = ''
     try {
       const result = await getTrendBriefing(undefined, current.requests.signal)
       if (session !== current) return
       briefing.value = result
+      if (isBriefingCaughtUp()) cancelBriefingRecheck()
     } catch (failure: unknown) {
       if (session !== current) return
       if (failure instanceof ApiError && failure.status === 404) {
@@ -301,6 +448,7 @@ export function useTrendOwner() {
   async function generateBriefing(): Promise<void> {
     const current = session
     if (!current || briefingGenerating.value || Date.now() < briefingWaitUntil.value) return
+    cancelBriefingRecheck()
     briefingGenerating.value = true
     briefingError.value = ''
     briefingNote.value = ''
@@ -329,17 +477,25 @@ export function useTrendOwner() {
     }
   }
 
-  async function refreshScheduleStatus(): Promise<void> {
+  async function refreshScheduleStatus(options?: { syncLatest?: boolean }): Promise<void> {
+    const syncLatest = options?.syncLatest ?? true
     const current = session
     if (!current || scheduleBusy.value || Date.now() < scheduleWaitUntil.value) return
     scheduleBusy.value = true
     scheduleError.value = ''
+    let nextSyncCandidate: TrendJob | null = null
+    let result: TrendScheduleStatus | undefined
+    const previousLatestJobId = lastLatestRecentJobId
     try {
-      const result = await runManaged(current, () =>
+      result = await runManaged(current, () =>
         getTrendScheduleStatus(current.token, current.requests.signal),
       )
       if (!result || session !== current) return
       scheduleStatus.value = result
+      lastLatestRecentJobId = result.recentJobs[0]?.jobId ?? null
+      if (syncLatest) {
+        nextSyncCandidate = pickAutoSyncCandidate(result.recentJobs, previousLatestJobId)
+      }
     } catch (failure: unknown) {
       if (session !== current) return
       if (failure instanceof ApiError && failure.status === 429) {
@@ -348,6 +504,23 @@ export function useTrendOwner() {
       scheduleError.value = '暂时无法读取自动采集状态，请稍后重试。'
     } finally {
       if (session === current) scheduleBusy.value = false
+    }
+    if (!result || session !== current) return
+    // 管理槽已释放后再串行拉取最新任务完整摘要，保证初始化在途并发严格 ≤ 1。
+    if (nextSyncCandidate) {
+      pinnedHistoryJobId = null
+      submissionNote.value = ''
+      knownJobId.value = nextSyncCandidate.jobId
+      remember(current)
+      await refreshJob({ cascade: false, targetId: nextSyncCandidate.jobId })
+      if (session !== current) return
+      if (previousLatestJobId && previousLatestJobId !== nextSyncCandidate.jobId) {
+        void refreshBriefing()
+      }
+      const synced = job.value
+      if (synced && shouldRecheckScheduledBriefing(synced, result, true)) {
+        startAutoBriefingRecheck(current)
+      }
     }
   }
 
@@ -418,6 +591,7 @@ export function useTrendOwner() {
     knownJobId,
     jobBusy,
     briefingBusy,
+    briefingRechecking,
     scheduleBusy,
     scheduleToggling,
     briefingGenerating,
@@ -430,6 +604,7 @@ export function useTrendOwner() {
     waiting,
     briefingWaiting,
     refreshJob,
+    selectJob,
     submit,
     refreshBriefing,
     refreshScheduleStatus,
