@@ -23,6 +23,61 @@ import {
 
 /** 单次跨月邻期探测最多翻阅的空月数量，防止极端稀疏归档连续触发限流。 */
 const MAX_STEP_MONTH_PROBES = 12
+/** 单类内存缓存上限：覆盖半个月以上来回翻阅，同时严格封顶内存占用。 */
+const EDITION_CACHE_LIMIT = 16
+/** 日报、7 日统计与已生成简报的内存有效期（5 分钟）。 */
+const EDITION_CACHE_TTL_MS = 5 * 60 * 1000
+/** 后端正常返回「当日无简报（ABSENT）」的短有效期（60 秒），防重复请求且不耽误补生成展示。 */
+const BRIEFING_ABSENT_TTL_MS = 60 * 1000
+/** 连续切换未命中缓存日期时的轻量防抖等待，合并快速连点，首屏与缓存命中零延迟。 */
+const DATE_SWITCH_DEBOUNCE_MS = 150
+
+interface CacheEntry<T> {
+  value: T
+  expiresAt: number
+}
+
+type CacheLookup<T> = { hit: true; value: T } | { hit: false }
+
+/** 有界 LRU 内存缓存：命中刷新最近使用顺序，超限自动淘汰最久未读项，到期即时失效。 */
+function createBoundedCache<T>(maxEntries: number) {
+  const store = new Map<string, CacheEntry<T>>()
+  return {
+    get(key: string): CacheLookup<T> {
+      const entry = store.get(key)
+      if (!entry) return { hit: false }
+      if (Date.now() >= entry.expiresAt) {
+        store.delete(key)
+        return { hit: false }
+      }
+      // 命中后重插到 Map 末尾，维持最近使用顺序（LRU）。
+      store.delete(key)
+      store.set(key, entry)
+      return { hit: true, value: entry.value }
+    },
+    hasFresh(key: string): boolean {
+      const entry = store.get(key)
+      if (!entry) return false
+      if (Date.now() >= entry.expiresAt) {
+        store.delete(key)
+        return false
+      }
+      return true
+    },
+    set(key: string, value: T, ttlMs: number): void {
+      if (store.has(key)) store.delete(key)
+      store.set(key, { value, expiresAt: Date.now() + ttlMs })
+      while (store.size > maxEntries) {
+        const oldestKey = store.keys().next().value
+        if (oldestKey === undefined) break
+        store.delete(oldestKey)
+      }
+    },
+    clear(): void {
+      store.clear()
+    },
+  }
+}
 
 /** 手动输入日期异步核验结果（与 ArchiveDatePicker 解耦，供离散归档按月核验） */
 export type TrendDateResolveResult =
@@ -30,7 +85,7 @@ export type TrendDateResolveResult =
   | { status: 'missing'; date: string; nearestDate: string | null }
   | { status: 'error'; message: string }
 
-/** 目录和详情共用当前期的快照。切期取消旧请求，历史期号按月缓存，7 日统计按视图切换懒加载，离开星潮即释放。 */
+/** 目录和详情共用当前期的快照。切期取消旧请求、复用有界内存缓存与轻量防抖，离开星潮即释放。 */
 export function useTrendEdition(
   edition: ComputedRef<unknown>,
   inDirectory: ComputedRef<boolean>,
@@ -55,14 +110,35 @@ export function useTrendEdition(
   const loadingWindow = ref(false)
   const loadedMonths = ref<ReadonlySet<string>>(new Set())
   const inFlightMonths = new Map<string, { controller: AbortController; promise: Promise<string[]> }>()
+  const reportCache = createBoundedCache<TrendReport>(EDITION_CACHE_LIMIT)
+  const windowStatsCache = createBoundedCache<TrendWindowStats>(EDITION_CACHE_LIMIT)
+  const windowBriefingCache = createBoundedCache<TrendBriefing | null>(EDITION_CACHE_LIMIT)
   let initialDatesPromise: Promise<void> | null = null
   let reportBlockedUntil = 0
   let windowBlockedUntil = 0
   let lastFailedDateAppend = false
+  let reportInitialized = false
+  let lastReportFromCache = false
+  let reportDebounceTimer: ReturnType<typeof setTimeout> | undefined
+  let windowDebounceTimer: ReturnType<typeof setTimeout> | undefined
   let reportRequest: AbortController | undefined
   let datesRequest: AbortController | undefined
   let windowRequest: AbortController | undefined
   let briefingRequest: AbortController | undefined
+
+  function clearReportDebounce() {
+    if (reportDebounceTimer !== undefined) {
+      clearTimeout(reportDebounceTimer)
+      reportDebounceTimer = undefined
+    }
+  }
+
+  function clearWindowDebounce() {
+    if (windowDebounceTimer !== undefined) {
+      clearTimeout(windowDebounceTimer)
+      windowDebounceTimer = undefined
+    }
+  }
 
   function markMonthsLoaded(yearMonths: readonly string[]) {
     let changed = false
@@ -131,23 +207,37 @@ export function useTrendEdition(
     if (latest) latestDate.value = latest
   }
 
-  async function loadBriefing(anchorKey: string) {
+  async function loadBriefing(anchorKey: string, bypassCache = false) {
     briefingRequest?.abort()
+    if (!bypassCache) {
+      const cached = windowBriefingCache.get(anchorKey)
+      if (cached.hit) {
+        windowBriefing.value = cached.value
+        return
+      }
+    }
     const request = new AbortController()
     briefingRequest = request
     try {
       const result = await getTrendBriefing(anchorKey, request.signal)
       if (!request.signal.aborted) {
-        windowBriefing.value = result.status === 'READY' ? result : null
+        const resolved = result.status === 'READY' ? result : null
+        windowBriefing.value = resolved
+        windowBriefingCache.set(
+          anchorKey,
+          resolved,
+          result.status === 'READY' ? EDITION_CACHE_TTL_MS : BRIEFING_ABSENT_TTL_MS,
+        )
       }
     } catch {
-      // 简报读取失败静默降级，绝不阻断或干扰 2A 确定性统计展示。
+      // 简报读取失败静默降级且不写缓存，绝不阻断或干扰 2A 确定性统计展示。
       if (!request.signal.aborted) windowBriefing.value = null
     }
   }
 
-  async function loadWindow(anchorKey?: string) {
+  async function fetchWindow(anchorKey?: string, bypassCache = false) {
     const key = anchorKey ?? report.value?.periodKey
+    clearWindowDebounce()
     windowRequest?.abort()
     briefingRequest?.abort()
     windowError.value = ''
@@ -157,17 +247,30 @@ export function useTrendEdition(
       windowBriefing.value = null
       return
     }
+    if (!bypassCache) {
+      const cached = windowStatsCache.get(key)
+      if (cached.hit) {
+        windowStats.value = cached.value
+        void loadBriefing(key, false)
+        return
+      }
+    }
     if (Date.now() < windowBlockedUntil) {
+      windowStats.value = null
+      windowBriefing.value = null
       windowError.value = '近 7 日统计请求过于频繁，请稍后重试。'
       return
     }
     const request = new AbortController()
     windowRequest = request
     loadingWindow.value = true
-    void loadBriefing(key)
+    void loadBriefing(key, bypassCache)
     try {
       const result = await getTrendWindow(key, request.signal)
-      if (!request.signal.aborted) windowStats.value = result
+      if (!request.signal.aborted) {
+        windowStats.value = result
+        windowStatsCache.set(key, result, EDITION_CACHE_TTL_MS)
+      }
     } catch (failure: unknown) {
       if (request.signal.aborted) return
       windowStats.value = null
@@ -182,13 +285,34 @@ export function useTrendEdition(
     }
   }
 
-  async function loadReport() {
+  function scheduleWindowLoad(anchorKey: string, debounce: boolean) {
+    if (!debounce || windowStatsCache.hasFresh(anchorKey)) {
+      void fetchWindow(anchorKey, false)
+      return
+    }
+    clearWindowDebounce()
+    windowRequest?.abort()
+    briefingRequest?.abort()
+    windowStats.value = null
+    windowBriefing.value = null
+    windowError.value = ''
+    loadingWindow.value = true
+    windowDebounceTimer = setTimeout(() => {
+      windowDebounceTimer = undefined
+      void fetchWindow(anchorKey, false)
+    }, DATE_SWITCH_DEBOUNCE_MS)
+  }
+
+  async function loadWindow(anchorKey?: string) {
+    return fetchWindow(anchorKey, false)
+  }
+
+  async function fetchReport(useCache: boolean) {
+    clearReportDebounce()
+    clearWindowDebounce()
     reportRequest?.abort()
     windowRequest?.abort()
     briefingRequest?.abort()
-    report.value = null
-    windowStats.value = null
-    windowBriefing.value = null
     windowError.value = ''
     loadingWindow.value = false
     noReport.value = false
@@ -196,9 +320,30 @@ export function useTrendEdition(
     loadingReport.value = false
     const day = edition.value
     if (day !== undefined && !isTrendDate(day)) {
+      lastReportFromCache = false
+      report.value = null
+      windowStats.value = null
+      windowBriefing.value = null
       reportError.value = '日期格式无效，请重新选择日报期次。'
       return
     }
+    if (useCache && typeof day === 'string') {
+      const cached = reportCache.get(day)
+      if (cached.hit) {
+        lastReportFromCache = true
+        if (report.value?.periodKey !== cached.value.periodKey) {
+          windowStats.value = null
+          windowBriefing.value = null
+        }
+        report.value = cached.value
+        mergeDates([cached.value.periodKey])
+        return
+      }
+    }
+    lastReportFromCache = false
+    report.value = null
+    windowStats.value = null
+    windowBriefing.value = null
     if (Date.now() < reportBlockedUntil) {
       reportError.value = '请求过于频繁，请稍后重试。'
       return
@@ -210,6 +355,7 @@ export function useTrendEdition(
       const result = await getTrendReport(day, request.signal)
       if (!request.signal.aborted) {
         report.value = result
+        reportCache.set(result.periodKey, result, EDITION_CACHE_TTL_MS)
         mergeDates([result.periodKey])
         if (!day) latestDate.value = result.periodKey
       }
@@ -223,6 +369,41 @@ export function useTrendEdition(
     } finally {
       if (!request.signal.aborted) loadingReport.value = false
     }
+  }
+
+  function scheduleReportLoad(debounce: boolean) {
+    const day = edition.value
+    if (
+      !debounce ||
+      (day !== undefined && !isTrendDate(day)) ||
+      (typeof day === 'string' && reportCache.hasFresh(day))
+    ) {
+      void fetchReport(true)
+      return
+    }
+    clearReportDebounce()
+    clearWindowDebounce()
+    reportRequest?.abort()
+    windowRequest?.abort()
+    briefingRequest?.abort()
+    lastReportFromCache = false
+    report.value = null
+    windowStats.value = null
+    windowBriefing.value = null
+    windowError.value = ''
+    loadingWindow.value = false
+    noReport.value = false
+    reportError.value = ''
+    loadingReport.value = true
+    reportDebounceTimer = setTimeout(() => {
+      reportDebounceTimer = undefined
+      void fetchReport(true)
+    }, DATE_SWITCH_DEBOUNCE_MS)
+  }
+
+  /** 显式重新读取当期日报（绕过内存缓存并取消待发防抖），保持无参签名以兼容按钮点击事件。 */
+  async function loadReport() {
+    return fetchReport(false)
   }
 
   async function loadDates(append = false): Promise<void> {
@@ -390,7 +571,11 @@ export function useTrendEdition(
   watch(
     edition,
     (day) => {
-      if (day === undefined || day !== report.value?.periodKey) void loadReport()
+      const isInitial = !reportInitialized
+      reportInitialized = true
+      if (day === undefined || day !== report.value?.periodKey) {
+        scheduleReportLoad(!isInitial)
+      }
     },
     { immediate: true },
   )
@@ -414,23 +599,33 @@ export function useTrendEdition(
     },
     { immediate: true },
   )
-  // 仅当用户切换到「近 7 日风向」视图且当期锚点就绪时才按需加载，不增加普通日报的请求与限流压力。
+  // 仅当用户切换到「近 7 日风向」视图且当期锚点就绪时才按需加载；若日报刚从缓存秒切，对未缓存窗口做轻防抖防连点打满接口。
   watch(
     [windowVisible, () => report.value?.periodKey],
-    ([visible, periodKey]) => {
-      if (!visible || !periodKey) return
+    ([visible, periodKey], previous) => {
+      if (!visible) {
+        clearWindowDebounce()
+        return
+      }
+      if (!periodKey) return
       if (windowStats.value?.anchorDate === periodKey) return
-      void loadWindow(periodKey)
+      const prevVisible = Boolean(previous?.[0])
+      scheduleWindowLoad(periodKey, prevVisible && lastReportFromCache)
     },
     { immediate: true },
   )
   onScopeDispose(() => {
+    clearReportDebounce()
+    clearWindowDebounce()
     reportRequest?.abort()
     datesRequest?.abort()
     for (const entry of inFlightMonths.values()) entry.controller.abort()
     inFlightMonths.clear()
     windowRequest?.abort()
     briefingRequest?.abort()
+    reportCache.clear()
+    windowStatsCache.clear()
+    windowBriefingCache.clear()
   })
   return {
     report,

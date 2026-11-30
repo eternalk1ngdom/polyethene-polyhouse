@@ -416,3 +416,528 @@ test('访问 404 缺采日期时设置 noReport 且不将该日期混入已发�
   assert.equal(state.report.value, null)
   assert.equal(state.dates.value.includes('2026-11-10'), false)
 })
+
+/** 构造确定性虚拟时钟与定时器，严格控制 Date.now / setTimeout / clearTimeout，禁止依赖墙钟。 */
+function installVirtualClock(t, initialNow = 1_764_000_000_000) {
+  let now = initialNow
+  let nextId = 1
+  const timers = new Map()
+  t.mock.method(Date, 'now', () => now)
+  t.mock.method(globalThis, 'setTimeout', (fn, delay = 0) => {
+    const id = nextId
+    nextId += 1
+    timers.set(id, { fn, runAt: now + Math.max(0, Number(delay) || 0) })
+    return id
+  })
+  t.mock.method(globalThis, 'clearTimeout', (id) => {
+    timers.delete(id)
+  })
+  return {
+    advance(ms) {
+      now += ms
+      const due = [...timers.entries()]
+        .filter(([, entry]) => entry.runAt <= now)
+        .sort((a, b) => a[1].runAt - b[1].runAt || a[0] - b[0])
+      for (const [id, entry] of due) {
+        if (!timers.has(id)) continue
+        timers.delete(id)
+        entry.fn()
+      }
+    },
+    pendingCount() {
+      return timers.size
+    },
+  }
+}
+
+function makeReport(periodKey) {
+  return {
+    reportId: `r-${periodKey}`,
+    periodType: 'DAILY',
+    periodKey,
+    capturedAt: `${periodKey}T00:00:00Z`,
+    publishedAt: `${periodKey}T00:00:00Z`,
+    sourceUrl: 'https://github.com/trending?since=daily',
+    insightComplete: true,
+    items: [],
+    presenceSummary: null,
+  }
+}
+
+function makeWindowStats(anchorDate) {
+  return {
+    periodType: 'DAILY',
+    anchorDate,
+    windowStart: anchorDate,
+    windowEnd: anchorDate,
+    windowDays: 7,
+    coveredDays: 7,
+    coveredDates: [anchorDate],
+    missingDates: [],
+    sampleStatus: 'SUFFICIENT',
+    anchorSummary: {
+      totalItems: 10,
+      classifiedItems: 10,
+      unclassifiedItems: 0,
+      docListItems: 0,
+      missingInsightItems: 0,
+    },
+    windowSummary: {
+      uniqueRepoCount: 20,
+      totalAppearances: 30,
+      classifiedRepoCount: 20,
+      unclassifiedRepoCount: 0,
+      docListRepoCount: 0,
+      missingInsightRepoCount: 0,
+      starsKnownRepoCount: 20,
+      staleClassifiedRepoCount: 0,
+      oldestStaleAnalyzedAt: null,
+      unverifiedIdentityCount: 0,
+      radar3ReadyCount: 10,
+    },
+    categories: [],
+    recurringRepos: [],
+  }
+}
+
+function makeBriefing(anchorDate, status = 'READY') {
+  return {
+    status,
+    anchorDate,
+    windowStart: anchorDate,
+    windowEnd: anchorDate,
+    coveredDays: 7,
+    sampleStatus: 'SUFFICIENT',
+    currentCoveredDays: 7,
+    radar3ReadyCount: 10,
+    eligible: true,
+    ineligibleReason: null,
+    stale: false,
+    generatedAt: status === 'READY' ? `${anchorDate}T01:00:00Z` : null,
+    model: status === 'READY' ? 'deepseek-chat' : null,
+    ruleVersion: status === 'READY' ? 'briefing-1' : null,
+    headline: status === 'READY' ? `${anchorDate} 简报` : null,
+    overview: status === 'READY' ? `${anchorDate} 概述` : null,
+    themes: [],
+    watchouts: [],
+  }
+}
+
+test('report、windowStats 与 windowBriefing 复用有界内存缓存，遵守分级 TTL 与 16 条 LRU 淘汰', async (t) => {
+  await t.test('来回切换已读日期零重复请求，且 ABSENT 60 秒与正文 5 分钟 TTL 边界精确生效', async (st) => {
+    st.after(resetHandlers)
+    const clock = installVirtualClock(st)
+    const reportCalls = []
+    const windowCalls = []
+    const briefingCalls = []
+    const briefingStatuses = new Map([
+      ['2026-11-25', 'READY'],
+      ['2026-11-24', 'ABSENT'],
+    ])
+
+    handlers.getTrendReport = async (day) => {
+      const key = day ?? '2026-11-25'
+      reportCalls.push(key)
+      return makeReport(key)
+    }
+    handlers.getTrendWindow = async (day) => {
+      windowCalls.push(day)
+      return makeWindowStats(day)
+    }
+    handlers.getTrendBriefing = async (day) => {
+      briefingCalls.push(day)
+      return makeBriefing(day, briefingStatuses.get(day) ?? 'ABSENT')
+    }
+
+    const scope = effectScope()
+    st.after(() => scope.stop())
+    const edition = ref('2026-11-25')
+    const inDirectory = ref(false)
+    const windowVisible = ref(true)
+    const state = scope.run(() =>
+      useTrendEdition(
+        computed(() => edition.value),
+        computed(() => inDirectory.value),
+        computed(() => windowVisible.value),
+      ),
+    )
+
+    // 首次加载 2026-11-25（零防抖立即发起）
+    await flushMicrotasks()
+    assert.deepEqual(reportCalls, ['2026-11-25'])
+    assert.deepEqual(windowCalls, ['2026-11-25'])
+    assert.deepEqual(briefingCalls, ['2026-11-25'])
+    assert.equal(state.windowBriefing.value?.headline, '2026-11-25 简报')
+
+    // 切到 2026-11-24（未缓存，防抖 150ms 后加载，其简报为 ABSENT）
+    edition.value = '2026-11-24'
+    await flushMicrotasks()
+    clock.advance(150)
+    await flushMicrotasks()
+    assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24'])
+    assert.deepEqual(windowCalls, ['2026-11-25', '2026-11-24'])
+    assert.deepEqual(briefingCalls, ['2026-11-25', '2026-11-24'])
+    assert.equal(state.windowBriefing.value, null)
+
+    // 59_999ms 边界内来回切 25 → 24 → 25：三块缓存全命中，零新增网络请求、零防抖延迟
+    clock.advance(59_999)
+    edition.value = '2026-11-25'
+    await flushMicrotasks()
+    assert.equal(state.report.value?.periodKey, '2026-11-25')
+    assert.equal(state.windowStats.value?.anchorDate, '2026-11-25')
+    assert.equal(state.windowBriefing.value?.headline, '2026-11-25 简报')
+
+    edition.value = '2026-11-24'
+    await flushMicrotasks()
+    assert.equal(state.report.value?.periodKey, '2026-11-24')
+    assert.equal(state.windowStats.value?.anchorDate, '2026-11-24')
+    assert.equal(state.windowBriefing.value, null)
+    assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24'])
+    assert.deepEqual(windowCalls, ['2026-11-25', '2026-11-24'])
+    assert.deepEqual(briefingCalls, ['2026-11-25', '2026-11-24'])
+
+    // 再前进 1ms（满 60_000ms）：11-24 的 ABSENT 简报过期重拉并拿到新生成 READY，但日报与 7 日统计仍命中缓存
+    briefingStatuses.set('2026-11-24', 'READY')
+    clock.advance(1)
+    edition.value = '2026-11-25'
+    await flushMicrotasks()
+    edition.value = '2026-11-24'
+    await flushMicrotasks()
+    assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24'])
+    assert.deepEqual(windowCalls, ['2026-11-25', '2026-11-24'])
+    assert.deepEqual(briefingCalls, ['2026-11-25', '2026-11-24', '2026-11-24'])
+    assert.equal(state.windowBriefing.value?.headline, '2026-11-24 简报')
+
+    // 前进到 300_000ms（满 5 分钟）：11-25 日报、7 日统计与 READY 简报全部到期重新拉取
+    clock.advance(240_000)
+    edition.value = '2026-11-25'
+    await flushMicrotasks()
+    clock.advance(150)
+    await flushMicrotasks()
+    assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24', '2026-11-25'])
+    assert.deepEqual(windowCalls, ['2026-11-25', '2026-11-24', '2026-11-25'])
+    assert.deepEqual(briefingCalls, ['2026-11-25', '2026-11-24', '2026-11-24', '2026-11-25'])
+  })
+
+  await t.test('缓存达到 16 条上限时淘汰最久未读项，最近重读过的早期项保留命中', async (st) => {
+    st.after(resetHandlers)
+    const clock = installVirtualClock(st)
+    const reportCalls = []
+    handlers.getTrendReport = async (day) => {
+      reportCalls.push(day)
+      return makeReport(day)
+    }
+
+    const scope = effectScope()
+    st.after(() => scope.stop())
+    const edition = ref('2026-11-01')
+    const state = scope.run(() =>
+      useTrendEdition(
+        computed(() => edition.value),
+        computed(() => false),
+        computed(() => false),
+      ),
+    )
+
+    // 先加载 11-01 ~ 11-16 共 16 期填满缓存
+    await flushMicrotasks()
+    for (let day = 2; day <= 16; day += 1) {
+      edition.value = `2026-11-${String(day).padStart(2, '0')}`
+      await flushMicrotasks()
+      clock.advance(150)
+      await flushMicrotasks()
+    }
+    assert.equal(reportCalls.length, 16)
+
+    // 回看 11-01 刷新其 LRU 顺位（0 请求），此时 11-02 成为最久未用项
+    edition.value = '2026-11-01'
+    await flushMicrotasks()
+    assert.equal(reportCalls.length, 16)
+    assert.equal(state.report.value?.periodKey, '2026-11-01')
+
+    // 再加载第 17 期 11-17：应淘汰 11-02，保留 11-01
+    edition.value = '2026-11-17'
+    await flushMicrotasks()
+    clock.advance(150)
+    await flushMicrotasks()
+    assert.equal(reportCalls.length, 17)
+
+    edition.value = '2026-11-01'
+    await flushMicrotasks()
+    assert.equal(reportCalls.length, 17)
+
+    edition.value = '2026-11-02'
+    await flushMicrotasks()
+    clock.advance(150)
+    await flushMicrotasks()
+    assert.equal(reportCalls.length, 18)
+    assert.equal(reportCalls.at(-1), '2026-11-02')
+  })
+})
+
+test('失败与限流绝不写入缓存，429 冷却不影响已缓存日期秒开，且手动重试绕过缓存', async (t) => {
+  const failureCases = [
+    {
+      name: '404 缺采不写入缓存，后续重切或手动重试仍发请求',
+      error: () => new ApiError('not found', 404),
+      expectState: (state) => assert.equal(state.noReport.value, true),
+    },
+    {
+      name: '500/网络异常不写入缓存，重试后可恢复加载',
+      error: () => new Error('upstream down'),
+      expectState: (state) => assert.match(state.reportError.value, /暂时无法读取日报/),
+    },
+  ]
+
+  for (const item of failureCases) {
+    await t.test(item.name, async (st) => {
+      st.after(resetHandlers)
+      const clock = installVirtualClock(st)
+      let failOnce = true
+      const reportCalls = []
+      handlers.getTrendReport = async (day) => {
+        reportCalls.push(day)
+        if (day === '2026-11-24' && failOnce) {
+          failOnce = false
+          throw item.error()
+        }
+        return makeReport(day)
+      }
+
+      const scope = effectScope()
+      st.after(() => scope.stop())
+      const edition = ref('2026-11-25')
+      const state = scope.run(() =>
+        useTrendEdition(
+          computed(() => edition.value),
+          computed(() => false),
+          computed(() => false),
+        ),
+      )
+
+      await flushMicrotasks()
+      edition.value = '2026-11-24'
+      await flushMicrotasks()
+      clock.advance(150)
+      await flushMicrotasks()
+      item.expectState(state)
+      assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24'])
+
+      // 手动重新读取应直接绕过缓存重拉并恢复成功
+      await state.loadReport()
+      assert.equal(state.noReport.value, false)
+      assert.equal(state.reportError.value, '')
+      assert.equal(state.report.value?.periodKey, '2026-11-24')
+      assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24', '2026-11-24'])
+    })
+  }
+
+  await t.test('429 冷却期内切回已缓存日期直接秒开，未缓存日期仍受冷却保护；简报失败不缓存', async (st) => {
+    st.after(resetHandlers)
+    const clock = installVirtualClock(st)
+    const reportCalls = []
+    const briefingCalls = []
+    let briefingDown = true
+
+    handlers.getTrendReport = async (day) => {
+      reportCalls.push(day)
+      if (day === '2026-11-24') throw new ApiError('too many requests', 429, undefined, 5)
+      return makeReport(day)
+    }
+    handlers.getTrendWindow = async (day) => makeWindowStats(day)
+    handlers.getTrendBriefing = async (day) => {
+      briefingCalls.push(day)
+      if (briefingDown) {
+        briefingDown = false
+        throw new Error('briefing timeout')
+      }
+      return makeBriefing(day, 'READY')
+    }
+
+    const scope = effectScope()
+    st.after(() => scope.stop())
+    const edition = ref('2026-11-25')
+    const windowVisible = ref(true)
+    const state = scope.run(() =>
+      useTrendEdition(
+        computed(() => edition.value),
+        computed(() => false),
+        computed(() => windowVisible.value),
+      ),
+    )
+
+    // 首屏加载 11-25：日报与统计成功进缓存，简报异常降级为 null 且不入缓存
+    await flushMicrotasks()
+    assert.equal(state.report.value?.periodKey, '2026-11-25')
+    assert.equal(state.windowStats.value?.anchorDate, '2026-11-25')
+    assert.equal(state.windowBriefing.value, null)
+    assert.deepEqual(briefingCalls, ['2026-11-25'])
+
+    // 切到未缓存 11-24 触发 429，进入 5 秒冷却
+    edition.value = '2026-11-24'
+    await flushMicrotasks()
+    clock.advance(150)
+    await flushMicrotasks()
+    assert.match(state.reportError.value, /过于频繁/)
+    assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24'])
+
+    // 冷却期内（1 秒后）切回已缓存 11-25：不受 429 冷却阻塞且 0 次日报请求；简报因上次失败未缓存会自动补拉成功
+    clock.advance(1000)
+    edition.value = '2026-11-25'
+    await flushMicrotasks()
+    assert.equal(state.reportError.value, '')
+    assert.equal(state.report.value?.periodKey, '2026-11-25')
+    assert.equal(state.windowBriefing.value?.headline, '2026-11-25 简报')
+    assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24'])
+    assert.deepEqual(briefingCalls, ['2026-11-25', '2026-11-25'])
+
+    // 仍在冷却期内切到未缓存 11-23：按防抖触发后被冷却拦截，不发网络请求
+    edition.value = '2026-11-23'
+    await flushMicrotasks()
+    clock.advance(150)
+    await flushMicrotasks()
+    assert.match(state.reportError.value, /过于频繁/)
+    assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24'])
+
+    // 冷却满 5 秒后显式重试 loadReport() 绕过缓存重新发起网络请求
+    clock.advance(4000)
+    await state.loadReport()
+    assert.equal(state.report.value?.periodKey, '2026-11-23')
+    assert.deepEqual(reportCalls, ['2026-11-25', '2026-11-24', '2026-11-23'])
+  })
+})
+
+test('切日期轻量防抖合并快速连点、命中缓存零延迟，且卸载时彻底清理待发定时器', async (t) => {
+  await t.test('连续快速切换未缓存日期只请求最后停住的一天；等待期切回缓存立即取消定时器', async (st) => {
+    st.after(resetHandlers)
+    const clock = installVirtualClock(st)
+    const reportCalls = []
+    handlers.getTrendReport = async (day) => {
+      reportCalls.push(day)
+      return makeReport(day)
+    }
+
+    const scope = effectScope()
+    st.after(() => scope.stop())
+    const edition = ref('2026-11-30')
+    const state = scope.run(() =>
+      useTrendEdition(
+        computed(() => edition.value),
+        computed(() => false),
+        computed(() => false),
+      ),
+    )
+
+    // 首次进页零防抖
+    await flushMicrotasks()
+    assert.deepEqual(reportCalls, ['2026-11-30'])
+    assert.equal(clock.pendingCount(), 0)
+
+    // 150ms 内连切 29 → 28 → 27，前两天绝不发请求
+    edition.value = '2026-11-29'
+    await flushMicrotasks()
+    clock.advance(50)
+    edition.value = '2026-11-28'
+    await flushMicrotasks()
+    clock.advance(50)
+    edition.value = '2026-11-27'
+    await flushMicrotasks()
+    assert.equal(state.loadingReport.value, true)
+    assert.deepEqual(reportCalls, ['2026-11-30'])
+
+    clock.advance(149)
+    await flushMicrotasks()
+    assert.deepEqual(reportCalls, ['2026-11-30'])
+
+    clock.advance(1)
+    await flushMicrotasks()
+    assert.deepEqual(reportCalls, ['2026-11-30', '2026-11-27'])
+    assert.equal(state.report.value?.periodKey, '2026-11-27')
+
+    // 切到未缓存 26，等待 80ms 内切回已缓存 30：立即取消定时器并秒切 30，26 从未发起请求
+    edition.value = '2026-11-26'
+    await flushMicrotasks()
+    assert.equal(clock.pendingCount(), 1)
+    clock.advance(80)
+    edition.value = '2026-11-30'
+    await flushMicrotasks()
+    assert.equal(clock.pendingCount(), 0)
+    assert.equal(state.report.value?.periodKey, '2026-11-30')
+    clock.advance(200)
+    await flushMicrotasks()
+    assert.deepEqual(reportCalls, ['2026-11-30', '2026-11-27'])
+  })
+
+  await t.test('风向视图快翻「日报已缓存、窗口未缓存」日期时窗口请求同样防抖合并，卸载无残余请求', async (st) => {
+    st.after(resetHandlers)
+    const clock = installVirtualClock(st)
+    const reportCalls = []
+    const windowCalls = []
+    const briefingCalls = []
+    handlers.getTrendReport = async (day) => {
+      reportCalls.push(day)
+      return makeReport(day)
+    }
+    handlers.getTrendWindow = async (day) => {
+      windowCalls.push(day)
+      return makeWindowStats(day)
+    }
+    handlers.getTrendBriefing = async (day) => {
+      briefingCalls.push(day)
+      return makeBriefing(day, 'READY')
+    }
+
+    const scope = effectScope()
+    const edition = ref('2026-11-30')
+    const windowVisible = ref(false)
+    const state = scope.run(() =>
+      useTrendEdition(
+        computed(() => edition.value),
+        computed(() => false),
+        computed(() => windowVisible.value),
+      ),
+    )
+
+    // 先在日报视图缓存 30、29、28 三天日报（此时未打开风向视图，windowStatsCache 全空）
+    await flushMicrotasks()
+    for (const day of ['2026-11-29', '2026-11-28']) {
+      edition.value = day
+      await flushMicrotasks()
+      clock.advance(150)
+      await flushMicrotasks()
+    }
+    assert.deepEqual(reportCalls, ['2026-11-30', '2026-11-29', '2026-11-28'])
+    assert.deepEqual(windowCalls, [])
+
+    // 首次切入风向视图：零防抖立即加载当前期 28
+    windowVisible.value = true
+    await flushMicrotasks()
+    assert.deepEqual(windowCalls, ['2026-11-28'])
+    assert.deepEqual(briefingCalls, ['2026-11-28'])
+
+    // 在风向视图下连续快切 29 → 30（日报命中缓存秒切，窗口未缓存）：只对最终停住的 30 发 1 次窗口与简报请求
+    edition.value = '2026-11-29'
+    await flushMicrotasks()
+    clock.advance(60)
+    edition.value = '2026-11-30'
+    await flushMicrotasks()
+    assert.deepEqual(windowCalls, ['2026-11-28'])
+
+    clock.advance(150)
+    await flushMicrotasks()
+    assert.deepEqual(windowCalls, ['2026-11-28', '2026-11-30'])
+    assert.deepEqual(briefingCalls, ['2026-11-28', '2026-11-30'])
+    assert.equal(state.windowStats.value?.anchorDate, '2026-11-30')
+
+    // 切到未缓存日期触发防抖后立刻离开页面卸载：定时器被彻底清理，推进时间后零残余请求
+    edition.value = '2026-11-25'
+    await flushMicrotasks()
+    assert.equal(clock.pendingCount(), 1)
+    scope.stop()
+    assert.equal(clock.pendingCount(), 0)
+    clock.advance(500)
+    await flushMicrotasks()
+    assert.deepEqual(reportCalls, ['2026-11-30', '2026-11-29', '2026-11-28'])
+    assert.deepEqual(windowCalls, ['2026-11-28', '2026-11-30'])
+  })
+})
