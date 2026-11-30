@@ -73,6 +73,21 @@ npm run lint:check
 
 编译通过和 Spring 上下文启动成功不等于数据库或 Redis 已完成连接验证；实际数据读写需要另行集成测试。普通测试不会执行 MySQL 查询，MySQL 和 Redis 实例测试默认跳过。
 
+## 后端 Maven 测试卡住与环境故障自查
+
+在 Windows 隔离终端与 JDK 21 下运行后端测试时，若出现异常卡死或连接失败，按以下口径快速定位（运行 Maven 测试时建议始终设置 30～90 秒超时提醒，避免后台无输出空等）：
+
+1. **卡死在 `WARNING: A Java agent has been loaded dynamically (...byte-buddy-agent...)` 且无进展**：
+   - **根因**：JDK 21 下 Mockito 运行时动态自挂载 `byte-buddy-agent` 在隔离环境中会被静默挂起，既不报错也不退出。
+   - **防呆与解法**：`.\polyhouse\scripts\Test-Quiet.ps1`（`Backend` / `BackendTest` / `All`）已自动解析本机 Maven `settings.xml` / `~/.m2/repository` 并在启动前通过 `-DargLine=-javaagent:<path>` 预挂载该代理，优先使用该静默入口即可规避；若手动执行 `mvn test`，显式追加 `-DargLine="-javaagent:<本地仓库>/net/bytebuddy/byte-buddy-agent/<版本>/byte-buddy-agent-<版本>.jar"` 即可秒过。
+2. **报错含 `Unable to establish loopback connection` 或 `Permission denied: connect`**：
+   - **根因**：部分测试（如 `TrendReadLimitHttpTest`、`TrendManagementLimitHttpTest`、`ProductionRateLimitHttpTest`）会启动本机随机端口并走回环请求，在禁止本地端口绑定/回环连接的隔离沙箱中会直接失败。
+   - **解法**：仅对该类端口绑定测试切换到允许本机端口绑定的模式执行，离线单测与编译仍留在隔离沙箱内。
+3. **长时间停在 `Downloading` / `Resolving`**：
+   - **根因**：隔离环境无公网访问且触发依赖解析；确认本地仓库完整后可附加 `-o`（离线模式）排查。
+4. **停在具体测试类名且无上述特征**：
+   - 才按业务代码或并发同步原语（如未释放的 `CountDownLatch` / 死锁）定向排查。
+
 技术雷达`./polyhouse/scripts/Invoke-LocalAuth.ps1 -Action Verify -TrendOnly`仅验证随机MySQL库，含归档、预算、任务/费用、定时窗口/身份及回退，不运行账号/OWNER夹具、不连接真实Redis/AI。内容Lua另用`-Action Verify -TrendRedisOnly`验证本机随机Redis键，不碰正式内容/认证键、不连MySQL；自行管理Redis加`-SkipWslRedis`，临时端口可加`-TrendRedisPort`。普通测试不启用`polyhouse.trend.integration`、`polyhouse.trend.redis`或`polyhouse.trend.live`。入口/边界见[模块说明](github-tech-radar.md)，Java夹具归`trend/`，包装以[安全说明](deepseek-key-safety.md)的假后端脚本验，不传真实Key。
 
 ## 自动化浏览器访问本机服务

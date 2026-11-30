@@ -71,6 +71,74 @@ function Get-SurefireDeltaSummary {
     return " | $suiteCount 类, $passed 通过 / $totalFailures 失败 / $totalErrors 错误 / $totalSkipped 跳过"
 }
 
+# 解析本地 Maven 仓库路径并定位 byte-buddy-agent JAR，用于测试 JVM 启动前显式挂载 -javaagent，
+# 避免 JDK 21 下 Mockito 运行时动态自挂载在受限隔离终端中被静默挂起；未找到时静默回退不报错。
+function Find-ByteBuddyAgentJar {
+    $repoCandidates = [System.Collections.Generic.List[string]]::new()
+    $settingsCandidates = [System.Collections.Generic.List[string]]::new()
+
+    if ($env:USERPROFILE) {
+        $settingsCandidates.Add((Join-Path $env:USERPROFILE '.m2\settings.xml'))
+    }
+    if ($env:HOME) {
+        $settingsCandidates.Add((Join-Path $env:HOME '.m2/settings.xml'))
+    }
+    $mvnCmd = Get-Command 'mvn' -ErrorAction SilentlyContinue
+    if ($mvnCmd -and $mvnCmd.Source) {
+        $mvnBin = Split-Path -Parent $mvnCmd.Source
+        $mvnHome = Split-Path -Parent $mvnBin
+        if ($mvnHome) {
+            $settingsCandidates.Add((Join-Path $mvnHome 'conf\settings.xml'))
+        }
+    }
+    foreach ($homeVar in @($env:MAVEN_HOME, $env:M2_HOME)) {
+        if ($homeVar) {
+            $settingsCandidates.Add((Join-Path $homeVar 'conf\settings.xml'))
+        }
+    }
+
+    foreach ($settingsPath in ($settingsCandidates | Select-Object -Unique)) {
+        try {
+            if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf -ErrorAction SilentlyContinue)) {
+                continue
+            }
+            [xml]$xml = Get-Content -Raw -Encoding UTF8 -LiteralPath $settingsPath -ErrorAction Stop
+            $localRepo = $xml.settings.localRepository
+            if ($localRepo -and -not [string]::IsNullOrWhiteSpace($localRepo.ToString())) {
+                $repoCandidates.Add($localRepo.ToString().Trim())
+            }
+        } catch {
+            # 受限目录无权访问或 settings.xml 解析失败时跳过该候选，不阻断测试执行。
+        }
+    }
+
+    if ($env:USERPROFILE) {
+        $repoCandidates.Add((Join-Path $env:USERPROFILE '.m2\repository'))
+    }
+    if ($env:HOME) {
+        $repoCandidates.Add((Join-Path $env:HOME '.m2/repository'))
+    }
+
+    foreach ($repoRoot in ($repoCandidates | Select-Object -Unique)) {
+        try {
+            $agentRoot = Join-Path $repoRoot 'net\bytebuddy\byte-buddy-agent'
+            if (-not (Test-Path -LiteralPath $agentRoot -PathType Container -ErrorAction SilentlyContinue)) {
+                continue
+            }
+            $jar = Get-ChildItem -LiteralPath $agentRoot -Recurse -File -Filter 'byte-buddy-agent-*.jar' -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '^byte-buddy-agent-[0-9].*\.jar$' -and $_.Name -notmatch '-(sources|javadoc|tests)\.jar$' } |
+                Sort-Object FullName -Descending |
+                Select-Object -First 1
+            if ($jar) {
+                return ($jar.FullName -replace '\\', '/')
+            }
+        } catch {
+            # 无权访问某候选仓库时静默回退继续尝试下一候选。
+        }
+    }
+    return $null
+}
+
 # 统一执行单个验收步骤：使用原生调用兼容 .exe/.cmd/.ps1，捕获全部输出，成功仅报一行，失败展开全文并终止。
 function Invoke-QuietStep {
     param(
@@ -157,6 +225,11 @@ if ($Scope -in @('All', 'Backend', 'BackendTest')) {
         '-Dpolyhouse.trend.http=false', '-Dpolyhouse.trend.browser=false',
         '-Dpolyhouse.trend.live=false', '-Dpolyhouse.trend.live.acceptance=false'
     )
+    $agentJar = Find-ByteBuddyAgentJar
+    if ($agentJar) {
+        $agentArg = if ($agentJar -match '\s') { "-DargLine=-javaagent:`"$agentJar`"" } else { "-DargLine=-javaagent:$agentJar" }
+        $mvnArgs += $agentArg
+    }
     if ($Filter) {
         $mvnArgs += "-Dtest=$Filter"
     }
