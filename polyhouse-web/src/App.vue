@@ -54,6 +54,9 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-success-ink: #1f7a45;
   --ph-trend-cover: #deebf2;
   --ph-art-filter: none;
+  --ph-theme-system: #154e78;
+  --ph-theme-light: #d98218;
+  --ph-theme-dark: #4b5fa8;
   /* 星潮阅读模块与主站共享白底，同时用海蓝语义色维持独立报刊气质。 */
   --st-surface: #ffffff;
   --st-card: #ffffff;
@@ -159,6 +162,9 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-success-ink: #6ee7a8;
   --ph-trend-cover: #1d3044;
   --ph-art-filter: brightness(0.9) contrast(1.04);
+  --ph-theme-system: #7ec2eb;
+  --ph-theme-light: #f5b942;
+  --ph-theme-dark: #9ec5ff;
   --st-surface: #101924;
   --st-card: #152231;
   --st-card-soft: #1a2a3c;
