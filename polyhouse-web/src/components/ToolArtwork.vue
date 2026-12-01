@@ -6,8 +6,10 @@ import accordionBook from '../assets/targetkb-accordion-book.webp'
 /** 首页用入口类别选择装饰插画，链接的可访问名称由首页提供。 */
 interface Props {
   kind: 'trend' | 'text' | 'image'
+  /** 首页顶部全宽精选卡采用横向撑满布局，不再固定小卡宽高比。 */
+  featured?: boolean
 }
-defineProps<Props>()
+withDefaults(defineProps<Props>(), { featured: false })
 
 const covers = {
   trend: {
@@ -35,7 +37,7 @@ const covers = {
 </script>
 
 <template>
-  <div class="artwork" :class="kind" aria-hidden="true">
+  <div class="artwork" :class="[kind, { featured }]" aria-hidden="true">
     <span class="art-label">{{ covers[kind].label }}</span>
     <img
       class="illustration"
@@ -61,6 +63,11 @@ const covers = {
   padding: 28px;
   color: var(--ph-ink);
 }
+.artwork.featured {
+  height: 100%;
+  min-height: 270px;
+  aspect-ratio: auto;
+}
 .text {
   background: var(--ph-lilac);
 }
@@ -68,7 +75,7 @@ const covers = {
   background: var(--ph-peach);
 }
 .trend {
-  background: var(--star-tide-cover);
+  background: var(--star-tide-cover, var(--st-sky));
 }
 .art-label {
   font-size: 9px;
@@ -83,11 +90,57 @@ const covers = {
   /* 窄双列先留出题签和按钮的高度，插画只占剩余空间。 */
   height: min(68%, calc(91% - 74px));
   pointer-events: none;
+  filter: var(--ph-art-filter, none);
 }
 .text .illustration,
 .image .illustration {
   /* 保持插画原比例，避免不同宽度的卡面拉伸纸张折面。 */
   object-fit: contain;
+}
+.trend .illustration {
+  object-fit: cover;
+}
+.artwork.featured .illustration {
+  inset: 0;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.92;
+}
+.artwork.featured::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    rgba(13, 25, 38, 0.36) 0%,
+    rgba(13, 25, 38, 0.04) 44%,
+    transparent 74%
+  );
+  pointer-events: none;
+}
+.artwork.featured .art-label,
+.artwork.featured .art-caption {
+  position: relative;
+  z-index: 1;
+}
+.artwork.featured .art-caption {
+  position: absolute;
+  color: #ffffff;
+  text-shadow: 0 1px 10px rgba(10, 22, 36, 0.45);
+}
+.artwork.featured .art-label {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: var(--ph-art-badge-bg);
+  color: var(--ph-art-badge-ink);
+}
+@media (max-width: 860px) {
+  .artwork.featured {
+    aspect-ratio: 1.65;
+    min-height: 220px;
+    height: auto;
+  }
 }
 .text .illustration {
   object-position: left center;

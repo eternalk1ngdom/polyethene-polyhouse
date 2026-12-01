@@ -12,7 +12,7 @@ import {
   buildTrendHeaderMeta,
   categoryCounts,
   categoryLabel,
-  categoryTone,
+  categoryPillStyle,
   isNewFacePresence,
   isTrendCategoryFilter,
   projectCategory,
@@ -521,10 +521,7 @@ watch(
                   <span
                     v-if="item.category"
                     class="dropped-cat"
-                    :style="{
-                      backgroundColor: categoryTone(item.category).bg,
-                      color: categoryTone(item.category).ink,
-                    }"
+                    :style="categoryPillStyle(item.category)"
                     >{{ categoryLabel(item.category) }}</span
                   >
                   <span v-if="item.primaryLanguage" class="dropped-lang">{{
@@ -599,28 +596,10 @@ watch(
   padding: clamp(20px, 2.8vw, 32px) clamp(20px, 3.6vw, 40px);
   overflow: hidden;
   border-radius: 16px;
-  border: 1px solid rgba(190, 210, 224, 0.62);
-  /* 晨雾弥散柔光：纯 CSS 多层冰蓝与淡琥珀柔和过渡，零位图、零杂乱线条。 */
-  background:
-    radial-gradient(
-      62% 138% at 8% 4%,
-      rgba(176, 214, 238, 0.66) 0%,
-      rgba(176, 214, 238, 0.22) 48%,
-      transparent 76%
-    ),
-    radial-gradient(
-      48% 126% at 88% 16%,
-      rgba(250, 220, 172, 0.56) 0%,
-      rgba(250, 220, 172, 0.16) 52%,
-      transparent 78%
-    ),
-    radial-gradient(
-      52% 112% at 54% 108%,
-      rgba(202, 230, 228, 0.42) 0%,
-      transparent 72%
-    ),
-    linear-gradient(118deg, #ecf4fa 0%, #f5f8fb 52%, #fbf7ef 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  border: 1px solid var(--st-line-strong);
+  /* 晨雾弥散柔光：纯 CSS 多层过渡，暗色模式下自动切为深海夜读微光。 */
+  background: var(--st-masthead-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .cover-main {
   position: relative;
@@ -646,7 +625,7 @@ watch(
   letter-spacing: -0.015em;
 }
 .cover h1 em {
-  color: #345872;
+  color: var(--st-link);
   font:
     italic 400 clamp(17px, 2vw, 25px)/1 Georgia,
     serif;
@@ -654,7 +633,7 @@ watch(
 }
 .cover-sub {
   margin: 0;
-  color: #486274;
+  color: var(--st-muted);
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0.02em;
@@ -675,14 +654,16 @@ watch(
   font-variant-numeric: tabular-nums;
 }
 .cover-watermark-eyebrow {
-  color: rgba(20, 47, 70, 0.22);
+  color: var(--st-ink-deep);
+  opacity: 0.22;
   font:
     italic 500 clamp(10px, 1vw, 12px)/1 Georgia,
     serif;
   letter-spacing: 0.22em;
 }
 .cover-watermark-day {
-  color: rgba(20, 47, 70, 0.085);
+  color: var(--st-ink-deep);
+  opacity: 0.09;
   font:
     italic 400 clamp(48px, 7.2vw, 88px)/0.86 Georgia,
     'Times New Roman',
@@ -700,16 +681,16 @@ watch(
   gap: 10px 12px;
   flex-wrap: wrap;
   padding: 16px 0;
-  border-bottom: 1px solid #dce6ea;
+  border-bottom: 1px solid var(--st-line);
 }
 .view-switch {
   display: inline-flex;
   align-items: center;
   padding: 3px;
   gap: 2px;
-  border: 1px solid #cad8de;
+  border: 1px solid var(--st-line-strong);
   border-radius: 12px;
-  background: #f0f5f7;
+  background: var(--st-card-soft);
   max-width: 100%;
 }
 .view-tab {
@@ -718,65 +699,65 @@ watch(
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
-  color: #3a5261;
+  color: var(--st-muted);
   font-size: 13px;
   font-weight: 650;
   cursor: pointer;
 }
 .view-tab:hover {
-  background: #e4eef1;
+  background: var(--st-card-hover);
 }
 .view-tab:active {
-  border-color: #154e78;
+  border-color: var(--st-accent);
 }
 .view-tab.active {
-  background: #ffffff;
-  border-color: #c2d2da;
-  color: #142f46;
-  box-shadow: 0 1px 3px rgba(20, 47, 70, 0.08);
+  background: var(--st-card);
+  border-color: var(--st-line-strong);
+  color: var(--st-ink-deep);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 .view-tab:focus-visible {
   outline: none;
-  border-color: #154e78;
-  box-shadow: inset 0 0 0 1px #154e78;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
 }
 .owner-link {
   margin-inline-start: auto;
   padding: 0 14px;
-  border: 1px solid #cddbe0;
+  border: 1px solid var(--st-line-strong);
   border-radius: 999px;
-  background: #f8fbfc;
+  background: var(--st-card-soft);
 }
 .owner-link:hover {
-  background: #edf5f7;
-  border-color: #9cbccf;
+  background: var(--st-card-hover);
+  border-color: var(--st-accent);
   text-decoration: none;
 }
 .fresh-toggle {
   min-height: 44px;
   padding: 0 14px;
-  border: 1px solid #b9d7d8;
+  border: 1px solid var(--st-line-strong);
   border-radius: 10px;
-  background: #f2f9f9;
-  color: #13555e;
+  background: var(--st-teal-bg);
+  color: var(--st-teal-ink);
   font-size: 13px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 .fresh-toggle:hover:not(:disabled) {
-  background: #e1f2f2;
+  background: var(--st-card-hover);
 }
 .fresh-toggle:active:not(:disabled) {
-  border-color: #0e5a63;
+  border-color: var(--st-accent);
 }
 .fresh-toggle.active {
-  background: #0e5a63;
-  border-color: #0e5a63;
-  color: #ffffff;
+  background: var(--st-accent-solid);
+  border-color: var(--st-accent-solid);
+  color: var(--st-on-accent);
 }
 .fresh-toggle.active:hover {
-  background: #0b4a52;
+  background: var(--st-accent-solid-hover);
 }
 .fresh-toggle:disabled {
   opacity: 0.55;
@@ -784,8 +765,8 @@ watch(
 }
 .fresh-toggle:focus-visible {
   outline: none;
-  border-color: #154e78;
-  box-shadow: inset 0 0 0 1px #154e78;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
 }
 .control {
   gap: 8px;
@@ -798,15 +779,15 @@ select {
   max-width: 100%;
   min-width: 0;
   padding: 6px 10px;
-  border: 1px solid #cad8de;
-  background: white;
-  color: #213951;
+  border: 1px solid var(--st-line-strong);
+  background: var(--st-card);
+  color: var(--st-ink);
   border-radius: 10px;
 }
 select:focus-visible {
   outline: none;
-  border-color: #154e78;
-  box-shadow: inset 0 0 0 1px #154e78;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
 }
 .utility {
   width: fit-content;
@@ -861,7 +842,7 @@ select:focus-visible {
   margin: 6px 0 12px;
 }
 .columns {
-  border-bottom: 1px solid #cfdde2;
+  border-bottom: 1px solid var(--st-line-strong);
   padding: 8px 0;
   font-weight: 650;
 }
@@ -873,9 +854,9 @@ select:focus-visible {
 }
 .dropped-panel {
   margin-top: 24px;
-  border: 1px solid #d5e1e6;
+  border: 1px solid var(--st-line);
   border-radius: 12px;
-  background: #f7fafb;
+  background: var(--st-card-soft);
 }
 .dropped-panel summary {
   display: flex;
@@ -886,7 +867,7 @@ select:focus-visible {
   min-height: 44px;
   padding: 10px 16px;
   cursor: pointer;
-  color: #213951;
+  color: var(--st-ink);
   font-size: 14px;
   font-weight: 650;
   list-style: none;
@@ -896,11 +877,11 @@ select:focus-visible {
   display: none;
 }
 .dropped-panel summary:hover {
-  background: #edf4f7;
+  background: var(--st-card-hover);
 }
 .dropped-panel summary:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px #154e78;
+  box-shadow: inset 0 0 0 2px var(--st-accent);
 }
 .dropped-meta {
   font-size: 12px;
@@ -912,7 +893,7 @@ select:focus-visible {
   list-style: none;
   margin: 0;
   padding: 0 16px 12px;
-  border-top: 1px solid #e2ebf0;
+  border-top: 1px solid var(--st-line);
 }
 .dropped-item {
   display: grid;
@@ -920,19 +901,19 @@ select:focus-visible {
   align-items: center;
   gap: 8px 12px;
   padding: 9px 0;
-  border-bottom: 1px dashed #dde6eb;
+  border-bottom: 1px dashed var(--st-line);
   font-size: 13px;
 }
 .dropped-item:last-child {
   border-bottom: none;
 }
 .dropped-rank {
-  color: #5a7082;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 .dropped-repo {
-  color: #16435e;
+  color: var(--st-link);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -949,7 +930,7 @@ select:focus-visible {
 }
 .dropped-lang {
   font-size: 12px;
-  color: #4b6173;
+  color: var(--st-muted);
 }
 .dropped-cat {
   font-size: 11px;
@@ -959,7 +940,7 @@ select:focus-visible {
 }
 .dropped-stars {
   font-size: 12px;
-  color: #6b5222;
+  color: var(--st-star-ink);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -987,7 +968,7 @@ select:focus-visible {
   }
   .cover-watermark-day {
     font-size: clamp(38px, 12vw, 52px);
-    color: rgba(20, 47, 70, 0.07);
+    opacity: 0.075;
   }
 }
 @media (max-width: 620px) {

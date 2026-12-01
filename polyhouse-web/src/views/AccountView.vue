@@ -451,7 +451,7 @@ onMounted(() => {
   border: 1px solid var(--ph-line);
   border-radius: 20px;
   overflow: hidden;
-  background: white;
+  background: var(--ph-elevated);
 }
 .profile-cover {
   position: relative;
@@ -483,9 +483,9 @@ onMounted(() => {
   position: absolute;
   bottom: -14px;
   left: 15px;
-  border: 3px solid white;
+  border: 3px solid var(--ph-elevated);
   border-radius: 50%;
-  background: white;
+  background: var(--ph-elevated);
 }
 .profile-cover[data-cover='koi'],
 .profile-cover[data-cover='astrolabe'] {
@@ -537,7 +537,7 @@ onMounted(() => {
 }
 .avatar-edit:not(:disabled):hover .avatar-edit-label,
 .avatar-edit:not(:disabled):active .avatar-edit-label {
-  background: var(--ph-ink);
+  background: #0d0c22;
 }
 .identity-copy {
   min-width: 0;
@@ -656,7 +656,7 @@ h1 {
   padding: 30px;
   border: 1px solid var(--ph-line);
   border-radius: 18px;
-  background: white;
+  background: var(--ph-elevated);
 }
 .panel-title {
   display: flex;

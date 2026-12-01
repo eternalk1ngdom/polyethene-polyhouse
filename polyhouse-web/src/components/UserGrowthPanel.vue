@@ -105,7 +105,7 @@ const growth = useUserGrowthStore()
   margin-top: 24px;
   padding: 30px;
   border: 1px solid var(--ph-line);
-  background: #ffffff;
+  background: var(--ph-elevated);
   border-radius: 15px;
   color: var(--ph-ink);
 }
@@ -182,10 +182,10 @@ h2 .el-icon {
   padding: 18px 20px;
   border-radius: 10px;
   border: 1px solid var(--ph-line);
-  background: #ffffff;
+  background: var(--ph-elevated);
 }
 .daily-reward.claimed {
-  background: #ffffff;
+  background: var(--ph-elevated);
   border-color: var(--ph-line);
 }
 .reward-title {

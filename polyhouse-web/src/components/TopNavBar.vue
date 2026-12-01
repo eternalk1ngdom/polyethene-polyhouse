@@ -9,6 +9,7 @@ import { starTide } from '../config/starTide'
 import AuthDialog from './AuthDialog.vue'
 import DeregisterDialog from './DeregisterDialog.vue'
 import PasswordChangeDialog from './PasswordChangeDialog.vue'
+import ThemeSwitcher from './ThemeSwitcher.vue'
 import UserAvatar from './UserAvatar.vue'
 import UserPopoverCard from './UserPopoverCard.vue'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
@@ -67,58 +68,61 @@ watch(
           {{ tool.title }}<span class="nav-description">{{ tool.tag }}</span>
         </RouterLink>
       </nav>
-      <button
-        v-if="!userStore.isLoggedIn"
-        class="account-trigger login-trigger"
-        type="button"
-        :disabled="userStore.status === 'checking'"
-        :aria-busy="userStore.status === 'checking'"
-        @click="accountUi.openLogin"
-      >
-        <span class="account-avatar"
-          ><ElIcon><User /></ElIcon
-        ></span>
-        <span class="account-label">{{
-          userStore.status === 'checking' ? '正在恢复' : '登录'
-        }}</span>
-      </button>
-      <!-- 只有 /me 或登录响应确认的资料才显示为已登录，缓存用户资料不会进入此分支。 -->
-      <ElPopover
-        v-else
-        v-model:visible="accountVisible"
-        trigger="click"
-        width="min(288px, calc(100vw - 48px))"
-        placement="bottom-end"
-        :teleported="false"
-      >
-        <template #reference>
-          <button
-            class="account-trigger"
-            type="button"
-            aria-label="打开账号菜单"
-            :aria-expanded="accountVisible"
-          >
-            <UserAvatar
-              v-if="userStore.user"
-              :name="userDisplayName(userStore.user)"
-              :src="userStore.user.avatar"
-              :size="36"
-            />
-            <span class="account-label">{{
-              userStore.user?.nickname || userStore.user?.username
-            }}</span>
-            <ElIcon class="account-chevron"><ArrowDown /></ElIcon>
-          </button>
-        </template>
-        <UserPopoverCard
-          v-if="userStore.user"
-          :profile="userStore.user"
-          :busy="!!accountUi.pending"
-          :error="accountUi.actionError"
-          @navigate="accountVisible = false"
-          @logout="logout"
-        />
-      </ElPopover>
+      <div class="header-actions">
+        <ThemeSwitcher />
+        <button
+          v-if="!userStore.isLoggedIn"
+          class="account-trigger login-trigger"
+          type="button"
+          :disabled="userStore.status === 'checking'"
+          :aria-busy="userStore.status === 'checking'"
+          @click="accountUi.openLogin"
+        >
+          <span class="account-avatar"
+            ><ElIcon><User /></ElIcon
+          ></span>
+          <span class="account-label">{{
+            userStore.status === 'checking' ? '正在恢复' : '登录'
+          }}</span>
+        </button>
+        <!-- 只有 /me 或登录响应确认的资料才显示为已登录，缓存用户资料不会进入此分支。 -->
+        <ElPopover
+          v-else
+          v-model:visible="accountVisible"
+          trigger="click"
+          width="min(288px, calc(100vw - 48px))"
+          placement="bottom-end"
+          :teleported="false"
+        >
+          <template #reference>
+            <button
+              class="account-trigger"
+              type="button"
+              aria-label="打开账号菜单"
+              :aria-expanded="accountVisible"
+            >
+              <UserAvatar
+                v-if="userStore.user"
+                :name="userDisplayName(userStore.user)"
+                :src="userStore.user.avatar"
+                :size="36"
+              />
+              <span class="account-label">{{
+                userStore.user?.nickname || userStore.user?.username
+              }}</span>
+              <ElIcon class="account-chevron"><ArrowDown /></ElIcon>
+            </button>
+          </template>
+          <UserPopoverCard
+            v-if="userStore.user"
+            :profile="userStore.user"
+            :busy="!!accountUi.pending"
+            :error="accountUi.actionError"
+            @navigate="accountVisible = false"
+            @logout="logout"
+          />
+        </ElPopover>
+      </div>
     </div>
     <div
       v-if="userStore.sessionMessage || userStore.storageMessage"
@@ -206,11 +210,17 @@ watch(
   font-size: 12px;
   font-weight: 400;
 }
+.header-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
 .account-trigger {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin-left: auto;
   min-height: 46px;
   cursor: pointer;
   border: 0;
@@ -231,12 +241,12 @@ watch(
   font-size: 13px;
 }
 .login-trigger {
-  background: var(--ph-ink);
-  color: white;
+  background: var(--ph-brand);
+  color: var(--ph-on-brand);
   padding: 8px 20px;
 }
 .login-trigger:hover:not(:disabled) {
-  background: #39384b;
+  background: var(--ph-brand-hover);
 }
 .account-avatar {
   display: none;
@@ -316,6 +326,19 @@ watch(
     flex-wrap: wrap;
     gap: 8px;
     padding: 10px 20px;
+  }
+}
+/* 320px 超窄屏收紧左右留白与按钮内边距，确保品牌、主题切换与登录同排显示不折行。 */
+@media (max-width: 380px) {
+  .header-inner {
+    width: calc(100% - 28px);
+    gap: 8px;
+  }
+  .header-actions {
+    gap: 6px;
+  }
+  .login-trigger {
+    padding: 8px 12px;
   }
 }
 </style>

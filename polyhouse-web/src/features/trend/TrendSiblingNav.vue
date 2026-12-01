@@ -83,7 +83,7 @@ function nameParts(fullName: string): [string, string] {
 .sibling-nav {
   margin-top: 36px;
   padding-top: 14px;
-  border-top: 2px solid #223e55;
+  border-top: 2px solid var(--st-line-strong);
 }
 .scope {
   margin: 0 0 12px;
@@ -105,7 +105,7 @@ function nameParts(fullName: string): [string, string] {
   padding: 14px 16px;
   border: 1px solid var(--st-line);
   border-radius: 10px;
-  background: var(--st-surface);
+  background: var(--st-card);
   color: var(--st-ink);
   overflow-wrap: anywhere;
   transition:
@@ -116,7 +116,7 @@ function nameParts(fullName: string): [string, string] {
   text-align: right;
 }
 .link:hover {
-  background: #f3f7f7;
+  background: var(--st-card-hover);
 }
 /* 按下与键盘焦点都在原边框上加深，不另叠外圈，和视图切换按钮一致。 */
 .link:active {
@@ -145,7 +145,7 @@ strong {
   letter-spacing: -0.02em;
 }
 .org {
-  color: #4f6372;
+  color: var(--st-muted);
   font-weight: 450;
 }
 @media (max-width: 520px) {

@@ -37,7 +37,7 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 24px;
-  color: white;
+  color: var(--ph-on-brand);
   background: var(--ph-brand);
   border-radius: 8px;
   padding: 14px 20px;

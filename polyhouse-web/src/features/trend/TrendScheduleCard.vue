@@ -230,9 +230,9 @@ function confirmToggle(): void {
 <style scoped>
 .schedule-panel {
   margin: 20px 0;
-  border: 1px solid #c9d8d9;
+  border: 1px solid var(--st-line);
   border-radius: 14px;
-  background: #fff;
+  background: var(--st-card);
   padding: clamp(18px, 2.4vw, 26px);
 }
 .panel-head {
@@ -251,7 +251,7 @@ function confirmToggle(): void {
   margin: 0;
   font-size: 14px;
   line-height: 1.65;
-  color: #354b59;
+  color: var(--st-ink);
 }
 .dialog-actions {
   display: flex;
@@ -280,20 +280,20 @@ h2 {
   white-space: nowrap;
 }
 .status-pill.idle {
-  background: #edf2f4;
-  color: #475c69;
+  background: var(--st-card-soft);
+  color: var(--st-muted);
 }
 .status-pill.active {
-  background: #dbeaf5;
-  color: #16486b;
+  background: var(--st-pill-bg);
+  color: var(--st-pill-ink);
 }
 .status-pill.ready {
-  background: #d9ece3;
-  color: #1c5840;
+  background: var(--st-good-bg);
+  color: var(--st-good-ink);
 }
 .status-pill.warn {
-  background: #faebcf;
-  color: #815619;
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
 }
 .subtitle,
 .empty,
@@ -301,10 +301,10 @@ h2 {
   margin: 6px 0 0;
   font-size: 14px;
   line-height: 1.55;
-  color: #475c69;
+  color: var(--st-muted);
 }
 .error {
-  color: #943e31;
+  color: var(--st-bad-ink);
 }
 .grid {
   display: grid;
@@ -317,13 +317,13 @@ h2 {
   flex-direction: column;
   gap: 4px;
   padding: 12px 14px;
-  border: 1px solid #dce6ea;
+  border: 1px solid var(--st-line);
   border-radius: 10px;
-  background: #f8fbfc;
+  background: var(--st-card-soft);
 }
 .label {
   font-size: 12.5px;
-  color: #48606e;
+  color: var(--st-muted);
 }
 .value {
   font-size: 16px;
@@ -332,25 +332,25 @@ h2 {
 .hint {
   font-size: 12px;
   line-height: 1.45;
-  color: #536978;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .tone-ok {
-  color: #1c5840;
+  color: var(--st-good-ink);
 }
 .tone-info {
-  color: #16486b;
+  color: var(--st-accent);
 }
 .tone-warn {
-  color: #815619;
+  color: var(--st-warn-ink);
 }
 .tone-muted {
-  color: #475c69;
+  color: var(--st-muted);
 }
 .recent {
   margin-top: 16px;
   padding-top: 14px;
-  border-top: 1px solid #d6e0df;
+  border-top: 1px solid var(--st-line);
 }
 .recent-head {
   display: flex;
@@ -363,11 +363,11 @@ h2 {
 .recent h3 {
   margin: 0;
   font-size: 14px;
-  color: #213951;
+  color: var(--st-ink-deep);
 }
 .recent-tip {
   font-size: 12px;
-  color: #5b717f;
+  color: var(--st-muted);
 }
 .job-list {
   list-style: none;
@@ -378,7 +378,7 @@ h2 {
   gap: 4px;
 }
 .job-row-item {
-  border-bottom: 1px dashed #dce6ea;
+  border-bottom: 1px dashed var(--st-line);
   padding-bottom: 4px;
 }
 .job-row-item:last-child {
@@ -396,6 +396,7 @@ h2 {
   border: 1px solid transparent;
   border-radius: 10px;
   background: transparent;
+  color: var(--st-ink);
   text-align: left;
   font-size: 13.5px;
   cursor: pointer;
@@ -404,17 +405,17 @@ h2 {
     border-color 0.16s ease;
 }
 .job-row:hover:not(:disabled) {
-  background: #f1f6f8;
+  background: var(--st-card-soft);
 }
 .job-row:active:not(:disabled) {
-  border-color: #7ea0b3;
+  border-color: var(--st-accent);
 }
 .job-row.is-selected {
-  background: #edf5f8;
-  border-color: #b7d0dc;
+  background: var(--st-card-soft);
+  border-color: var(--st-line-strong);
 }
 .job-row.is-selected:hover:not(:disabled) {
-  background: #e4f0f5;
+  background: var(--st-card-hover);
 }
 .job-row:disabled {
   opacity: 0.62;
@@ -428,16 +429,16 @@ h2 {
   white-space: nowrap;
 }
 .trigger-auto {
-  background: #e2f5f4;
-  color: #0e5a63;
+  background: var(--st-teal-bg);
+  color: var(--st-teal-ink);
 }
 .trigger-manual {
-  background: #edf2f4;
-  color: #3a5261;
+  background: var(--st-card-hover);
+  color: var(--st-muted);
 }
 .state {
   font-weight: 600;
-  color: #1d3548;
+  color: var(--st-ink);
   margin-right: auto;
 }
 .current-tag {
@@ -445,14 +446,14 @@ h2 {
   font-weight: 650;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #d8e9f2;
-  color: #144966;
+  background: var(--st-pill-bg);
+  color: var(--st-pill-ink);
   white-space: nowrap;
 }
 .ai-flag,
 .time {
   font-size: 12.5px;
-  color: #536978;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

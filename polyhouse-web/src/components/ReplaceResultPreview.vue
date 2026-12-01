@@ -189,13 +189,13 @@ h3 {
   outline-offset: -1px;
 }
 mark {
-  background: #fff0ba;
+  background: var(--ph-hit-bg);
   color: inherit;
 }
 .deleted-hit {
   display: inline;
   user-select: none;
-  background: #f3e8ef;
+  background: var(--ph-del-bg);
   color: var(--ph-ink);
   font-family: inherit;
   font-size: 12px;
@@ -206,7 +206,7 @@ mark {
   content: '〔已删除〕';
 }
 .active-hit {
-  background: #fbd680;
+  background: var(--ph-hit-active);
   box-shadow: inset 0 -2px 0 var(--ph-ink);
 }
 .preview-navigation {

@@ -90,6 +90,39 @@ export function categoryTone(category: string | null | undefined): TrendCategory
   return Object.hasOwn(categoryTones, category) ? categoryTones[category]! : categoryTones.OTHER!
 }
 
+const categoryVarSlugs: Record<string, string> = {
+  DEVTOOLS: 'devtools',
+  AI_AGENT: 'ai-agent',
+  AI_INFRA: 'ai-infra',
+  FRONTEND: 'frontend',
+  BACKEND: 'backend',
+  DESKTOP: 'desktop',
+  GRAPHICS: 'graphics',
+  OTHER: 'other',
+}
+
+/** 返回随深浅色主题切换的分类胶囊样式变量，同时保留浅色默认值兼容。 */
+export function categoryPillStyle(category: string | null | undefined): {
+  backgroundColor: string
+  color: string
+} {
+  const tone = categoryTone(category)
+  const slug =
+    category && Object.hasOwn(categoryVarSlugs, category) ? categoryVarSlugs[category]! : 'other'
+  return {
+    backgroundColor: `var(--st-cat-${slug}-bg, ${tone.bg})`,
+    color: `var(--st-cat-${slug}-ink, ${tone.ink})`,
+  }
+}
+
+/** 返回随深浅色主题切换的分类主色变量，供堆叠总览条、圆点与分类进度条复用。 */
+export function categoryAccentColor(category: string | null | undefined): string {
+  const tone = categoryTone(category)
+  const slug =
+    category && Object.hasOwn(categoryVarSlugs, category) ? categoryVarSlugs[category]! : 'other'
+  return `var(--st-cat-${slug}-accent, ${tone.accent})`
+}
+
 /** 将后端固定八大类枚举转为通俗中文标签，未知代号安全回退而不暴露内部字段。 */
 export function categoryLabel(category: string | null): string {
   if (!category) return '未分类'

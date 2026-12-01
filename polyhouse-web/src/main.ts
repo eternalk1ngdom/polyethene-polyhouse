@@ -1,10 +1,12 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import 'element-plus/dist/index.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
 
 import App from './App.vue'
 import router from './router'
 import { setUnauthorizedHandler, setPasswordChangeRequiredHandler } from './api'
+import { useThemeStore } from './stores/useThemeStore'
 import { useUserStore } from './stores/useUserStore'
 import { useUserGrowthStore } from './stores/useUserGrowthStore'
 
@@ -14,6 +16,7 @@ const pinia = createPinia()
 app.use(pinia)
 app.use(router)
 
+useThemeStore(pinia).init()
 const userStore = useUserStore(pinia)
 const growthStore = useUserGrowthStore(pinia)
 setUnauthorizedHandler(userStore.expireSession)

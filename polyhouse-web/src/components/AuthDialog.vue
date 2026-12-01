@@ -218,7 +218,7 @@ onBeforeUnmount(() => activeProbe?.abort())
   overflow: visible;
   border-radius: 18px;
   padding: 28px;
-  background: #ffffff;
+  background: var(--ph-elevated);
 }
 .auth-host :deep(.el-dialog__title) {
   font-size: 23px;
@@ -236,7 +236,7 @@ onBeforeUnmount(() => activeProbe?.abort())
 }
 .auth-host :deep(.el-input__wrapper) {
   min-height: 44px;
-  background: white;
+  background: var(--ph-elevated);
 }
 .auth-host :deep(.el-form-item__label) {
   color: var(--ph-ink);

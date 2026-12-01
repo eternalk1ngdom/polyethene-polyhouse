@@ -153,7 +153,9 @@ function makeWindowPayload(patch = {}) {
 
 test('presentation 分类与统计格式化函数处理缺失值、.5 中位数与占比变化', async () => {
   const {
+    categoryAccentColor,
     categoryLabel,
+    categoryPillStyle,
     categoryTone,
     trendCategoryKeys,
     trendPercent,
@@ -172,9 +174,15 @@ test('presentation 分类与统计格式化函数处理缺失值、.5 中位数�
     assert.match(tone.accent, /^#[0-9a-f]{6}$/i)
     assert.match(tone.bg, /^#[0-9a-f]{6}$/i)
     assert.match(tone.ink, /^#[0-9a-f]{6}$/i)
+    const pill = categoryPillStyle(key)
+    assert.match(pill.backgroundColor, /^var\(--st-cat-[a-z-]+-bg, #[0-9a-f]{6}\)$/i)
+    assert.match(pill.color, /^var\(--st-cat-[a-z-]+-ink, #[0-9a-f]{6}\)$/i)
+    assert.match(categoryAccentColor(key), /^var\(--st-cat-[a-z-]+-accent, #[0-9a-f]{6}\)$/i)
   }
   assert.deepEqual(categoryTone('UNKNOWN_NEW'), categoryTone('OTHER'))
   assert.deepEqual(categoryTone(null), categoryTone('OTHER'))
+  assert.deepEqual(categoryPillStyle('UNKNOWN_NEW'), categoryPillStyle('OTHER'))
+  assert.equal(categoryAccentColor(null), categoryAccentColor('OTHER'))
 
   assert.equal(trendPercent(0.4), '40%')
   assert.equal(trendPercent(null), '—')

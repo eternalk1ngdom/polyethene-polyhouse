@@ -127,10 +127,10 @@ function themeNumber(index: number): string {
 .briefing-card {
   margin: 0 0 34px;
   padding: clamp(22px, 2.8vw, 30px);
-  background: #ffffff;
-  border: 1px solid #dce6ea;
+  background: var(--st-card);
+  border: 1px solid var(--st-line);
   border-radius: 16px;
-  box-shadow: 0 4px 18px rgba(20, 47, 70, 0.04);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
 }
 
 .briefing-meta {
@@ -155,27 +155,27 @@ function themeNumber(index: number): string {
   padding: 4px 12px;
   border-radius: 999px;
   /* 星夜靛紫微渐变呼应月夜横幅夜空色调，与海蓝页面融洽并彻底区分黄色星标。 */
-  background: linear-gradient(135deg, #eef1fc 0%, #f3ecfb 100%);
-  border: 1px solid #d5d7f2;
-  color: #3f3d8f;
+  background: var(--st-signal-bg);
+  border: 1px solid var(--st-line);
+  color: var(--st-violet-ink);
   font-size: 12px;
   font-weight: 600;
 }
 
 .spark-icon {
-  color: #635cc7;
+  color: var(--st-violet-ink);
   flex: none;
 }
 
 .sample-note {
   font-size: 12.5px;
   font-weight: 600;
-  color: #8b5d16;
+  color: var(--st-warn-ink);
 }
 
 .generated-at {
   font-size: 12px;
-  color: #5b7182;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -183,9 +183,9 @@ function themeNumber(index: number): string {
   margin: 14px 0 0;
   padding: 10px 14px;
   border-radius: 10px;
-  background: #fdf6e7;
-  border: 1px solid #ecd8ad;
-  color: #7c5617;
+  background: var(--st-warn-bg);
+  border: 1px solid var(--st-line);
+  color: var(--st-warn-ink);
   font-size: 13px;
   line-height: 1.55;
 }
@@ -209,7 +209,7 @@ function themeNumber(index: number): string {
 .overview {
   margin: 0;
   max-width: 82ch;
-  color: #364e60;
+  color: var(--st-ink);
   font-size: 14.5px;
   line-height: 1.76;
   overflow-wrap: anywhere;
@@ -227,26 +227,25 @@ function themeNumber(index: number): string {
   flex-direction: column;
   gap: 11px;
   padding: 18px 20px;
-  border: 1px solid #e4eef2;
+  border: 1px solid var(--st-line);
   border-radius: 14px;
-  background: #f7fafc;
+  background: var(--st-card-soft);
   min-width: 0;
 }
 
-/* 三类风口信号共享相同结构与间距，仅以极淡同色系微底区分持续霸榜、新苗头与多仓聚集。 */
 .theme-item.recurring {
-  background: #f3faf9;
-  border-color: #d8ece9;
+  background: var(--st-card-soft);
+  border-color: var(--st-line);
 }
 
 .theme-item.emerging {
-  background: #f8f5fc;
-  border-color: #e6def2;
+  background: var(--st-card-soft);
+  border-color: var(--st-line);
 }
 
 .theme-item.concentration {
-  background: #f4f8fc;
-  border-color: #dbe7f3;
+  background: var(--st-card-soft);
+  border-color: var(--st-line);
 }
 
 .theme-head {
@@ -270,8 +269,8 @@ function themeNumber(index: number): string {
   justify-content: center;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #e7f0f4;
-  color: #38586b;
+  background: var(--st-card-hover);
+  color: var(--st-ink);
   font-size: 11.5px;
   font-weight: 700;
   line-height: 1.35;
@@ -280,18 +279,18 @@ function themeNumber(index: number): string {
 }
 
 .theme-item.recurring .theme-index {
-  background: #dff1ee;
-  color: #17575e;
+  background: var(--st-teal-bg);
+  color: var(--st-teal-ink);
 }
 
 .theme-item.emerging .theme-index {
-  background: #ede4f8;
-  color: #563a7a;
+  background: var(--st-violet-bg);
+  color: var(--st-violet-ink);
 }
 
 .theme-item.concentration .theme-index {
-  background: #e1eef9;
-  color: #184b73;
+  background: var(--st-pill-bg);
+  color: var(--st-pill-ink);
 }
 
 .theme-title {
@@ -312,23 +311,23 @@ function themeNumber(index: number): string {
 }
 
 .signal-tag.concentration {
-  background: #e1eef9;
-  color: #184b73;
+  background: var(--st-pill-bg);
+  color: var(--st-pill-ink);
 }
 
 .signal-tag.recurring {
-  background: #dff1ee;
-  color: #17575e;
+  background: var(--st-teal-bg);
+  color: var(--st-teal-ink);
 }
 
 .signal-tag.emerging {
-  background: #ede4f8;
-  color: #563a7a;
+  background: var(--st-violet-bg);
+  color: var(--st-violet-ink);
 }
 
 .theme-summary {
   margin: 0;
-  color: #2b4153;
+  color: var(--st-ink);
   font-size: 14px;
   line-height: 1.74;
   overflow-wrap: anywhere;
@@ -336,29 +335,17 @@ function themeNumber(index: number): string {
 
 .evidence-row {
   padding-top: 10px;
-  border-top: 1px dashed #dce7eb;
+  border-top: 1px dashed var(--st-line);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
 }
 
-.theme-item.recurring .evidence-row {
-  border-top-color: #cfe6e2;
-}
-
-.theme-item.emerging .evidence-row {
-  border-top-color: #dfd4ee;
-}
-
-.theme-item.concentration .evidence-row {
-  border-top-color: #d0e0ef;
-}
-
 .evidence-label {
   font-size: 12px;
   font-weight: 600;
-  color: #5b7182;
+  color: var(--st-muted);
   flex: none;
 }
 
@@ -374,10 +361,10 @@ function themeNumber(index: number): string {
   gap: 3px;
   padding: 5px 11px;
   border-radius: 999px;
-  border: 1px solid transparent;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(20, 47, 70, 0.05);
-  color: #194c69;
+  border: 1px solid var(--st-line);
+  background: var(--st-card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  color: var(--st-link);
   font-size: 12.5px;
   font-weight: 600;
   line-height: 1.35;
@@ -389,8 +376,8 @@ function themeNumber(index: number): string {
 }
 
 .repo-link:hover {
-  background: #f1f7fa;
-  border-color: #a9c5d4;
+  background: var(--st-card-hover);
+  border-color: var(--st-accent);
   color: var(--st-ink-deep);
 }
 
@@ -401,7 +388,7 @@ function themeNumber(index: number): string {
 .watchouts {
   margin-top: 18px;
   padding-top: 10px;
-  border-top: 1px solid #e7eff2;
+  border-top: 1px solid var(--st-line);
   font-size: 13px;
   color: var(--st-muted);
 }
@@ -417,7 +404,7 @@ function themeNumber(index: number): string {
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 650;
-  color: #4f6678;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
   list-style: none;
   transition:
@@ -433,7 +420,7 @@ function themeNumber(index: number): string {
   content: '▸';
   display: inline-block;
   margin-right: 7px;
-  color: #6b8496;
+  color: var(--st-muted);
   transition: transform 0.16s ease;
 }
 
@@ -442,7 +429,7 @@ function themeNumber(index: number): string {
 }
 
 .watchout-summary:hover {
-  background: #f4f8fa;
+  background: var(--st-card-hover);
   color: var(--st-ink-deep);
 }
 

@@ -4,7 +4,7 @@ import { ElIcon } from 'element-plus'
 import { StarFilled } from '@element-plus/icons-vue'
 import type { TrendProject } from '../../api/trend'
 import { languageColor } from './languageColors'
-import { categoryLabel, categoryTone, presenceBadge, trendNumber } from './presentation'
+import { categoryLabel, categoryPillStyle, presenceBadge, trendNumber } from './presentation'
 
 interface Props {
   /** 排名和星标取自同一期，筛选后仍可与来源逐项核对。 */
@@ -64,10 +64,7 @@ const streakBadge = computed(() =>
         <span
           v-if="project.insight"
           class="category"
-          :style="{
-            backgroundColor: categoryTone(project.insight.category).bg,
-            color: categoryTone(project.insight.category).ink,
-          }"
+          :style="categoryPillStyle(project.insight.category)"
           >{{ categoryLabel(project.insight.category) }}</span
         >
         <span
@@ -101,10 +98,10 @@ const streakBadge = computed(() =>
   align-items: start;
   gap: 16px;
   padding: 17px 0;
-  border-bottom: 1px solid #d7dedf;
+  border-bottom: 1px solid var(--st-line);
 }
 .rank {
-  color: #52667c;
+  color: var(--st-muted);
   font:
     italic 21px/1.5 Georgia,
     serif;
@@ -126,27 +123,27 @@ h2 {
   letter-spacing: -0.035em;
 }
 .org {
-  color: #4f6372;
+  color: var(--st-muted);
   font-weight: 450;
 }
 h2 a:hover,
 h2 a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 4px;
-  color: #075981;
+  color: var(--st-accent);
 }
 .excerpt {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  color: #354b59;
+  color: var(--st-muted);
   margin: 6px 0 0;
   line-height: 1.55;
   font-size: 14px;
 }
 .origin {
-  color: #275a63;
+  color: var(--st-pill-ink);
   font-size: 11px;
   font-weight: 700;
   margin-right: 4px;
@@ -163,7 +160,7 @@ h2 a:focus-visible {
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: #41576a;
+  color: var(--st-muted);
   white-space: nowrap;
 }
 .category {
@@ -191,19 +188,19 @@ h2 a:focus-visible {
   flex-shrink: 0;
 }
 .presence-new-top {
-  background: #fdece7;
-  border-color: #f0bfb2;
-  color: #8f2d1b;
+  background: var(--st-bad-bg);
+  border-color: transparent;
+  color: var(--st-bad-ink);
 }
 .presence-new {
-  background: #e2f5f4;
-  border-color: #a9dedb;
-  color: #0e5a63;
+  background: var(--st-teal-bg);
+  border-color: transparent;
+  color: var(--st-teal-ink);
 }
 .presence-returning {
-  background: #efeaf8;
-  border-color: #d3c6eb;
-  color: #4b3d7a;
+  background: var(--st-violet-bg);
+  border-color: transparent;
+  color: var(--st-violet-ink);
 }
 .metrics {
   display: flex;
@@ -218,12 +215,12 @@ h2 a:focus-visible {
   gap: 4px;
   font-size: 11.5px;
   line-height: 1.3;
-  color: #5b7080;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .rank-rise {
-  color: #1f6e58;
+  color: var(--st-good-ink);
   font-weight: 700;
 }
 .language::before {
@@ -238,9 +235,9 @@ h2 a:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #63420a;
-  background: #fdf0cb;
-  border: 1px solid #efd89a;
+  color: var(--st-star-ink);
+  background: var(--st-star-bg);
+  border: 1px solid transparent;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   font-size: 14px;
@@ -249,7 +246,7 @@ h2 a:focus-visible {
   white-space: nowrap;
 }
 .stars .el-icon {
-  color: #b7791f;
+  color: var(--st-star-ink);
 }
 @media (max-width: 620px) {
   .entry {

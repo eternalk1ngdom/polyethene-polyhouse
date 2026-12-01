@@ -1172,21 +1172,23 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .adp-root {
-  --adp-accent: #154e78;
-  --adp-accent-hover: #103e61;
-  --adp-accent-soft: #e6f0f7;
-  --adp-range-bg: #edf5fa;
-  --adp-surface: #ffffff;
-  --adp-surface-muted: #f0f5f7;
-  --adp-surface-hover: #e4eef1;
-  --adp-border: #cad8de;
-  --adp-border-strong: #154e78;
-  --adp-ink: #142f46;
-  --adp-ink-muted: #5a7082;
-  --adp-ink-disabled: #9db0be;
-  --adp-error: #b42318;
-  --adp-error-soft: #fef3f2;
-  --adp-error-border: #f3c4c0;
+  --adp-accent: var(--st-accent, #154e78);
+  --adp-accent-hover: var(--st-accent-solid-hover, #103e61);
+  --adp-on-accent: var(--st-on-accent, #ffffff);
+  --adp-accent-soft: var(--st-pill-bg, #e6f0f7);
+  --adp-range-bg: var(--st-card-hover, #edf5fa);
+  --adp-surface: var(--st-card, #ffffff);
+  --adp-surface-muted: var(--st-card-soft, #f0f5f7);
+  --adp-surface-hover: var(--st-card-hover, #e4eef1);
+  --adp-border: var(--st-line-strong, #cad8de);
+  --adp-border-strong: var(--st-accent, #154e78);
+  --adp-ink: var(--st-ink-deep, #142f46);
+  --adp-ink-muted: var(--st-muted, #5a7082);
+  --adp-ink-disabled: var(--st-line-strong, #9db0be);
+  --adp-error: var(--st-bad-ink, #b42318);
+  --adp-error-soft: var(--st-bad-bg, #fef3f2);
+  --adp-error-border: var(--st-bad-ink, #f3c4c0);
+  --adp-shadow: var(--ph-shadow-pop, 0 14px 34px rgba(20, 47, 70, 0.14));
 
   position: relative;
   display: inline-flex;
@@ -1280,12 +1282,12 @@ onBeforeUnmount(() => {
 }
 
 .adp-step-prev {
-  border-right: 1px solid #e1eaee;
+  border-right: 1px solid var(--adp-border);
   border-radius: 9px 0 0 9px;
 }
 
 .adp-step-next {
-  border-left: 1px solid #e1eaee;
+  border-left: 1px solid var(--adp-border);
   border-radius: 0 9px 9px 0;
 }
 
@@ -1421,7 +1423,7 @@ onBeforeUnmount(() => {
 
 .adp-feedback-action-btn {
   background: var(--adp-accent);
-  color: #ffffff;
+  color: var(--adp-on-accent);
 }
 
 .adp-feedback-action-btn:hover {
@@ -1454,7 +1456,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--adp-border);
   border-radius: 14px;
   background: var(--adp-surface);
-  box-shadow: 0 14px 34px rgba(20, 47, 70, 0.14);
+  box-shadow: var(--adp-shadow);
   overscroll-behavior: contain;
 }
 
@@ -1694,13 +1696,13 @@ onBeforeUnmount(() => {
 }
 
 .adp-day-cell.is-latest:not(.is-selected) {
-  border-color: #9cbccf;
+  border-color: var(--adp-border-strong);
 }
 
 .adp-day-cell.is-selected {
   background: var(--adp-accent);
   border-color: var(--adp-accent);
-  color: #ffffff;
+  color: var(--adp-on-accent);
   border-radius: 9px;
 }
 
@@ -1721,7 +1723,7 @@ onBeforeUnmount(() => {
 }
 
 .adp-day-cell.is-selected .adp-day-dot {
-  background: #ffffff;
+  background: var(--adp-on-accent);
 }
 
 .adp-pick-grid {
@@ -1763,7 +1765,7 @@ onBeforeUnmount(() => {
 .adp-pick-cell.current {
   background: var(--adp-accent);
   border-color: var(--adp-accent);
-  color: #ffffff;
+  color: var(--adp-on-accent);
 }
 
 .adp-pick-cell.active:not(.current) {
@@ -1785,7 +1787,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid #e4edf1;
+  border-top: 1px solid var(--adp-border);
   font-size: 12px;
 }
 
@@ -1880,7 +1882,7 @@ onBeforeUnmount(() => {
     height: 4px;
     margin: 0 auto 12px;
     border-radius: 999px;
-    background: #c7d6de;
+    background: var(--adp-border);
   }
 
   .adp-sheet-input-bar {
@@ -1918,7 +1920,7 @@ onBeforeUnmount(() => {
     border: 1px solid var(--adp-accent);
     border-radius: 10px;
     background: var(--adp-accent);
-    color: #ffffff;
+    color: var(--adp-on-accent);
     font-size: 14px;
     font-weight: 650;
     cursor: pointer;

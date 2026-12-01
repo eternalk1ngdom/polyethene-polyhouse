@@ -345,7 +345,7 @@ section {
   padding: 28px;
   border: 1px solid var(--ph-line);
   border-radius: 20px;
-  background: white;
+  background: var(--ph-elevated);
   margin: 24px 0;
 }
 h2 {

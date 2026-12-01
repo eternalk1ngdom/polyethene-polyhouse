@@ -463,18 +463,18 @@ async function submit() {
   margin: 22px 0 16px;
 }
 .choices button {
-  background: white;
+  background: var(--ph-elevated);
   color: var(--ph-ink);
-  border: 1px solid #ccc;
+  border: 1px solid var(--ph-line);
   border-radius: 9px;
   padding: 4px;
   cursor: pointer;
 }
 .choices button:hover {
-  background: #f4f1fa;
+  background: var(--ph-soft);
 }
 .choices button[aria-pressed='true'] {
-  border: 2px solid #554279;
+  border: 2px solid var(--ph-accent-strong);
   padding: 3px;
 }
 .choices img {

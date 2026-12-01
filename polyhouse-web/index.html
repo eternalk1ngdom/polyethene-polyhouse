@@ -4,11 +4,28 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="./polyhouse-mark.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
       content="聚妙屋 Polyhouse，收集日常里的小麻烦，慢慢做成顺手的小工具。"
     />
     <title>聚妙屋 Polyhouse · 日常小事，顺手一点</title>
+    <script>
+      ;(() => {
+        try {
+          const saved = localStorage.getItem('polyhouse_theme')
+          const dark =
+            saved === 'dark' ||
+            (saved !== 'light' &&
+              typeof matchMedia === 'function' &&
+              matchMedia('(prefers-color-scheme: dark)').matches)
+          const root = document.documentElement
+          root.classList.toggle('dark', dark)
+          root.dataset.theme = dark ? 'dark' : 'light'
+          root.style.colorScheme = dark ? 'dark' : 'light'
+        } catch {}
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

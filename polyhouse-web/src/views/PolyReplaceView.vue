@@ -570,7 +570,7 @@ p {
   padding: 30px;
   border: 1px solid var(--ph-line);
   border-radius: 16px;
-  background: white;
+  background: var(--ph-elevated);
 }
 .panel h2:not(:first-child) {
   margin-top: 32px;

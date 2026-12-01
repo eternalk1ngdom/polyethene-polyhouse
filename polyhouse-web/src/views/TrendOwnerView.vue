@@ -181,24 +181,10 @@ const autoBriefingMissingHint = computed(
   padding: clamp(22px, 2.6vw, 32px) clamp(22px, 3.6vw, 40px);
   overflow: hidden;
   border-radius: 16px;
-  border: 1px solid rgba(178, 202, 219, 0.72);
-  /* 晨雾弥散柔光（控制台略沉稳版）：与星潮阅读页同源的纯 CSS 冰蓝与淡琥珀柔和过渡，零位图。 */
-  background:
-    radial-gradient(
-      64% 142% at 8% 6%,
-      rgba(162, 204, 232, 0.72) 0%,
-      rgba(162, 204, 232, 0.26) 48%,
-      transparent 76%
-    ),
-    radial-gradient(
-      46% 124% at 90% 18%,
-      rgba(246, 214, 166, 0.46) 0%,
-      rgba(246, 214, 166, 0.13) 52%,
-      transparent 78%
-    ),
-    radial-gradient(54% 114% at 56% 108%, rgba(192, 222, 226, 0.46) 0%, transparent 74%),
-    linear-gradient(118deg, #e5f0f8 0%, #f1f6fa 54%, #f9f5ec 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86);
+  border: 1px solid var(--st-line-strong);
+  /* 晨雾弥散柔光（控制台略沉稳版）：暗色下自动切深海微光。 */
+  background: var(--st-owner-masthead-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .mast-main {
   position: relative;
@@ -224,7 +210,7 @@ const autoBriefingMissingHint = computed(
   letter-spacing: -0.015em;
 }
 .masthead h1 em {
-  color: #345872;
+  color: var(--st-link);
   font:
     italic 400 clamp(15px, 1.8vw, 22px)/1 Georgia,
     serif;
@@ -232,7 +218,7 @@ const autoBriefingMissingHint = computed(
 }
 .mast-sub {
   margin: 0;
-  color: #466072;
+  color: var(--st-muted);
   font-size: 13.5px;
   font-weight: 500;
   line-height: 1.5;
@@ -253,7 +239,8 @@ const autoBriefingMissingHint = computed(
   z-index: 0;
   pointer-events: none;
   user-select: none;
-  color: rgba(20, 47, 70, 0.072);
+  color: var(--st-ink-deep);
+  opacity: 0.08;
   font:
     italic 400 clamp(40px, 5.2vw, 64px)/0.9 Georgia,
     'Times New Roman',
@@ -264,17 +251,20 @@ const autoBriefingMissingHint = computed(
 .masthead.has-actions .mast-watermark {
   right: clamp(204px, 21vw, 236px);
   font-size: clamp(34px, 4.6vw, 60px);
-  color: rgba(20, 47, 70, 0.068);
+  opacity: 0.075;
 }
 .publish {
-  --el-button-bg-color: #173e55;
-  --el-button-border-color: #173e55;
-  --el-button-hover-bg-color: #102d40;
-  --el-button-hover-border-color: #102d40;
-  --el-button-active-bg-color: #102d40;
-  --el-button-active-border-color: #081f30;
-  --el-button-disabled-bg-color: #546d75;
-  --el-button-disabled-border-color: #546d75;
+  --el-button-bg-color: var(--st-accent-solid);
+  --el-button-border-color: var(--st-accent-solid);
+  --el-button-hover-bg-color: var(--st-accent-solid-hover);
+  --el-button-hover-border-color: var(--st-accent-solid-hover);
+  --el-button-active-bg-color: var(--st-accent-solid-hover);
+  --el-button-active-border-color: var(--st-accent-solid-hover);
+  --el-button-text-color: var(--st-on-accent);
+  --el-button-hover-text-color: var(--st-on-accent);
+  --el-button-active-text-color: var(--st-on-accent);
+  --el-button-disabled-bg-color: var(--st-muted);
+  --el-button-disabled-border-color: var(--st-muted);
   min-height: 44px;
   padding-inline: 20px;
   border-radius: 10px;
@@ -283,9 +273,9 @@ const autoBriefingMissingHint = computed(
 .gate {
   margin: 24px 0;
   padding: 20px;
-  border: 1px solid #cddbd9;
+  border: 1px solid var(--st-line);
   border-radius: 12px;
-  background: #fff;
+  background: var(--st-card);
 }
 .gate h2 {
   margin: 0;

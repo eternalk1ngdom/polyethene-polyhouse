@@ -829,7 +829,7 @@ onBeforeUnmount(() => {
   padding: 30px;
   border: 1px solid var(--ph-line);
   border-radius: 16px;
-  background: white;
+  background: var(--ph-elevated);
 }
 h2 {
   font-size: 20px;
@@ -915,7 +915,7 @@ label:not(.file-drop) {
   flex: none;
   object-fit: cover;
   border-radius: 6px;
-  background: white;
+  background: var(--ph-elevated);
 }
 .pick-name {
   flex: 1 1 auto;
@@ -963,7 +963,7 @@ label:not(.file-drop) {
 .change {
   margin-left: 8px;
   font-size: 13px;
-  color: #1f7a45;
+  color: var(--ph-success-ink);
 }
 .change.grew {
   color: var(--ph-accent-strong);

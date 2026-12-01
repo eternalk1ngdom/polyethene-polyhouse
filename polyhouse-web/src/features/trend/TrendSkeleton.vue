@@ -72,8 +72,14 @@ const rows = 6
   display: block;
   height: 14px;
   border-radius: 6px;
-  /* 浅雾灰蓝骨架条，与纯白页底和月夜横幅保持同一清冷色系。 */
-  background: linear-gradient(90deg, #e8eff3 0%, #f3f7f9 40%, #e8eff3 80%) 0 0 / 300% 100%;
+  /* 浅雾灰蓝骨架条，随深浅色主题自适应，保持同一清冷色系。 */
+  background: linear-gradient(
+      90deg,
+      var(--st-skeleton-a) 0%,
+      var(--st-skeleton-b) 40%,
+      var(--st-skeleton-a) 80%
+    )
+    0 0 / 300% 100%;
   animation: sweep 1.4s linear infinite;
 }
 .head {
@@ -130,7 +136,7 @@ const rows = 6
   gap: 12px;
   padding: 22px 24px;
   border-top: 2px solid var(--st-line-strong);
-  background: #eff4f8;
+  background: var(--st-card-soft);
 }
 .story-head .meta {
   width: 140px;

@@ -24,7 +24,7 @@ const query = ref('')
 const category = ref<Category['value']>('all')
 const router = useRouter()
 const toolIcons = { Switch, Crop, TrendCharts }
-// 星潮沿用独立路由，在首页与两个工具共用卡片和筛选。
+// 星潮沿用独立路由，在首页作为顶部宽幅精选卡，与下方两个本地工具共用筛选。
 const galleryTools = [
   {
     ...starTide,
@@ -34,7 +34,7 @@ const galleryTools = [
     icon: 'TrendCharts',
     accent: 'mist',
     status: 'available',
-    plannedFeatures: [],
+    plannedFeatures: ['GitHub 每日精选', 'AI 中文深度解读', '近 7 日风向观察'],
   } as const,
   ...toolRegistry.map((tool) => ({
     ...tool,
@@ -124,36 +124,64 @@ async function showResults(): Promise<void> {
         {{ query.trim() ? `“${query.trim()}” · ` : '' }}{{ visibleTools.length }} 个结果
       </p>
       <div v-if="visibleTools.length" class="tool-grid">
-        <article v-for="tool in visibleTools" :key="tool.code" class="tool-card">
+        <article
+          v-for="tool in visibleTools"
+          :key="tool.code"
+          class="tool-card"
+          :class="{ 'is-featured': tool.category === 'trend' }"
+        >
           <RouterLink
             :to="tool.route"
             class="artwork-link"
             :aria-label="
               tool.category === 'trend' ? tool.actionLabel : `${tool.actionLabel}（${tool.title}）`
             "
-            ><ToolArtwork :kind="tool.category" /><span class="artwork-cta"
+            ><ToolArtwork :kind="tool.category" :featured="tool.category === 'trend'" /><span
+              v-if="tool.category !== 'trend'"
+              class="artwork-cta"
               >{{ tool.actionLabel }}<ElIcon><ArrowRight /></ElIcon></span
           ></RouterLink>
-          <div class="card-meta">
-            <span class="tool-icon" :class="tool.accent"
-              ><ElIcon><component :is="toolIcons[tool.icon]" /></ElIcon></span
-            ><RouterLink :to="tool.route" class="tool-title"
-              ><h3>{{ tool.title }}</h3>
-              <span>{{ tool.subtitle }}</span></RouterLink
-            ><span class="tool-status" :class="{ available: tool.status === 'available' }">{{
-              tool.status === 'available' ? '已开放' : '筹备中'
-            }}</span>
-          </div>
-          <p class="tool-description">{{ tool.description }}</p>
-          <div class="tool-tags">
-            <span>{{ tool.tag }}</span
-            ><span>{{
-              tool.category === 'trend'
-                ? '在线阅读 · 无需登录'
-                : tool.status === 'available'
-                  ? '本地运行 · 无需登录'
-                  : '尚未开放处理'
-            }}</span>
+          <div class="card-body">
+            <div class="card-meta">
+              <span class="tool-icon" :class="tool.accent"
+                ><ElIcon><component :is="toolIcons[tool.icon]" /></ElIcon></span
+              ><RouterLink :to="tool.route" class="tool-title"
+                ><h3>{{ tool.title }}</h3>
+                <span>{{ tool.subtitle }}</span></RouterLink
+              ><span class="tool-status" :class="{ available: tool.status === 'available' }">{{
+                tool.category === 'trend'
+                  ? '每日更新'
+                  : tool.status === 'available'
+                    ? '已开放'
+                    : '筹备中'
+              }}</span>
+            </div>
+            <p class="tool-description">{{ tool.description }}</p>
+            <ul
+              v-if="tool.category === 'trend' && tool.plannedFeatures.length"
+              class="featured-highlights"
+              aria-label="栏目看点"
+            >
+              <li v-for="item in tool.plannedFeatures" :key="item">{{ item }}</li>
+            </ul>
+            <div class="card-footer">
+              <div class="tool-tags">
+                <span>{{ tool.tag }}</span
+                ><span>{{
+                  tool.category === 'trend'
+                    ? '在线阅读 · 无需登录'
+                    : tool.status === 'available'
+                      ? '本地运行 · 无需登录'
+                      : '尚未开放处理'
+                }}</span>
+              </div>
+              <RouterLink
+                v-if="tool.category === 'trend'"
+                :to="tool.route"
+                class="featured-cta"
+                >{{ tool.actionLabel }}<ElIcon><ArrowRight /></ElIcon
+              ></RouterLink>
+            </div>
           </div>
         </article>
       </div>
@@ -174,7 +202,7 @@ async function showResults(): Promise<void> {
 }
 .hero {
   text-align: center;
-  padding: 68px 16px 52px;
+  padding: 52px 16px 38px;
 }
 .hero-label {
   display: inline-block;
@@ -182,7 +210,7 @@ async function showResults(): Promise<void> {
   border-radius: 99px;
   padding: 10px 18px;
   font-size: 13px;
-  margin: 0 0 26px;
+  margin: 0 0 22px;
 }
 h1 {
   font-size: clamp(40px, 4.8vw, 68px);
@@ -195,7 +223,7 @@ h1 {
   color: var(--ph-muted);
   font-size: 16px;
   line-height: 1.9;
-  margin: 24px 0 26px;
+  margin: 20px 0 24px;
 }
 .mobile-break {
   display: none;
@@ -239,15 +267,18 @@ h1 {
   place-items: center;
   width: 46px;
   height: 46px;
-  background: var(--ph-ink);
-  color: white;
+  background: var(--ph-brand);
+  color: var(--ph-on-brand);
   border-radius: 50%;
   font-size: 22px;
-  transition: background 0.2s;
+  transition:
+    background 0.2s,
+    color 0.2s;
 }
 .search-action:hover,
 .search-action:focus-visible {
   background: var(--ph-accent-strong);
+  color: #ffffff;
 }
 .popular-searches {
   display: flex;
@@ -260,7 +291,7 @@ h1 {
   color: var(--ph-muted);
 }
 .popular-searches button {
-  background: white;
+  background: var(--ph-elevated);
   border: 1px solid var(--ph-line);
   border-radius: 99px;
   padding: 8px 14px;
@@ -275,7 +306,7 @@ h1 {
   display: inline-flex;
   gap: 10px;
   align-items: center;
-  margin-top: 24px;
+  margin-top: 20px;
   padding: 8px;
   font-size: 13px;
   color: var(--ph-muted);
@@ -312,7 +343,7 @@ h2 {
 .categories button {
   min-height: 44px;
   padding: 10px 19px;
-  background: white;
+  background: var(--ph-surface);
   border: 1px solid transparent;
   border-radius: 99px;
   cursor: pointer;
@@ -331,17 +362,98 @@ h2 {
 .results-count {
   font-size: 12px;
   color: var(--ph-muted);
-  margin: 24px 0 16px;
+  margin: 20px 0 16px;
   overflow-wrap: anywhere;
 }
 .tool-grid {
-  --star-tide-cover: #deebf2;
+  --star-tide-cover: var(--st-sky);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 34px;
+  gap: 32px;
 }
 .tool-card {
   min-width: 0;
+}
+.tool-card.is-featured {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  align-items: stretch;
+  border: 1px solid var(--ph-line);
+  border-radius: 22px;
+  background: var(--ph-elevated);
+  overflow: hidden;
+}
+.tool-card.is-featured .artwork-link {
+  border-radius: 0;
+  height: 100%;
+}
+.tool-card.is-featured .card-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(22px, 3vw, 34px);
+}
+.tool-card.is-featured .card-meta {
+  padding-top: 0;
+}
+.tool-card.is-featured h3 {
+  font-size: clamp(22px, 2.2vw, 26px);
+}
+.tool-card.is-featured .tool-description {
+  font-size: 15px;
+  margin: 14px 0 0;
+}
+.featured-highlights {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.featured-highlights li {
+  padding: 5px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--st-line);
+  background: var(--st-card-soft);
+  color: var(--st-ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+.card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-top: 14px;
+}
+.tool-card.is-featured .card-footer {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--ph-line);
+}
+.featured-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 99px;
+  background: var(--ph-brand);
+  color: var(--ph-on-brand);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background 0.2s,
+    color 0.2s;
+}
+.featured-cta:hover,
+.featured-cta:focus-visible {
+  background: var(--ph-accent-strong);
+  color: #ffffff;
 }
 .artwork-link {
   position: relative;
@@ -358,14 +470,18 @@ h2 {
   bottom: 20px;
   padding: 11px 17px;
   border-radius: 99px;
-  background: var(--ph-ink);
-  color: white;
+  background: var(--ph-brand);
+  color: var(--ph-on-brand);
   font-size: 12px;
-  transition: background 0.2s;
+  font-weight: 550;
+  transition:
+    background 0.2s,
+    color 0.2s;
 }
 .artwork-link:hover .artwork-cta,
 .artwork-link:focus-visible .artwork-cta {
   background: var(--ph-accent-strong);
+  color: #ffffff;
 }
 .card-meta {
   display: flex;
@@ -381,6 +497,7 @@ h2 {
   border-radius: 10px;
   font-size: 18px;
   color: var(--ph-ink);
+  flex-shrink: 0;
 }
 .lilac {
   background: var(--ph-lilac);
@@ -417,14 +534,14 @@ h3 {
 }
 .tool-status.available {
   background: var(--ph-cream);
-  border-color: var(--ph-cream);
+  border-color: var(--ph-line);
   color: var(--ph-ink);
 }
 .tool-description {
   font-size: 14px;
   color: var(--ph-muted);
   line-height: 1.8;
-  margin: 12px 0;
+  margin: 12px 0 0;
 }
 .tool-tags {
   display: flex;
@@ -455,12 +572,21 @@ h3 {
   color: var(--ph-muted);
   font-size: 14px;
 }
+@media (max-width: 860px) {
+  .tool-card.is-featured {
+    grid-template-columns: 1fr;
+    border-radius: 18px;
+  }
+  .tool-card.is-featured .card-body {
+    padding: 20px;
+  }
+}
 @media (max-width: 760px) {
   .home-page {
     width: calc(100% - 40px);
   }
   .hero {
-    padding: 44px 0 34px;
+    padding: 40px 0 30px;
   }
   .hero-description {
     font-size: 14px;
@@ -474,15 +600,18 @@ h3 {
     gap: 18px;
   }
   .tool-grid {
-    gap: 30px;
+    gap: 28px;
     grid-template-columns: 1fr;
   }
   .categories {
     width: 100%;
+    gap: 4px;
   }
   .categories button {
-    flex: 1;
-    padding: 10px;
+    flex: 1 1 auto;
+    padding: 10px 6px;
+    font-size: 13px;
+    white-space: nowrap;
   }
   .tool-search {
     padding-left: 14px;
@@ -500,6 +629,10 @@ h3 {
   .artwork-cta {
     right: 14px;
     bottom: 14px;
+  }
+  .featured-cta {
+    width: 100%;
+    justify-content: center;
   }
 }
 </style>

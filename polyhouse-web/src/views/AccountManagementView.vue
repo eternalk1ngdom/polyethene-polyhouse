@@ -359,8 +359,8 @@ onMounted(() => {
 .create-link {
   padding: 14px 22px;
   border-radius: 24px;
-  background: var(--ph-ink);
-  color: white;
+  background: var(--ph-brand);
+  color: var(--ph-on-brand);
   white-space: nowrap;
 }
 .accounts-panel {
@@ -368,7 +368,7 @@ onMounted(() => {
   margin-top: 24px;
   border: 1px solid var(--ph-line);
   border-radius: 20px;
-  background: white;
+  background: var(--ph-elevated);
 }
 .accounts-panel h2 {
   margin: 0;

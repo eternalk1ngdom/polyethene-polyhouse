@@ -10,8 +10,9 @@ import type {
 } from '../../api/trend'
 import TrendWindowBriefing from './TrendWindowBriefing.vue'
 import {
+  categoryAccentColor,
   categoryLabel,
-  categoryTone,
+  categoryPillStyle,
   shortTrendDate,
   trendDeltaBadge,
   trendMedianNumber,
@@ -95,7 +96,7 @@ const proportionSegments = computed(() => {
       share: cat.windowShare ?? 0,
       shareText: trendPercent(cat.windowShare),
       count: cat.windowUniqueCount,
-      color: categoryTone(cat.category).accent,
+      color: categoryAccentColor(cat.category),
     }))
     .filter((seg) => seg.share > 0)
 })
@@ -266,7 +267,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
               v-for="{ cat, delta } in categoryEntries"
               :key="cat.category"
               class="category-item"
-              :style="{ '--cat-accent': categoryTone(cat.category).accent }"
+              :style="{ '--cat-accent': categoryAccentColor(cat.category) }"
             >
               <div class="cat-top">
                 <div class="cat-title-wrap">
@@ -432,10 +433,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
                 <span
                   v-if="repo.category"
                   class="cat-pill"
-                  :style="{
-                    backgroundColor: categoryTone(repo.category).bg,
-                    color: categoryTone(repo.category).ink,
-                  }"
+                  :style="categoryPillStyle(repo.category)"
                   >{{ categoryLabel(repo.category) }}</span
                 >
                 <span v-if="!repo.inAnchorDay" class="off-anchor">本期未在榜</span>
@@ -489,12 +487,12 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   box-sizing: border-box;
 }
 .window-view {
-  color: #192743;
+  color: var(--st-ink);
 }
 .state {
   padding: 32px 0;
   font-size: 14px;
-  color: #354b59;
+  color: var(--st-muted);
 }
 .state p {
   margin: 0 0 12px;
@@ -505,20 +503,20 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   justify-content: center;
   min-height: 44px;
   padding: 0 16px;
-  border: 1px solid #9daeb8;
+  border: 1px solid var(--st-line-strong);
   border-radius: 9px;
-  background: #ffffff;
-  color: #1d435b;
+  background: var(--st-card);
+  color: var(--st-ink);
   font-size: 13px;
   font-weight: 650;
   cursor: pointer;
 }
 .retry-btn:hover {
-  background: #edf3f4;
+  background: var(--st-card-hover);
 }
 .retry-btn:active {
-  border-color: #154e78;
-  background: #e4eef0;
+  border-color: var(--st-accent);
+  background: var(--st-card-hover);
 }
 .window-head {
   display: flex;
@@ -539,29 +537,29 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   font-size: 23px;
   font-weight: 650;
   letter-spacing: -0.02em;
-  color: #142f46;
+  color: var(--st-ink-deep);
 }
 .status-tag {
   font-size: 12px;
   font-weight: 600;
   padding: 3px 10px;
   border-radius: 999px;
-  background: #e4f0ee;
-  color: #1d4e5a;
+  background: var(--st-pill-bg);
+  color: var(--st-pill-ink);
   font-variant-numeric: tabular-nums;
 }
 .status-tag.insufficient {
-  background: #fdf3dc;
-  color: #6b460a;
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
 }
 .status-tag.limited {
-  background: #e9eff6;
-  color: #314b66;
+  background: var(--st-card-soft);
+  color: var(--st-ink);
 }
 .window-range {
   font-size: 13px;
   font-weight: 600;
-  color: #506678;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .kpi-strip {
@@ -576,36 +574,36 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   min-width: 0;
   padding: 16px 18px;
   border-radius: 14px;
-  background: #f3f7f9;
+  border: 1px solid var(--st-line);
+  background: var(--st-card-soft);
 }
-/* 4 张总览轻底块呼应横幅的海雾蓝、潮青、弯月暖金与暮空微紫，同时与发布台账本卡保持家族感。 */
 .kpi-item.tone-ocean {
-  background: #eef4f8;
+  background: var(--st-card-soft);
 }
 .kpi-item.tone-ocean .kpi-value {
-  color: #143a54;
+  color: var(--st-accent);
 }
 .kpi-item.tone-teal {
-  background: #eaf4f1;
+  background: var(--st-teal-bg);
 }
 .kpi-item.tone-teal .kpi-value {
-  color: #134850;
+  color: var(--st-teal-ink);
 }
 .kpi-item.tone-gold {
-  background: #fbf4e2;
+  background: var(--st-warn-bg);
 }
 .kpi-item.tone-gold .kpi-value {
-  color: #6d480d;
+  color: var(--st-warn-ink);
 }
 .kpi-item.tone-dusk {
-  background: #f2f1f7;
+  background: var(--st-violet-bg);
 }
 .kpi-item.tone-dusk .kpi-value {
-  color: #3c2d5e;
+  color: var(--st-violet-ink);
 }
 .kpi-label {
   font-size: 12px;
-  color: #4b6173;
+  color: var(--st-muted);
   font-weight: 600;
 }
 .kpi-value {
@@ -613,12 +611,12 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   font-weight: 700;
   line-height: 1.18;
   letter-spacing: -0.02em;
-  color: #142f46;
+  color: var(--st-ink-deep);
   font-variant-numeric: lining-nums tabular-nums;
 }
 .kpi-sub {
   font-size: 12px;
-  color: #556b7d;
+  color: var(--st-muted);
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
@@ -626,9 +624,9 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   margin: 14px 0 0;
   padding: 10px 14px;
   border-radius: 10px;
-  background: #fdf6e7;
-  border: 1px solid #ecd8ad;
-  color: #6b460a;
+  background: var(--st-warn-bg);
+  border: 1px solid var(--st-line);
+  color: var(--st-warn-ink);
   font-size: 13px;
   font-weight: 600;
   line-height: 1.55;
@@ -637,8 +635,8 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   margin-top: 14px;
   padding: 2px 14px;
   border-radius: 12px;
-  background: #f6f9fb;
-  border: 1px solid #e4edf0;
+  background: var(--st-card-soft);
+  border: 1px solid var(--st-line);
 }
 .scope-summary {
   display: flex;
@@ -651,7 +649,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 650;
-  color: #445c6e;
+  color: var(--st-ink);
   list-style: none;
 }
 .scope-summary::-webkit-details-marker {
@@ -661,29 +659,29 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   content: '▸';
   display: inline-block;
   margin-right: 7px;
-  color: #6b8496;
+  color: var(--st-muted);
   transition: transform 0.16s ease;
 }
 .scope-disclosure[open] .scope-summary > span:first-child::before {
   transform: rotate(90deg);
 }
 .scope-summary:hover {
-  color: #142f46;
+  color: var(--st-ink-deep);
 }
 .scope-hint {
   font-weight: 500;
-  color: #62788a;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .scope-notes {
   padding: 6px 0 12px;
-  border-top: 1px solid #e4edf0;
+  border-top: 1px solid var(--st-line);
   display: flex;
   flex-direction: column;
   gap: 5px;
   font-size: 12.5px;
   line-height: 1.62;
-  color: #4b6173;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .scope-notes p {
@@ -699,38 +697,38 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   justify-content: space-between;
   gap: 6px 14px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #e1eaed;
+  border-bottom: 1px solid var(--st-line);
 }
 .section-bar h3 {
   margin: 0;
   font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.015em;
-  color: #142f46;
+  color: var(--st-ink-deep);
 }
 .section-count {
   font-size: 13px;
   font-weight: 500;
-  color: #5b7182;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .section-denom {
   font-size: 12px;
   font-weight: 600;
-  color: #5b7182;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .empty-note {
   margin: 16px 0 0;
   font-size: 13.5px;
-  color: #4f6372;
+  color: var(--st-muted);
 }
 .proportion-overview {
   margin-top: 18px;
   padding: 14px 18px;
   border-radius: 14px;
-  background: #f7fafb;
-  border: 1px solid #e4edf0;
+  background: var(--st-card-soft);
+  border: 1px solid var(--st-line);
 }
 .stacked-bar {
   display: flex;
@@ -738,7 +736,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   height: 10px;
   border-radius: 999px;
   overflow: hidden;
-  background: #e9f0f3;
+  background: var(--st-card-hover);
 }
 .stacked-seg {
   min-width: 6px;
@@ -752,7 +750,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   flex-wrap: wrap;
   gap: 8px 18px;
   font-size: 12.5px;
-  color: #3c5365;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .proportion-legend li {
@@ -768,10 +766,10 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
 }
 .legend-name {
   font-weight: 600;
-  color: #1c3448;
+  color: var(--st-ink);
 }
 .legend-share {
-  color: #5b7182;
+  color: var(--st-muted);
 }
 .category-grid {
   display: grid;
@@ -783,10 +781,10 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   display: flex;
   flex-direction: column;
   padding: 18px 20px;
-  border: 1px solid #dce6ea;
+  border: 1px solid var(--st-line);
   border-radius: 14px;
-  background: #ffffff;
-  box-shadow: 0 2px 12px rgba(20, 47, 70, 0.035);
+  background: var(--st-card);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05);
   min-width: 0;
 }
 .cat-top {
@@ -806,39 +804,39 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--cat-accent, #1e5575);
+  background: var(--cat-accent, var(--st-accent));
   flex: none;
 }
 .cat-name {
   font-size: 15.5px;
   font-weight: 650;
-  color: #142f46;
+  color: var(--st-ink-deep);
 }
 .stale-dot {
   font-size: 11px;
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #fbf3df;
-  color: #7c5617;
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
 }
 .cat-count {
   font-size: 13px;
   font-weight: 700;
-  color: #1f5570;
+  color: var(--st-link);
   font-variant-numeric: tabular-nums;
 }
 .share-track {
   margin-top: 10px;
   height: 6px;
   border-radius: 999px;
-  background: #ecf2f4;
+  background: var(--st-card-hover);
   overflow: hidden;
 }
 .share-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--cat-accent, #1e5575);
+  background: var(--cat-accent, var(--st-accent));
 }
 .cat-metrics-row {
   margin: 12px 0;
@@ -848,7 +846,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   justify-content: space-between;
   gap: 8px 14px;
   font-size: 13px;
-  color: #4b6173;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .metric-piece {
@@ -858,17 +856,17 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   gap: 6px;
 }
 .metric-piece strong {
-  color: #142f46;
+  color: var(--st-ink-deep);
   font-weight: 650;
 }
 .star-metric {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: #7c510a;
+  color: var(--st-star-ink);
 }
 .star-metric .el-icon {
-  color: #c88a2b;
+  color: var(--st-star-ink);
   font-size: 12px;
 }
 .delta-badge {
@@ -881,25 +879,25 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   font-weight: 600;
 }
 .delta-badge.up {
-  background: #e7f4ed;
-  color: #1c6042;
+  background: var(--st-good-bg);
+  color: var(--st-good-ink);
 }
 .delta-badge.down {
-  background: #f9ebe7;
-  color: #933f2e;
+  background: var(--st-bad-bg);
+  color: var(--st-bad-ink);
 }
 .delta-badge.flat {
-  background: #eef2f4;
-  color: #556b7d;
+  background: var(--st-card-soft);
+  color: var(--st-muted);
 }
 .muted {
-  color: #62788a;
+  color: var(--st-muted);
   font-size: 12px;
 }
 .sample-repos {
   margin-top: auto;
   padding-top: 12px;
-  border-top: 1px dashed #e0e9ec;
+  border-top: 1px dashed var(--st-line);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -914,17 +912,17 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
 .sample-label {
   font-size: 12px;
   font-weight: 600;
-  color: #5b7182;
+  color: var(--st-muted);
 }
 .more-repos-btn {
   display: inline-flex;
   align-items: center;
   min-height: 32px;
   padding: 0 11px;
-  border: 1px solid #dce6ea;
+  border: 1px solid var(--st-line);
   border-radius: 999px;
-  background: #f6fafb;
-  color: #1d4e6b;
+  background: var(--st-card-soft);
+  color: var(--st-link);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -934,12 +932,12 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
     border-color 0.16s ease;
 }
 .more-repos-btn:hover {
-  background: #eaf2f5;
-  border-color: #b7ccd5;
+  background: var(--st-card-hover);
+  border-color: var(--st-line-strong);
 }
 .more-repos-btn:active {
-  border-color: #154e78;
-  background: #e1ecef;
+  border-color: var(--st-accent);
+  background: var(--st-card-hover);
 }
 .sample-chips {
   list-style: none;
@@ -958,7 +956,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   padding: 5px 11px;
   border: 1px solid transparent;
   border-radius: 8px;
-  background: #f2f6f8;
+  background: var(--st-card-soft);
   font-size: 12.5px;
   line-height: 1.4;
   transition:
@@ -966,41 +964,41 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
     border-color 0.16s ease;
 }
 .sample-chip:hover {
-  background: #e8f1f4;
-  border-color: #c7d9e0;
+  background: var(--st-card-hover);
+  border-color: var(--st-line-strong);
 }
 .chip-meta {
-  color: #5e7486;
+  color: var(--st-muted);
   font-size: 11.5px;
   font-variant-numeric: lining-nums tabular-nums;
 }
 .repo-link {
-  color: #192743;
+  color: var(--st-ink);
   text-decoration: none;
   overflow-wrap: anywhere;
 }
 .sample-repos .repo-link {
-  color: #194b68;
+  color: var(--st-link);
   font-weight: 600;
 }
 .repo-link:hover,
 .repo-link:focus-visible {
   text-decoration: underline;
   text-underline-offset: 4px;
-  color: #075981;
+  color: var(--st-accent);
 }
 .ext-icon {
   margin-left: 3px;
   vertical-align: -2px;
 }
-/* 多日上榜仓库收进同款 Soft Bento 圆角白卡，与上方简报卡、分类卡保持一致的收口节奏。 */
+/* 多日上榜仓库收进同款圆角卡片，与上方简报卡、分类卡保持一致的收口节奏。 */
 .recurring-list {
   margin-top: 18px;
   padding: 4px 22px;
-  border: 1px solid #dce6ea;
+  border: 1px solid var(--st-line);
   border-radius: 14px;
-  background: #ffffff;
-  box-shadow: 0 4px 18px rgba(20, 47, 70, 0.04);
+  background: var(--st-card);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
 }
 .recurring-row {
   display: grid;
@@ -1008,7 +1006,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   align-items: start;
   gap: 18px;
   padding: 18px 0;
-  border-bottom: 1px solid #e6eef1;
+  border-bottom: 1px solid var(--st-line);
 }
 .recurring-row:last-of-type {
   border-bottom: 0;
@@ -1017,7 +1015,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   display: flex;
   justify-content: center;
   padding: 14px 0 12px;
-  border-top: 1px solid #e6eef1;
+  border-top: 1px solid var(--st-line);
 }
 .recurring-toggle-btn {
   display: inline-flex;
@@ -1025,10 +1023,10 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   justify-content: center;
   min-height: 44px;
   padding: 0 18px;
-  border: 1px solid #cad8de;
+  border: 1px solid var(--st-line-strong);
   border-radius: 999px;
-  background: #f5f9fb;
-  color: #1b4d6a;
+  background: var(--st-card-soft);
+  color: var(--st-link);
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1038,16 +1036,16 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
     border-color 0.16s ease;
 }
 .recurring-toggle-btn:hover {
-  background: #e7f1f5;
+  background: var(--st-card-hover);
 }
 .recurring-toggle-btn:active {
-  border-color: #154e78;
-  background: #dfecf1;
+  border-color: var(--st-accent);
+  background: var(--st-card-hover);
 }
 .recurring-toggle-btn:focus-visible {
   outline: none;
-  border-color: #154e78;
-  box-shadow: inset 0 0 0 1px #154e78;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
 }
 .rec-days {
   display: flex;
@@ -1056,8 +1054,8 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   gap: 2px;
   padding: 8px 6px;
   border-radius: 10px;
-  background: #f1f6f8;
-  color: #52667c;
+  background: var(--st-card-soft);
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .rec-days strong {
@@ -1065,7 +1063,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   font-weight: 700;
   font-style: normal;
   line-height: 1.2;
-  color: #1b506d;
+  color: var(--st-accent);
   font-variant-numeric: lining-nums tabular-nums;
 }
 .rec-days strong span {
@@ -1075,7 +1073,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
 }
 .rec-days small {
   font-size: 11px;
-  color: #556b7d;
+  color: var(--st-muted);
 }
 .rec-body {
   min-width: 0;
@@ -1095,7 +1093,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   letter-spacing: -0.015em;
 }
 .org {
-  color: #546a7d;
+  color: var(--st-muted);
   font-weight: 450;
 }
 .cat-pill,
@@ -1106,18 +1104,18 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   border-radius: 999px;
 }
 .cat-pill {
-  background: #e6f2f0;
-  color: #1c525e;
+  background: var(--st-pill-bg);
+  color: var(--st-pill-ink);
 }
 .off-anchor {
-  background: #edf1f3;
-  color: #516676;
+  background: var(--st-card-soft);
+  color: var(--st-muted);
 }
 .rec-definition {
   margin: 7px 0 0;
   font-size: 14px;
   line-height: 1.62;
-  color: #354b59;
+  color: var(--st-muted);
 }
 .rec-meta {
   margin: 7px 0 0;
@@ -1125,16 +1123,16 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   flex-wrap: wrap;
   gap: 4px 14px;
   font-size: 12px;
-  color: #556b7d;
+  color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
 .stars {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #63420a;
-  background: #fdf0cb;
-  border: 1px solid #efd89a;
+  color: var(--st-star-ink);
+  background: var(--st-star-bg);
+  border: 1px solid transparent;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   font-size: 14px;
@@ -1142,7 +1140,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   border-radius: 9px;
 }
 .stars .el-icon {
-  color: #b7791f;
+  color: var(--st-star-ink);
 }
 @media (max-width: 820px) {
   .kpi-strip {

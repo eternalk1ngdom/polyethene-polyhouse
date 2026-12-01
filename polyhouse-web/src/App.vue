@@ -34,28 +34,93 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-muted: #626274;
   --ph-line: #e6e6eb;
   --ph-brand: #0d0c22;
+  --ph-on-brand: #ffffff;
+  --ph-brand-hover: #25243b;
   --ph-accent: #ea4c89;
   --ph-accent-strong: #b52b62;
-  --ph-surface: #fff;
+  --ph-surface: #ffffff;
+  --ph-elevated: #ffffff;
   --ph-soft: #f7f7f9;
   --ph-cream: #f8f7f4;
   --ph-lilac: #e7e1f7;
   --ph-peach: #f5dfce;
   --ph-pink-soft: #fff0f6;
+  --ph-selection-bg: #f8cde0;
+  --ph-selection-ink: #0d0c22;
+  --ph-shadow-pop: 0 12px 45px #0d0c2214;
+  --ph-hit-bg: #fff0ba;
+  --ph-hit-active: #fbd680;
+  --ph-del-bg: #f3e8ef;
+  --ph-success-ink: #1f7a45;
+  --ph-art-filter: none;
+  --ph-art-badge-bg: rgba(255, 255, 255, 0.82);
+  --ph-art-badge-ink: #142f46;
   /* 星潮阅读模块与主站共享白底，同时用海蓝语义色维持独立报刊气质。 */
   --st-surface: #ffffff;
+  --st-card: #ffffff;
+  --st-card-soft: #f6f9fa;
+  --st-card-hover: #edf5f7;
   --st-ink: #192743;
   --st-ink-deep: #142f46;
   --st-muted: #475c6b;
   --st-line: #d5dedf;
   --st-line-strong: #c8d5db;
   --st-accent: #154e78;
+  --st-accent-solid: #173e55;
+  --st-accent-solid-hover: #102d40;
+  --st-on-accent: #ffffff;
   --st-link: #28566f;
   --st-pill-bg: #e4f0ee;
   --st-pill-ink: #1d4e5a;
   --st-star-bg: #ffe7a2;
   --st-star-ink: #473215;
   --st-sky: #cadbe8;
+  --st-masthead-bg:
+    radial-gradient(ellipse 68% 92% at 14% 26%, rgba(164, 211, 240, 0.34) 0%, transparent 72%),
+    radial-gradient(ellipse 52% 84% at 88% 72%, rgba(250, 219, 174, 0.28) 0%, transparent 70%),
+    linear-gradient(118deg, #ecf4fa 0%, #f5f8fb 52%, #fbf7ef 100%);
+  --st-owner-masthead-bg:
+    radial-gradient(ellipse 66% 90% at 12% 24%, rgba(132, 189, 226, 0.34) 0%, transparent 72%),
+    radial-gradient(ellipse 52% 82% at 88% 74%, rgba(246, 206, 152, 0.24) 0%, transparent 70%),
+    linear-gradient(118deg, #e5f0f8 0%, #f1f6fa 54%, #f9f5ec 100%);
+  --st-warn-bg: #fff9e4;
+  --st-warn-ink: #7d5312;
+  --st-good-bg: #e3f4ed;
+  --st-good-ink: #1c6042;
+  --st-bad-bg: #fdece7;
+  --st-bad-ink: #9c3b29;
+  --st-signal-bg: linear-gradient(135deg, #eef1fc 0%, #f3ecfb 100%);
+  --st-violet-bg: #efeaf8;
+  --st-violet-ink: #513874;
+  --st-teal-bg: #e2f5f4;
+  --st-teal-ink: #13555e;
+  --st-skeleton-a: #e8eff3;
+  --st-skeleton-b: #f3f7f9;
+  /* 星潮八大类语义色（浅色默认值），供暗色模式无闪烁覆盖。 */
+  --st-cat-devtools-accent: #1e5575;
+  --st-cat-devtools-bg: #e8f1f6;
+  --st-cat-devtools-ink: #16435e;
+  --st-cat-ai-agent-accent: #257e8c;
+  --st-cat-ai-agent-bg: #e5f3f5;
+  --st-cat-ai-agent-ink: #175762;
+  --st-cat-ai-infra-accent: #c98a2b;
+  --st-cat-ai-infra-bg: #fbf2de;
+  --st-cat-ai-infra-ink: #7d5312;
+  --st-cat-frontend-accent: #74589c;
+  --st-cat-frontend-bg: #f1ebf8;
+  --st-cat-frontend-ink: #513874;
+  --st-cat-backend-accent: #3d5a99;
+  --st-cat-backend-bg: #ebf0fa;
+  --st-cat-backend-ink: #2b4273;
+  --st-cat-desktop-accent: #c26551;
+  --st-cat-desktop-bg: #faedea;
+  --st-cat-desktop-ink: #843d2e;
+  --st-cat-graphics-accent: #2e7d62;
+  --st-cat-graphics-bg: #e7f4ef;
+  --st-cat-graphics-ink: #1f5c47;
+  --st-cat-other-accent: #738896;
+  --st-cat-other-bg: #eef2f5;
+  --st-cat-other-ink: #495d6b;
   --el-color-primary: #0d0c22;
   --el-color-primary-light-3: #555466;
   --el-color-primary-light-5: #8b8a98;
@@ -68,6 +133,124 @@ import BrandLogo from './components/BrandLogo.vue'
   --el-border-color: #dddde5;
   --el-border-radius-base: 12px;
   --el-border-radius-small: 8px;
+}
+/* 深色模式：主站采用柔和深墨炭蓝，星潮切换为低蓝光深海夜读配色。 */
+:global(html.dark) {
+  --ph-ink: #eef0f6;
+  --ph-muted: #a4a8bc;
+  --ph-line: #2c3142;
+  --ph-brand: #eef0f6;
+  --ph-on-brand: #11131b;
+  --ph-brand-hover: #d8dce8;
+  --ph-accent: #f472a6;
+  --ph-accent-strong: #ff8fbe;
+  --ph-surface: #12141c;
+  --ph-elevated: #191c27;
+  --ph-soft: #222634;
+  --ph-cream: #232531;
+  --ph-lilac: #27223a;
+  --ph-peach: #362822;
+  --ph-pink-soft: rgba(244, 114, 166, 0.16);
+  --ph-selection-bg: rgba(244, 114, 166, 0.34);
+  --ph-selection-ink: #ffffff;
+  --ph-shadow-pop: 0 16px 48px rgba(0, 0, 0, 0.55);
+  --ph-hit-bg: rgba(245, 194, 76, 0.28);
+  --ph-hit-active: rgba(245, 194, 76, 0.52);
+  --ph-del-bg: rgba(236, 122, 166, 0.24);
+  --ph-success-ink: #6ee7a8;
+  --ph-art-filter: brightness(0.9) contrast(1.04);
+  --ph-art-badge-bg: rgba(16, 28, 42, 0.78);
+  --ph-art-badge-ink: #e6eef7;
+  --st-surface: #101924;
+  --st-card: #152231;
+  --st-card-soft: #1a2a3c;
+  --st-card-hover: #21354b;
+  --st-ink: #e6eef7;
+  --st-ink-deep: #f2f7fc;
+  --st-muted: #9bb0c2;
+  --st-line: #24394e;
+  --st-line-strong: #324d67;
+  --st-accent: #6ab7e6;
+  --st-accent-solid: #3b8ec2;
+  --st-accent-solid-hover: #52a3d6;
+  --st-on-accent: #0b1622;
+  --st-link: #7ec2eb;
+  --st-pill-bg: #1c3540;
+  --st-pill-ink: #8ad5df;
+  --st-star-bg: rgba(245, 200, 86, 0.2);
+  --st-star-ink: #ffd978;
+  --st-sky: #1d3044;
+  --st-masthead-bg:
+    radial-gradient(ellipse 68% 92% at 14% 26%, rgba(74, 152, 206, 0.22) 0%, transparent 72%),
+    radial-gradient(ellipse 52% 84% at 88% 72%, rgba(214, 165, 96, 0.14) 0%, transparent 70%),
+    linear-gradient(118deg, #132234 0%, #152536 52%, #192635 100%);
+  --st-owner-masthead-bg:
+    radial-gradient(ellipse 66% 90% at 12% 24%, rgba(66, 146, 202, 0.24) 0%, transparent 72%),
+    radial-gradient(ellipse 52% 82% at 88% 74%, rgba(214, 165, 96, 0.14) 0%, transparent 70%),
+    linear-gradient(118deg, #122132 0%, #152436 54%, #1a2634 100%);
+  --st-warn-bg: rgba(245, 190, 72, 0.15);
+  --st-warn-ink: #f5ca6d;
+  --st-good-bg: rgba(74, 210, 148, 0.16);
+  --st-good-ink: #7ee3b4;
+  --st-bad-bg: rgba(242, 118, 96, 0.18);
+  --st-bad-ink: #f9a292;
+  --st-signal-bg: linear-gradient(
+    135deg,
+    rgba(84, 108, 198, 0.2) 0%,
+    rgba(138, 98, 196, 0.2) 100%
+  );
+  --st-violet-bg: rgba(155, 126, 224, 0.22);
+  --st-violet-ink: #cbb8f7;
+  --st-teal-bg: rgba(72, 192, 198, 0.18);
+  --st-teal-ink: #84dce0;
+  --st-skeleton-a: #1a2a3c;
+  --st-skeleton-b: #24384e;
+  --st-cat-devtools-accent: #5ba9d4;
+  --st-cat-devtools-bg: rgba(91, 169, 212, 0.18);
+  --st-cat-devtools-ink: #9fd4f2;
+  --st-cat-ai-agent-accent: #4ec0cf;
+  --st-cat-ai-agent-bg: rgba(78, 192, 207, 0.18);
+  --st-cat-ai-agent-ink: #8ee5ef;
+  --st-cat-ai-infra-accent: #e5ad4c;
+  --st-cat-ai-infra-bg: rgba(229, 173, 76, 0.18);
+  --st-cat-ai-infra-ink: #f8cf7d;
+  --st-cat-frontend-accent: #a68ad4;
+  --st-cat-frontend-bg: rgba(166, 138, 212, 0.2);
+  --st-cat-frontend-ink: #d4c1f5;
+  --st-cat-backend-accent: #7396de;
+  --st-cat-backend-bg: rgba(115, 150, 222, 0.2);
+  --st-cat-backend-ink: #b2caf8;
+  --st-cat-desktop-accent: #e48c78;
+  --st-cat-desktop-bg: rgba(228, 140, 120, 0.2);
+  --st-cat-desktop-ink: #fabdb0;
+  --st-cat-graphics-accent: #57bc98;
+  --st-cat-graphics-bg: rgba(87, 188, 152, 0.18);
+  --st-cat-graphics-ink: #97e6c9;
+  --st-cat-other-accent: #8fa6b5;
+  --st-cat-other-bg: rgba(143, 166, 181, 0.18);
+  --st-cat-other-ink: #c1d3df;
+  --el-bg-color: #191c27;
+  --el-bg-color-page: #12141c;
+  --el-bg-color-overlay: #1d2130;
+  --el-fill-color: #222634;
+  --el-fill-color-light: #1e2230;
+  --el-fill-color-lighter: #191c27;
+  --el-fill-color-blank: #191c27;
+  --el-color-primary: #eef0f6;
+  --el-color-primary-light-3: #c7cbd8;
+  --el-color-primary-light-5: #9da2b4;
+  --el-color-primary-light-7: #4e546b;
+  --el-color-primary-light-8: #363b4e;
+  --el-color-primary-light-9: #232736;
+  --el-color-primary-dark-2: #ffffff;
+  --el-text-color-primary: #eef0f6;
+  --el-text-color-regular: #c5c9d8;
+  --el-text-color-secondary: #a4a8bc;
+  --el-text-color-placeholder: #787d94;
+  --el-border-color: #32374a;
+  --el-border-color-light: #2a2f40;
+  --el-border-color-lighter: #232736;
+  --el-mask-color: rgba(8, 10, 16, 0.72);
 }
 :global(*) {
   box-sizing: border-box;
@@ -102,8 +285,8 @@ import BrandLogo from './components/BrandLogo.vue'
   outline-offset: 4px;
 }
 :global(::selection) {
-  background: #f8cde0;
-  color: #0d0c22;
+  background: var(--ph-selection-bg);
+  color: var(--ph-selection-ink);
 }
 :global(.el-button) {
   min-height: 44px;
@@ -114,10 +297,16 @@ import BrandLogo from './components/BrandLogo.vue'
   border-radius: 10px;
 }
 /* 业务按钮保留原类型/禁用语义和独立键盘焦点，只统一鼠标反馈，避免改动首页特色搜索。 */
+:global(.el-button--primary) {
+  --el-button-text-color: var(--ph-on-brand);
+  --el-button-hover-text-color: var(--ph-on-brand);
+  --el-button-active-text-color: var(--ph-on-brand);
+  --el-button-disabled-text-color: var(--ph-on-brand);
+}
 :global(.el-button--primary:not(.is-disabled):hover) {
-  --el-button-hover-bg-color: #000;
-  --el-button-hover-border-color: #000;
-  --el-button-active-bg-color: #000;
+  --el-button-hover-bg-color: var(--ph-brand-hover);
+  --el-button-hover-border-color: var(--ph-brand-hover);
+  --el-button-active-bg-color: var(--ph-brand-hover);
 }
 :global(.el-button:not(.is-disabled):active) {
   border-color: var(--ph-ink);
@@ -132,7 +321,7 @@ import BrandLogo from './components/BrandLogo.vue'
 :global(.el-popover.el-popper) {
   border-radius: 18px;
   border-color: var(--ph-line);
-  box-shadow: 0 12px 45px #0d0c2214;
+  box-shadow: var(--ph-shadow-pop);
 }
 :global(.el-input__wrapper) {
   transition: box-shadow 0.18s;
@@ -164,7 +353,8 @@ import BrandLogo from './components/BrandLogo.vue'
   top: 12px;
   left: 20px;
   padding: 12px 20px;
-  background: white;
+  background: var(--ph-elevated);
+  color: var(--ph-ink);
   border: 1px solid var(--ph-brand);
   border-radius: 99px;
   transform: translateY(-160%);

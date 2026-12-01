@@ -7,7 +7,7 @@ import type { TrendProject, TrendReport } from '../../api/trend'
 import { languageColor } from './languageColors'
 import {
   categoryLabel,
-  categoryTone,
+  categoryPillStyle,
   insightLabel,
   insightReasonLabel,
   trendNumber,
@@ -58,10 +58,7 @@ const facts = computed(() => [
         <span
           v-if="insight"
           class="story-category"
-          :style="{
-            backgroundColor: categoryTone(insight.category).bg,
-            color: categoryTone(insight.category).ink,
-          }"
+          :style="categoryPillStyle(insight.category)"
           >{{ categoryLabel(insight.category) }}</span
         >
       </p>
@@ -199,10 +196,10 @@ const facts = computed(() => [
 }
 .story-head {
   position: relative;
-  border-top: 2px solid #223e55;
-  border-bottom: 1px solid #afc3ce;
+  border-top: 2px solid var(--st-line-strong);
+  border-bottom: 1px solid var(--st-line);
   padding: clamp(14px, 2.6vw, 24px) clamp(16px, 3vw, 28px);
-  background: #e3f0f4;
+  background: var(--st-card-soft);
 }
 .dateline {
   margin: 0;
@@ -211,10 +208,10 @@ const facts = computed(() => [
   align-items: baseline;
   gap: 4px 10px;
   font-size: 12.5px;
-  color: #284d68;
+  color: var(--st-muted);
 }
 .dateline em {
-  color: #19314c;
+  color: var(--st-ink-deep);
   font:
     italic 17px Georgia,
     serif;
@@ -234,15 +231,16 @@ const facts = computed(() => [
   transform: translateY(-50%) rotate(5deg);
   width: clamp(78px, 11vw, 108px);
   padding: 5px;
-  background: #fff9e4;
-  border: 2px dotted #afbfbd;
+  background: var(--st-warn-bg);
+  border: 2px dotted var(--st-line-strong);
+  color: var(--st-warn-ink);
   text-align: center;
-  box-shadow: 2px 3px 0 #bed1d5;
+  box-shadow: 2px 3px 0 var(--st-line);
 }
 .edition-stamp img {
   display: block;
   width: 100%;
-  background: #d8eaf0;
+  background: var(--st-sky);
 }
 .edition-stamp span {
   display: block;
@@ -285,14 +283,14 @@ h1 small {
   font-size: 0.72em;
   margin-inline-end: 2px;
   font-weight: 500;
-  color: #415e74;
+  color: var(--st-muted);
   letter-spacing: 0;
 }
 .repo {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #194c68;
+  color: var(--st-link);
   font-weight: 650;
   min-height: 44px;
   text-decoration: underline;
@@ -326,8 +324,8 @@ details {
 }
 .trend-signal {
   padding: 16px 0;
-  border-top: 1px solid #cad7d9;
-  border-bottom: 1px solid #cad7d9;
+  border-top: 1px solid var(--st-line);
+  border-bottom: 1px solid var(--st-line);
   background: transparent;
 }
 .trend-signal + details {
@@ -348,24 +346,24 @@ details {
   display: inline-flex;
   align-items: center;
   padding: 2px 9px;
-  border: 1px solid #d5d7f2;
+  border: 1px solid var(--st-line);
   border-radius: 999px;
-  background: linear-gradient(135deg, #eef1fc 0%, #f3ecfb 100%);
-  color: #3f3d8f;
+  background: var(--st-signal-bg);
+  color: var(--st-violet-ink);
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1.5;
 }
 .lede {
   padding: 14px 20px;
-  border-inline-start: 4px solid #179983;
-  background: #e3f4ed;
+  border-inline-start: 4px solid var(--st-good-ink);
+  background: var(--st-good-bg);
   margin-bottom: 25px;
 }
 .lede strong,
 .note,
 .lede small {
-  color: #355864;
+  color: var(--st-muted);
   font-size: 13px;
 }
 .lede small {
@@ -375,13 +373,14 @@ details {
   font-size: clamp(18px, 2.2vw, 23px);
   font-weight: 600;
   line-height: 1.55;
+  color: var(--st-ink-deep);
 }
 ul {
   padding-left: 1.4em;
   margin: 0;
 }
 li::marker {
-  color: #28788b;
+  color: var(--st-accent);
 }
 summary {
   cursor: pointer;
@@ -390,42 +389,42 @@ summary {
 }
 details,
 .original {
-  border-top: 1px solid #cad7d9;
+  border-top: 1px solid var(--st-line);
 }
 .original {
   padding-top: 16px;
 }
 .original-raw {
-  color: #364a59;
+  color: var(--st-muted);
 }
 .original-zh {
   margin-top: 8px;
   padding-left: 10px;
-  border-left: 2px solid #cbd6d8;
-  color: #192743;
+  border-left: 2px solid var(--st-line-strong);
+  color: var(--st-ink);
 }
 .original-zh-tag {
   display: inline-block;
   margin-right: 8px;
   font-size: 12px;
   font-weight: 600;
-  color: #475c6b;
+  color: var(--st-muted);
 }
 aside {
   align-self: start;
-  background: #fff;
-  border: 1px solid #d5dedf;
+  background: var(--st-card);
+  border: 1px solid var(--st-line);
   border-radius: 14px;
   padding: 20px;
 }
 .gain {
-  background: #ffebaa;
+  background: var(--st-star-bg);
   border-radius: 8px;
   padding: 12px;
   margin: 14px 0;
   display: grid;
   gap: 3px;
-  color: #563817;
+  color: var(--st-star-ink);
 }
 .gain span {
   font-size: 12px;
@@ -444,7 +443,7 @@ dl {
   font-size: 14px;
 }
 dt {
-  color: #4e606a;
+  color: var(--st-muted);
 }
 dd {
   margin: 0;
