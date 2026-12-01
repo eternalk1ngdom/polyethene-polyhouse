@@ -62,10 +62,10 @@ const covers = {
   color: var(--ph-ink);
 }
 .text {
-  background: var(--ph-lilac);
+  background: var(--ph-lilac-cover);
 }
 .image {
-  background: var(--ph-peach);
+  background: var(--ph-peach-cover);
 }
 .trend {
   background: var(--star-tide-cover);
@@ -96,6 +96,9 @@ const covers = {
 }
 .trend .illustration {
   filter: var(--ph-trend-art-filter, none);
+}
+.image .illustration {
+  filter: var(--ph-peach-art-filter, none);
 }
 .text .illustration,
 .image .illustration {

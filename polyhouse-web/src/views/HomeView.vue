@@ -247,7 +247,7 @@ h1 {
 }
 .search-action:hover,
 .search-action:focus-visible {
-  background: var(--ph-accent-strong);
+  background: var(--ph-cta-hover-bg);
   color: #ffffff;
 }
 .popular-searches {
@@ -367,7 +367,7 @@ h2 {
 }
 .artwork-link:hover .artwork-cta,
 .artwork-link:focus-visible .artwork-cta {
-  background: var(--ph-accent-strong);
+  background: var(--ph-cta-hover-bg);
   color: #ffffff;
 }
 .card-meta {
