@@ -158,7 +158,7 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-soft: #222634;
   --ph-cream: #232531;
   --ph-lilac: #27223a;
-  --ph-peach: #2a2236;
+  --ph-peach: #1c2438;
   --ph-pink-soft: rgba(244, 114, 166, 0.16);
   --ph-selection-bg: rgba(244, 114, 166, 0.34);
   --ph-selection-ink: #ffffff;
@@ -193,16 +193,16 @@ import BrandLogo from './components/BrandLogo.vue'
     linear-gradient(160deg, #231e38 0%, #1a182e 60%, #141426 100%);
   --ph-peach-cover:
     radial-gradient(
-      ellipse 66% 58% at 48% 46%,
-      rgba(236, 152, 112, 0.2) 0%,
-      transparent 72%
+      ellipse 64% 56% at 50% 46%,
+      rgba(138, 164, 232, 0.18) 0%,
+      transparent 74%
     ),
-    linear-gradient(160deg, #27223a 0%, #1c1930 58%, #151427 100%);
+    linear-gradient(160deg, #1a2135 0%, #141929 100%);
   --ph-cta-hover-bg: #d85a8f;
   --ph-art-filter: brightness(0.92) drop-shadow(0 10px 14px rgba(10, 8, 22, 0.4));
   --ph-trend-art-filter: brightness(0.86) saturate(0.86) contrast(1.04);
-  --ph-peach-art-filter: brightness(0.92) saturate(0.95)
-    drop-shadow(0 12px 16px rgba(10, 8, 22, 0.45));
+  --ph-peach-art-filter: hue-rotate(195deg) brightness(0.84) saturate(0.62) contrast(1.06)
+    drop-shadow(0 12px 18px rgba(6, 8, 18, 0.55));
   --ph-theme-system: #7ec2eb;
   --ph-theme-light: #f5b942;
   --ph-theme-dark: #9ec5ff;
