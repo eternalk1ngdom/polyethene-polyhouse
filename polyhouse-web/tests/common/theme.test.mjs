@@ -19,9 +19,11 @@ const {
   THEME_STORAGE_KEY,
   applyThemeToDocument,
   detectSystemDark,
+  nextThemePreference,
   parseThemePreference,
   readStoredThemePreference,
   resolveTheme,
+  themeBriefSummary,
   themePreferenceLabel,
   writeStoredThemePreference,
 } = await import(themeUtilUrl)
@@ -58,6 +60,22 @@ test('主题偏好解析与生效主题计算覆盖全部合法及异常输入',
   assert.equal(themePreferenceLabel('system'), '跟随系统')
   assert.equal(themePreferenceLabel('light'), '浅色模式')
   assert.equal(themePreferenceLabel('dark'), '深色模式')
+
+  const cycleCases = [
+    { name: '跟随系统 → 浅色模式', current: 'system', expected: 'light' },
+    { name: '浅色模式 → 深色模式', current: 'light', expected: 'dark' },
+    { name: '深色模式 → 跟随系统', current: 'dark', expected: 'system' },
+  ]
+  for (const item of cycleCases) {
+    await t.test(`nextThemePreference: ${item.name}`, () => {
+      assert.equal(nextThemePreference(item.current), item.expected)
+    })
+  }
+
+  assert.match(themeBriefSummary('system', 'light'), /跟随系统.*浅色/)
+  assert.match(themeBriefSummary('system', 'dark'), /跟随系统.*深色/)
+  assert.match(themeBriefSummary('light', 'light'), /浅色模式/)
+  assert.match(themeBriefSummary('dark', 'dark'), /深色模式/)
 })
 
 test('本地存储读写异常与缺失宿主能力时安全降级不抛错', () => {

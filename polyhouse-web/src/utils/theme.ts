@@ -97,7 +97,21 @@ export function applyThemeToDocument(
   target.style.colorScheme = resolved
 }
 
+/** 按固定顺序循环切换主题偏好：跟随系统 → 浅色模式 → 深色模式 → 跟随系统。 */
+export function nextThemePreference(current: ThemePreference): ThemePreference {
+  if (current === 'system') return 'light'
+  if (current === 'light') return 'dark'
+  return 'system'
+}
+
 /** 返回面向读屏与提示文案的主题名称。 */
 export function themePreferenceLabel(preference: ThemePreference): string {
   return THEME_OPTIONS.find((item) => item.value === preference)?.label ?? '跟随系统'
+}
+
+/** 返回悬停 1 秒后展示的当前模式简短概述。 */
+export function themeBriefSummary(preference: ThemePreference, resolved: ResolvedTheme): string {
+  if (preference === 'light') return '浅色模式：始终保持经典白底墨色'
+  if (preference === 'dark') return '深色模式：柔和夜色与星潮深海夜读'
+  return `跟随系统（当前${resolved === 'dark' ? '深色' : '浅色'}）：自动同步设备外观`
 }

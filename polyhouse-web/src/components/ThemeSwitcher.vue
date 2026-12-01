@@ -1,99 +1,60 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { ElIcon, ElPopover } from 'element-plus'
-import { Check, Monitor, Moon, Sunny } from '@element-plus/icons-vue'
+import { computed } from 'vue'
+import { ElIcon, ElTooltip } from 'element-plus'
+import { Monitor, Moon, Sunny } from '@element-plus/icons-vue'
 import { useThemeStore } from '../stores/useThemeStore'
 import {
-  THEME_OPTIONS,
+  nextThemePreference,
+  themeBriefSummary,
   themePreferenceLabel,
-  type ThemePreference,
 } from '../utils/theme'
 
 const themeStore = useThemeStore()
-const route = useRoute()
-const visible = ref(false)
 
-const optionIcons = {
+const modeIcons = {
   system: Monitor,
   light: Sunny,
   dark: Moon,
 } as const
 
-const triggerLabel = computed(() => {
-  const prefLabel = themePreferenceLabel(themeStore.preference)
-  const activeLabel = themeStore.isDark ? '深色' : '浅色'
-  if (themeStore.preference === 'system') {
-    return `外观主题，当前：${prefLabel}（${activeLabel}）`
-  }
-  return `外观主题，当前：${prefLabel}`
+const currentIcon = computed(() => modeIcons[themeStore.preference])
+
+/** 鼠标停留 1 秒后展示当前模式的简短概述。 */
+const tooltipContent = computed(() =>
+  themeBriefSummary(themeStore.preference, themeStore.resolved),
+)
+
+/** 屏幕阅读器文案交代当前模式与下一次点击将切换到的模式。 */
+const ariaLabel = computed(() => {
+  const next = nextThemePreference(themeStore.preference)
+  return `${tooltipContent.value}，点击切换至${themePreferenceLabel(next)}`
 })
 
-function choose(value: ThemePreference): void {
-  themeStore.setPreference(value)
-  visible.value = false
+function cycleTheme(): void {
+  themeStore.setPreference(nextThemePreference(themeStore.preference))
 }
-
-watch(
-  () => route.fullPath,
-  () => {
-    visible.value = false
-  },
-)
 </script>
 
 <template>
-  <div class="theme-switcher" @keydown.esc="visible = false">
-    <ElPopover
-      v-model:visible="visible"
-      trigger="click"
-      width="232"
-      placement="bottom-end"
-      :teleported="false"
+  <div class="theme-switcher">
+    <ElTooltip
+      :content="tooltipContent"
+      placement="bottom"
+      :show-after="1000"
+      :hide-after="0"
+      :effect="themeStore.isDark ? 'light' : 'dark'"
     >
-      <template #reference>
-        <button
-          class="theme-trigger"
-          type="button"
-          :aria-label="triggerLabel"
-          :title="triggerLabel"
-          :aria-expanded="visible"
-        >
-          <ElIcon class="theme-trigger-icon" aria-hidden="true">
-            <Moon v-if="themeStore.isDark" />
-            <Sunny v-else />
-          </ElIcon>
-        </button>
-      </template>
-
-      <div class="theme-menu" role="group" aria-label="选择外观主题">
-        <p class="theme-menu-title">外观主题</p>
-        <button
-          v-for="option in THEME_OPTIONS"
-          :key="option.value"
-          type="button"
-          class="theme-option"
-          :class="{ selected: themeStore.preference === option.value }"
-          :aria-pressed="themeStore.preference === option.value"
-          @click="choose(option.value)"
-        >
-          <ElIcon class="theme-option-icon" aria-hidden="true">
-            <component :is="optionIcons[option.value]" />
-          </ElIcon>
-          <span class="theme-option-body">
-            <span class="theme-option-label">{{ option.label }}</span>
-            <span class="theme-option-desc">{{ option.description }}</span>
-          </span>
-          <ElIcon
-            v-if="themeStore.preference === option.value"
-            class="theme-option-check"
-            aria-hidden="true"
-          >
-            <Check />
-          </ElIcon>
-        </button>
-      </div>
-    </ElPopover>
+      <button
+        class="theme-trigger"
+        type="button"
+        :aria-label="ariaLabel"
+        @click="cycleTheme"
+      >
+        <ElIcon class="theme-trigger-icon" aria-hidden="true">
+          <component :is="currentIcon" />
+        </ElIcon>
+      </button>
+    </ElTooltip>
   </div>
 </template>
 
@@ -126,75 +87,5 @@ watch(
 }
 .theme-trigger-icon {
   font-size: 18px;
-}
-.theme-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.theme-menu-title {
-  margin: 0 0 4px;
-  padding: 2px 8px 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ph-muted);
-  border-bottom: 1px solid var(--ph-line);
-}
-.theme-option {
-  width: 100%;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: transparent;
-  color: var(--ph-ink);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background 0.16s,
-    border-color 0.16s;
-}
-.theme-option:hover {
-  background: var(--ph-soft);
-}
-.theme-option:active {
-  border-color: var(--ph-ink);
-}
-.theme-option.selected {
-  background: var(--ph-soft);
-  border-color: var(--ph-line);
-}
-.theme-option-icon {
-  font-size: 16px;
-  color: var(--ph-muted);
-  flex-shrink: 0;
-}
-.theme-option.selected .theme-option-icon {
-  color: var(--ph-ink);
-}
-.theme-option-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-.theme-option-label {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-.theme-option-desc {
-  font-size: 11px;
-  color: var(--ph-muted);
-  line-height: 1.4;
-}
-.theme-option-check {
-  font-size: 14px;
-  color: var(--ph-accent-strong);
-  flex-shrink: 0;
 }
 </style>
