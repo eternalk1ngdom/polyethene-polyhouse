@@ -183,21 +183,8 @@ import BrandLogo from './components/BrandLogo.vue'
     #11183c 100%
   );
   --ph-trend-icon-bg: #1d3044;
-  --ph-lilac-cover:
-    radial-gradient(
-      ellipse 68% 62% at 42% 48%,
-      rgba(164, 138, 228, 0.2) 0%,
-      rgba(164, 138, 228, 0.05) 54%,
-      transparent 76%
-    ),
-    linear-gradient(160deg, #231e38 0%, #1a182e 60%, #141426 100%);
-  --ph-peach-cover:
-    radial-gradient(
-      ellipse 64% 56% at 50% 46%,
-      rgba(138, 164, 232, 0.18) 0%,
-      transparent 74%
-    ),
-    linear-gradient(160deg, #1a2135 0%, #141929 100%);
+  --ph-lilac-cover: linear-gradient(160deg, #211d36 0%, #161529 100%);
+  --ph-peach-cover: linear-gradient(160deg, #1b2338 0%, #141a2b 100%);
   --ph-cta-hover-bg: #d85a8f;
   --ph-art-filter: brightness(0.92) drop-shadow(0 10px 14px rgba(10, 8, 22, 0.4));
   --ph-trend-art-filter: brightness(0.86) saturate(0.86) contrast(1.04);
