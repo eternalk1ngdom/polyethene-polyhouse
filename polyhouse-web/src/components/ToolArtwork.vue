@@ -70,11 +70,20 @@ const covers = {
 .trend {
   background: var(--star-tide-cover);
 }
+/* 暗色模式下在浪花底缘铺一层深海渐隐雾，使海浪自然沉入底部文字区；浅色模式为 none 不生效。 */
+.trend::after {
+  content: '';
+  position: absolute;
+  inset: 58% 0 0;
+  background: var(--ph-trend-cover-fade, none);
+  pointer-events: none;
+  z-index: 1;
+}
 .art-label {
   font-size: 9px;
   letter-spacing: 1.5px;
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 .illustration {
   position: absolute;
@@ -84,6 +93,9 @@ const covers = {
   height: min(68%, calc(91% - 74px));
   pointer-events: none;
   filter: var(--ph-art-filter, none);
+}
+.trend .illustration {
+  filter: var(--ph-trend-art-filter, none);
 }
 .text .illustration,
 .image .illustration {
@@ -111,6 +123,7 @@ const covers = {
   position: absolute;
   bottom: 24px;
   left: 28px;
+  z-index: 2;
   font-family: Georgia, serif;
   font-size: 17px;
   font-style: italic;

@@ -357,6 +357,7 @@ h2 {
   position: absolute;
   right: 20px;
   bottom: 20px;
+  z-index: 2;
   padding: 11px 17px;
   border-radius: 99px;
   background: var(--ph-brand);
@@ -391,7 +392,7 @@ h2 {
   background: var(--ph-peach);
 }
 .mist {
-  background: var(--star-tide-cover);
+  background: var(--ph-trend-icon-bg);
 }
 .tool-title {
   display: flex;
