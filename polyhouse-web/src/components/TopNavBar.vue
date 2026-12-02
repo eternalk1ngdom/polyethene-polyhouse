@@ -14,6 +14,8 @@ import UserAvatar from './UserAvatar.vue'
 import UserPopoverCard from './UserPopoverCard.vue'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
 import { useUserStore } from '../stores/useUserStore'
+import { prefetchRoute } from '../utils/routePrefetch'
+import { isRouteProgressVisible } from '../utils/routeProgress'
 import { userDisplayName } from '../utils/userPresentation'
 
 // 点击与键盘都能打开；切页或会话变化时收起，避免旧资料留在小窗中。
@@ -56,6 +58,8 @@ watch(
           :to="starTide.route"
           active-class="is-active"
           :aria-current="inStarTide ? 'page' : undefined"
+          @pointerenter="prefetchRoute(starTide.route)"
+          @focus="prefetchRoute(starTide.route)"
         >
           {{ starTide.title }}<span class="nav-description">{{ starTide.tag }}</span>
         </RouterLink>
@@ -64,6 +68,8 @@ watch(
           :key="tool.code"
           :to="tool.route"
           active-class="is-active"
+          @pointerenter="prefetchRoute(tool.route)"
+          @focus="prefetchRoute(tool.route)"
         >
           {{ tool.title }}<span class="nav-description">{{ tool.tag }}</span>
         </RouterLink>
@@ -154,12 +160,48 @@ watch(
     <AuthDialog v-model="accountUi.authVisible" />
     <DeregisterDialog />
     <PasswordChangeDialog v-model="accountUi.passwordVisible" />
+    <div v-if="isRouteProgressVisible" class="route-progress" aria-hidden="true"></div>
   </header>
 </template>
 
 <style scoped>
 .site-header {
+  position: relative;
   background: var(--ph-surface);
+}
+/* 仅慢网异步路由切换超过 120ms 时浮现 2px 极细提示线，不改变顶栏高度。 */
+.route-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--ph-line);
+}
+.route-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  background: var(--ph-accent);
+  animation: route-progress-slide 1.1s ease-in-out infinite;
+}
+@keyframes route-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .route-progress::after {
+    width: 100%;
+    animation: none;
+    opacity: 0.7;
+  }
 }
 .header-inner {
   width: min(1440px, calc(100% - 80px));

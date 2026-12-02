@@ -3,11 +3,13 @@ import HomeView from '../views/HomeView.vue'
 import { toolRegistry } from '../config/toolRegistry'
 import { starTide } from '../config/starTide'
 import { needsAccountSectionRedirect, resolveAccountSection } from '../utils/accountSections'
+import { routeLoaders } from '../utils/routePrefetch'
+import { beginRouteProgress, endRouteProgress } from '../utils/routeProgress'
 
-// 页面按需加载；导航与卡片只读取注册表，不维护第二份入口列表。
+// 页面按需加载，并与意向预取共用同一组加载器；导航与卡片只读取注册表，不维护第二份入口列表。
 const toolViews = {
-  'poly-replace': () => import('../views/PolyReplaceView.vue'),
-  'target-kb': () => import('../views/TargetKbView.vue'),
+  'poly-replace': routeLoaders['/replace'],
+  'target-kb': routeLoaders['/targetkb'],
 }
 
 const router = createRouter({
@@ -17,13 +19,13 @@ const router = createRouter({
     {
       path: starTide.route,
       name: starTide.name,
-      component: () => import('../views/TrendView.vue'),
+      component: routeLoaders['/trend'],
       meta: { title: `${starTide.title} · ${starTide.subtitle}` },
       children: [
         {
           path: ':date/:owner/:repo',
           name: 'star-tide-project',
-          component: () => import('../features/trend/TrendProjectDetail.vue'),
+          component: routeLoaders['/trend-detail'],
           meta: { title: '项目详情 · 星潮' },
         },
       ],
@@ -100,7 +102,8 @@ const router = createRouter({
   },
 })
 
-router.beforeEach((to) => {
+router.beforeEach((to, from) => {
+  if (to.path !== from.path) beginRouteProgress()
   if (to.name === 'account' && needsAccountSectionRedirect(to.query.section, to.hash)) {
     return {
       name: 'account',
@@ -112,8 +115,13 @@ router.beforeEach((to) => {
 })
 
 router.afterEach((to) => {
+  endRouteProgress()
   const title = typeof to.meta.title === 'string' ? to.meta.title : '日常工具箱'
   document.title = `${title} · 聚妙屋 Polyhouse`
+})
+
+router.onError(() => {
+  endRouteProgress()
 })
 
 export default router

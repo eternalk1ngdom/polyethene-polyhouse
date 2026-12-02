@@ -160,12 +160,14 @@ test('TrendProjectEntry 正确渲染新面孔、连榜上升与无基线隐藏�
   )
   const stubElUrl = dataUrl(`export const ElIcon = { name: 'ElIcon', template: '<span class="icon"><slot /></span>' }`)
   const stubIconsUrl = dataUrl(`export const StarFilled = { name: 'StarFilled', template: '<i />' }`)
+  const stubPrefetchUrl = dataUrl(`export const prefetchRoute = () => null`)
   const Entry = await compileSfcComponent(
     new URL('../../src/features/trend/TrendProjectEntry.vue', import.meta.url),
     'trend-project-entry-test',
     {
       "'element-plus'": `'${stubElUrl}'`,
       "'@element-plus/icons-vue'": `'${stubIconsUrl}'`,
+      "'../../utils/routePrefetch'": `'${stubPrefetchUrl}'`,
       "'./languageColors'": `'${languageColorsUrl}'`,
       "'./presentation'": `'${presentationUrl}'`,
     },

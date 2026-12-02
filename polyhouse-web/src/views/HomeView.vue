@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { ElButton, ElIcon, ElInput } from 'element-plus'
 import { ArrowDown, ArrowRight, Crop, Search, Switch, TrendCharts } from '@element-plus/icons-vue'
 import { toolRegistry } from '../config/toolRegistry'
 import ToolArtwork from '../components/ToolArtwork.vue'
 import { starTide } from '../config/starTide'
+import { prefetchRoute, scheduleIdlePrefetch } from '../utils/routePrefetch'
 
 /** 分类只筛选真实注册工具，不生成尚未交付的入口。 */
 interface Category {
@@ -72,6 +73,16 @@ function suggest(keyword: string): void {
 async function showResults(): Promise<void> {
   await router.push({ path: '/', hash: '#tools' })
 }
+// 首页首屏稳定后，在浏览器空闲时段温和预热星潮核心静态包（省流模式下自动跳过）。
+let cancelIdlePrefetch: (() => void) | undefined
+onMounted(() => {
+  cancelIdlePrefetch = scheduleIdlePrefetch(() => {
+    void prefetchRoute(starTide.route)
+  })
+})
+onBeforeUnmount(() => {
+  cancelIdlePrefetch?.()
+})
 </script>
 
 <template>
@@ -131,13 +142,19 @@ async function showResults(): Promise<void> {
             :aria-label="
               tool.category === 'trend' ? tool.actionLabel : `${tool.actionLabel}（${tool.title}）`
             "
+            @pointerenter="prefetchRoute(tool.route)"
+            @focus="prefetchRoute(tool.route)"
             ><ToolArtwork :kind="tool.category" /><span class="artwork-cta"
               >{{ tool.actionLabel }}<ElIcon><ArrowRight /></ElIcon></span
           ></RouterLink>
           <div class="card-meta">
             <span class="tool-icon" :class="tool.accent"
               ><ElIcon><component :is="toolIcons[tool.icon]" /></ElIcon></span
-            ><RouterLink :to="tool.route" class="tool-title"
+            ><RouterLink
+              :to="tool.route"
+              class="tool-title"
+              @pointerenter="prefetchRoute(tool.route)"
+              @focus="prefetchRoute(tool.route)"
               ><h3>{{ tool.title }}</h3>
               <span>{{ tool.subtitle }}</span></RouterLink
             ><span class="tool-status" :class="{ available: tool.status === 'available' }">{{

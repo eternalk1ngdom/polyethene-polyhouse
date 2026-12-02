@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { ElButton, ElIcon } from 'element-plus'
 import { Back, TopRight } from '@element-plus/icons-vue'
@@ -8,6 +8,7 @@ import ArchiveDatePicker from '../components/ArchiveDatePicker.vue'
 import { starTide } from '../config/starTide'
 import { buildTrailingDateRange } from '../core/calendar'
 import { useUserStore } from '../stores/useUserStore'
+import { loadTrendWindowOverview, prefetchRoute } from '../utils/routePrefetch'
 import {
   buildTrendHeaderMeta,
   categoryCounts,
@@ -28,7 +29,9 @@ import { useTrendEdition } from '../features/trend/useTrendEdition'
 import TrendProjectEntry from '../features/trend/TrendProjectEntry.vue'
 import TrendSiblingNav from '../features/trend/TrendSiblingNav.vue'
 import TrendSkeleton from '../features/trend/TrendSkeleton.vue'
-import TrendWindowOverview from '../features/trend/TrendWindowOverview.vue'
+
+// 「七日风向」与简报非日刊首屏必需，按需拆包加载，显著削减首次进入星潮的 JS/CSS 阻塞体积。
+const TrendWindowOverview = defineAsyncComponent(loadTrendWindowOverview)
 
 const route = useRoute()
 const router = useRouter()
@@ -202,6 +205,14 @@ function detailLocation(name: string) {
     },
   }
 }
+/** 随当前期号与筛选条件一次性预计算详情地址，避免模板重渲染时重复调用 25 次 router.resolve。 */
+const entryHrefs = computed(() => {
+  const map = new Map<string, string>()
+  for (const item of entries.value) {
+    map.set(item.fullName, router.resolve(detailLocation(item.fullName)).href)
+  }
+  return map
+})
 function ordinaryClick(event: MouseEvent) {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 }
@@ -359,6 +370,8 @@ watch(
               class="view-tab"
               :class="{ active: isWindowView }"
               :aria-pressed="isWindowView"
+              @pointerenter="prefetchRoute('/trend-window')"
+              @focus="prefetchRoute('/trend-window')"
               @click="selectView('window')"
             >
               七日风向
@@ -481,7 +494,7 @@ watch(
             v-for="item in entries"
             :key="item.fullName"
             :project="item"
-            :href="router.resolve(detailLocation(item.fullName)).href"
+            :href="entryHrefs.get(item.fullName) ?? ''"
             @open="openProject"
           />
           <p v-if="!entries.length" class="state">

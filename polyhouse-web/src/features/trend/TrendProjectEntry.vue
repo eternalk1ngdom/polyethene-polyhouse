@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { ElIcon } from 'element-plus'
 import { StarFilled } from '@element-plus/icons-vue'
 import type { TrendProject } from '../../api/trend'
+import { prefetchRoute } from '../../utils/routePrefetch'
 import { languageColor } from './languageColors'
 import { categoryLabel, categoryPillStyle, presenceBadge, trendNumber } from './presentation'
 
@@ -37,6 +38,8 @@ const streakBadge = computed(() =>
           <a
             :id="'repo-' + project.fullName"
             :href="href"
+            @pointerenter="prefetchRoute('/trend-detail')"
+            @focus="prefetchRoute('/trend-detail')"
             @click="emit('open', $event, project.fullName)"
             ><span class="org">{{ project.fullName.split('/')[0] }}/</span><wbr />{{
               project.fullName.split('/')[1]
@@ -99,6 +102,9 @@ const streakBadge = computed(() =>
   gap: 16px;
   padding: 17px 0;
   border-bottom: 1px solid var(--st-line);
+  /* 视口外条目延迟精细排版与绘制，降低首次挂载 25 条日报的布局峰值；旧浏览器静默降级。 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 128px;
 }
 .rank {
   color: var(--st-muted);
