@@ -42,7 +42,7 @@ function cycleTheme(): void {
         :aria-label="ariaLabel"
         @click="cycleTheme"
       >
-        <!-- 跟随系统：左右对半明暗圆环，一眼表达随设备自动切换。 -->
+        <!-- 跟随系统：极简细线显示器，一眼表达同步电脑或手机系统外观。 -->
         <svg
           v-if="themeStore.preference === 'system'"
           class="theme-glyph"
@@ -56,8 +56,8 @@ function cycleTheme(): void {
           stroke-linejoin="round"
           aria-hidden="true"
         >
-          <circle cx="12" cy="12" r="8.5" />
-          <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none" />
+          <rect x="3" y="4" width="18" height="12.5" rx="2.2" />
+          <path d="M12 16.5v3.5M8.5 20h7" />
         </svg>
         <!-- 浅色模式：细线暖阳。 -->
         <svg
