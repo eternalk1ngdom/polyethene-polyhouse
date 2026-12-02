@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 一次配置本机 IDEA 认证预设，已有运行密钥保持不变。
 .DESCRIPTION

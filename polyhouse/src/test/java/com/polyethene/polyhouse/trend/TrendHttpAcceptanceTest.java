@@ -6,6 +6,7 @@ import com.polyethene.polyhouse.common.exception.BusinessException;
 import com.polyethene.polyhouse.model.entity.TrendCollection;
 import com.polyethene.polyhouse.service.TrendJobRunner;
 import com.polyethene.polyhouse.service.TrendArchiveService;
+import com.polyethene.polyhouse.service.TrendBriefingService;
 import com.polyethene.polyhouse.service.TrendReportService;
 import com.polyethene.polyhouse.service.trend.DeepSeekGateway;
 import com.polyethene.polyhouse.service.trend.GithubTrendClient;
@@ -42,6 +43,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
     @Autowired private TrendJobRunner runner;
     @Autowired private TrendArchiveService archive;
     @Autowired private TrendReportService reportService;
+    @Autowired private TrendBriefingService briefingService;
     @MockBean private GithubTrendClient source;
     @MockBean private DeepSeekGateway gateway;
     private final AtomicInteger collected = new AtomicInteger();
@@ -82,6 +84,9 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
                 "tool_trend_schedule", "tool_trend_ai_resolution", "tool_trend_job", "tool_trend_daily",
                 "tool_trend_report_version", "tool_trend_ai_request", "tool_trend_ai_repository", "tool_trend_ai_month",
                 "sys_user_growth_reward", "sys_user")) jdbc.update("DELETE FROM " + table);
+        // 清理进程内热点缓存，避免同容器前序测例残留的已发布日报/简报污染后序空库测例。
+        reportService.evictHotCache();
+        briefingService.evictHotCache();
     }
 
     @AfterAll void dropRandomDatabase() throws Exception {
