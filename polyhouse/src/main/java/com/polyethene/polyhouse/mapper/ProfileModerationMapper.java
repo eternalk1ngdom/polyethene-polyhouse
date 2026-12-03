@@ -56,9 +56,28 @@ import java.util.List;
     /** 与页面完全相同筛选，不能误报已失效申请仍待审。 */
     @Select("<script>SELECT COUNT(*) FROM sys_profile_submission s JOIN sys_user u ON u.id=s.user_id "+QUEUE+"</script>")
     long queueCount(@Param("q") ProfileReviewQueryDTO q,@Param("now") LocalDateTime now);
-    /** CASE 字段由枚举绑定决定，永不拼接客户端 SQL。 */
-    @Update("<script>UPDATE sys_user SET <choose><when test='kind.name() == &quot;AVATAR&quot;'>avatar=#{value}</when><otherwise>nickname=#{value}</otherwise></choose> WHERE id=#{uid} AND deleted=0</script>")
+    /** CASE 字段由枚举白名单绑定决定，永不拼接客户端 SQL。 */
+    @Update("<script>UPDATE sys_user SET <choose>"
+        + "<when test='kind.name() == &quot;AVATAR&quot;'>avatar=#{value}</when>"
+        + "<when test='kind.name() == &quot;NICKNAME&quot;'>nickname=#{value}</when>"
+        + "<when test='kind.name() == &quot;USERNAME&quot;'>username=#{value}</when>"
+        + "</choose> WHERE id=#{uid} AND deleted=0</script>")
     int updatePublic(@Param("uid") long uid,@Param("kind") ProfileField kind,@Param("value") String value);
+    /** 预检全表登录账号占用（含已软注销行，与 uk_username 唯一约束范围一致）。 */
+    @Select("SELECT COUNT(*) FROM sys_user WHERE username=#{username}")
+    long usernameExists(@Param("username") String username);
+    /** 批准事务锁下复核其他账号是否已占用目标登录账号（含软注销行）。 */
+    @Select("SELECT COUNT(*) FROM sys_user WHERE username=#{username} AND id<>#{uid}")
+    long usernameExistsExcluding(@Param("username") String username,@Param("uid") long uid);
+    /** 预检他人有效待审改名申请抢注，与待审队列采用完全一致的有效性条件。 */
+    @Select("SELECT COUNT(*) FROM sys_profile_submission s JOIN sys_user u ON u.id=s.user_id "
+        + "WHERE s.kind='USERNAME' AND s.status='PENDING' AND s.proposed_value=#{username} "
+        + "AND s.user_id<>#{uid} AND s.expires_at > #{now} AND u.deleted=0 AND u.status=1 "
+        + "AND u.credential_version=s.credential_version")
+    long pendingUsernameConflict(@Param("username") String username,@Param("uid") long uid,@Param("now") LocalDateTime now);
+    /** 查询最近一次改名通过时刻用于计算 30 天冷却期；驳回/替代/过期/失效不触发冷却。 */
+    @Select("SELECT MAX(reviewed_at) FROM sys_profile_submission WHERE user_id=#{uid} AND kind=#{kind} AND status='APPROVED'")
+    LocalDateTime lastApprovedAt(@Param("uid") long uid,@Param("kind") ProfileField kind);
     /** 只在本人或屋主通过待审鉴权后，读取用户行上的唯一待审图片。 */
     @Select("SELECT pending_avatar FROM sys_user WHERE id=#{uid} FOR UPDATE")
     String pendingAvatar(@Param("uid") long uid);

@@ -14,6 +14,7 @@ import io.jsonwebtoken.JwtException;
 import jakarta.validation.Validator;
 import org.slf4j.*;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -32,7 +33,10 @@ import java.util.function.Supplier;
     private static final ZoneId ZONE=ZoneId.of("Asia/Shanghai");
     private final UserMapper users; private final ProfileModerationMapper records;
     private final AuthRedisStore sessions;private final JwtProperties jwt;private final Validator validator;
-    private static final int AVATAR_LIMIT=5;
+    private static final int AVATAR_LIMIT=5,NICKNAME_LIMIT=2,USERNAME_LIMIT=2;
+    private static final long USERNAME_COOLDOWN_DAYS=30;
+    private static final String USERNAME_PATTERN="^[a-z0-9_]{4,32}$";
+    private static final String RESERVED_USERNAME_PATTERN="^ph[0-9]{6,18}$";
     private static final int AVATAR_NONE=0,AVATAR_PENDING=1,AVATAR_REJECTED=2;
     // 已提交事务的回调可能乱序，只推进次数。
     private static final DefaultRedisScript<Long> ADVANCE_QUOTA=new DefaultRedisScript<>("""
@@ -60,6 +64,61 @@ import java.util.function.Supplier;
     public ProfileSubmissionVO submitAvatar(AvatarSubmitDTO dto,String token) {
         validate(dto);return submit(ProfileField.AVATAR,dto.requestId(),null,dto.avatarBase64(),token);
     }
+    /** 自定义登录账号申请：先验密并预检全表占用与他人有效抢注，通过 OWNER 审批后生效；不改动当前会话。 */
+    public ProfileSubmissionVO submitUsername(UsernameSubmissionDTO dto,String token) {
+        validate(dto);
+        String normalized=dto.username().toLowerCase(Locale.ROOT);
+        if(!normalized.matches(USERNAME_PATTERN))throw new BusinessException(ErrorCode.INVALID_PARAMETER);
+        if(normalized.matches(RESERVED_USERNAME_PATTERN)) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER,"系统保留号段不可申请，请换一个自定义账号");
+        }
+        var claims=claims(token);
+        return tx(()->{
+            User user=lockUser(claims.userId());requireActor(user,claims,false);
+            if(user.getRole()==UserRoleEnum.OWNER) {
+                throw new BusinessException(ErrorCode.FORBIDDEN,"屋主账号不支持线上申请修改登录账号");
+            }
+            // 先核对本人当前密码，避免未持凭据者凭 requestId 探测历史提交状态。
+            if(!PasswordUtils.matches(dto.currentPassword(),user.getPasswordHash())) {
+                throw new BusinessException(ErrorCode.INVALID_PARAMETER,"当前密码不正确");
+            }
+            String hash=digest(normalized.getBytes(StandardCharsets.UTF_8));
+            var previous=records.byRequest(user.getId(),dto.requestId());
+            if(previous!=null) {
+                if(previous.kind()!=ProfileField.USERNAME || !previous.contentHash().equals(hash))conflict();
+                return view(previous,user,remaining(user,ProfileField.USERNAME));
+            }
+            var now=now();
+            if(normalized.equalsIgnoreCase(user.getUsername())) {
+                throw new BusinessException(ErrorCode.INVALID_PARAMETER,"新登录账号不能与当前账号相同");
+            }
+            if(cooldownUntil(user,now)!=null) {
+                throw new BusinessException(ErrorCode.CONFLICT,"上次登录账号修改通过后需等待 30 天方可再次申请");
+            }
+            var currentPending=records.pending(user.getId(),ProfileField.USERNAME);
+            for(var old:currentPending) {
+                if(effective(old,user)==ProfileReviewStatus.PENDING && normalized.equals(old.proposedValue())) {
+                    throw new BusinessException(ErrorCode.CONFLICT,"你已有相同登录账号的待审申请，请等待屋主审核");
+                }
+            }
+            int remaining=remaining(user,ProfileField.USERNAME,now.toLocalDate());
+            if(remaining<=0)throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,"今日修改登录账号申请次数已用完");
+            if(records.usernameExists(normalized)>0) {
+                throw new BusinessException(ErrorCode.CONFLICT,"该登录账号已被使用，请换一个");
+            }
+            if(records.pendingUsernameConflict(normalized,user.getId(),now)>0) {
+                throw new BusinessException(ErrorCode.CONFLICT,"该登录账号已有其他待审申请占用，请换一个");
+            }
+            var state=state(user,ProfileField.USERNAME);
+            long version=Math.addExact(state.version(),1);
+            for(var old:currentPending)terminal(old,ProfileReviewStatus.SUPERSEDED,"已被新申请替代",user);
+            changed(records.advance(user.getId(),ProfileField.USERNAME,version));
+            var s=new ProfileSubmission(IdWorker.getId(),user.getId(),user.getUsername(),ProfileField.USERNAME,
+                ProfileReviewStatus.PENDING,version,dto.requestId(),normalized,hash,null,now,now.plusDays(7),null,null,user.getCredentialVersion());
+            changed(records.insert(s));audit(user,user.getId(),ProfileField.USERNAME,s.id(),"SUBMIT",version,"提交登录账号修改审核");
+            return ProfileSubmissionVO.from(s,remaining-1);
+        });
+    }
     private ProfileSubmissionVO submit(ProfileField kind,String requestId,String value,String avatar,String token) {
         var claims=claims(token);
         return tx(()->{
@@ -85,13 +144,20 @@ import java.util.function.Supplier;
             return ProfileSubmissionVO.from(s,remaining-1);
         });
     }
-    /** 本人近期记录和额度；失效申请即使后台尚未清理，也不能被界面误报为可审核。 */
+    /** 本人近期记录、当日额度与改名冷却截止时间；失效申请即使后台尚未清理，也不能被界面误报为可审核。 */
     public ProfileStatusVO mine(String token) {
         var claims=claims(token);return tx(()->{
             User user=lockUser(claims.userId());requireActor(user,claims,false);
-            int avatar=remaining(user,ProfileField.AVATAR),nickname=remaining(user,ProfileField.NICKNAME);
-            var items=records.recent(user.getId()).stream().map(s->view(s,user,s.kind()==ProfileField.AVATAR?avatar:nickname)).toList();
-            return new ProfileStatusVO(items,avatar,nickname);
+            var now=now();
+            int avatar=remaining(user,ProfileField.AVATAR,now.toLocalDate());
+            int nickname=remaining(user,ProfileField.NICKNAME,now.toLocalDate());
+            int username=remaining(user,ProfileField.USERNAME,now.toLocalDate());
+            var items=records.recent(user.getId()).stream().map(s->view(s,user,switch(s.kind()) {
+                case AVATAR -> avatar;
+                case NICKNAME -> nickname;
+                case USERNAME -> username;
+            })).toList();
+            return new ProfileStatusVO(items,avatar,nickname,username,cooldownUntil(user,now));
         });
     }
     /** OWNER 队列按有界页读取，计数与行使用同一有效性规则。 */
@@ -130,8 +196,24 @@ import java.util.function.Supplier;
                     value=records.pendingAvatar(target.getId());
                     if(value==null)conflict();
                     AvatarImageUtils.decode(value);
+                } else if(s.kind()==ProfileField.USERNAME) {
+                    if(target.getRole()==UserRoleEnum.OWNER) {
+                        throw new BusinessException(ErrorCode.FORBIDDEN,"屋主账号不支持线上修改登录账号");
+                    }
+                    if(value==null || !value.matches(USERNAME_PATTERN) || value.matches(RESERVED_USERNAME_PATTERN))conflict();
+                    if(cooldownUntil(target,now())!=null) {
+                        throw new BusinessException(ErrorCode.CONFLICT,"该账号尚在 30 天改名冷却期内，暂不可批准");
+                    }
+                    // 锁下复核全表占用（含软注销行）；并发窗口再由 sys_user.uk_username 兜底转 409。
+                    if(records.usernameExistsExcluding(value,target.getId())>0) {
+                        throw new BusinessException(ErrorCode.CONFLICT,"目标登录账号已被其他账号占用，无法批准");
+                    }
                 }
-                changed(records.updatePublic(target.getId(),s.kind(),value));
+                try {
+                    changed(records.updatePublic(target.getId(),s.kind(),value));
+                } catch(DuplicateKeyException e) {
+                    throw new BusinessException(ErrorCode.CONFLICT,"目标登录账号已被其他账号占用，无法批准");
+                }
                 changed(records.publish(target.getId(),s.kind(),s.id()));
             }
             var status=dto.approve()?ProfileReviewStatus.APPROVED:ProfileReviewStatus.REJECTED;
@@ -211,7 +293,11 @@ import java.util.function.Supplier;
         return remaining(user,kind,now().toLocalDate());
     }
     private int remaining(User user,ProfileField kind,LocalDate today) {
-        int limit=kind==ProfileField.AVATAR?AVATAR_LIMIT:2;
+        int limit=switch(kind) {
+            case AVATAR -> AVATAR_LIMIT;
+            case NICKNAME -> NICKNAME_LIMIT;
+            case USERNAME -> USERNAME_LIMIT;
+        };
         // 缓存只用于已满额的快速拒绝。任何仍有余量的写入都由数据库计次约束。
         if(kind==ProfileField.AVATAR && quotaExhausted(user.getId(),today))return 0;
         long used=records.used(user.getId(),kind,today.atStartOfDay(),today.plusDays(1).atStartOfDay());
@@ -242,8 +328,16 @@ import java.util.function.Supplier;
         catch(JwtException e) { throw new BusinessException(ErrorCode.UNAUTHORIZED); }
         catch(IllegalArgumentException e) { throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE); }
     }
+    private LocalDateTime cooldownUntil(User user,LocalDateTime now) {
+        if(user.getRole()==UserRoleEnum.OWNER)return null;
+        LocalDateTime lastApproved=records.lastApprovedAt(user.getId(),ProfileField.USERNAME);
+        if(lastApproved==null)return null;
+        LocalDateTime until=lastApproved.plusDays(USERNAME_COOLDOWN_DAYS);
+        return until.isAfter(now)?until:null;
+    }
     private <T>T tx(Supplier<T> work) {
         try { return transaction.execute(status->work.get()); }
+        catch(DuplicateKeyException e) { throw new BusinessException(ErrorCode.CONFLICT,"数据状态已变化，请刷新核对"); }
         catch(DataAccessException|ArithmeticException e) { throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE); }
     }
     private void audit(User actor,long target,ProfileField kind,Long submission,String action,long version,String why) {

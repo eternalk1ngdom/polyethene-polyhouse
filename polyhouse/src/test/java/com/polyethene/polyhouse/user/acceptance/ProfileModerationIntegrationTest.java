@@ -77,7 +77,7 @@ class ProfileModerationIntegrationTest {
  private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
  private long owner,user,other,admin;private String ownerToken,userToken,otherToken,adminToken;
  @DynamicPropertySource static void properties(DynamicPropertyRegistry p)throws Exception{
-  sandbox=IsolatedMysqlSandbox.create("profile","p4","sql/002_schema_upgrade.sql");
+  sandbox=IsolatedMysqlSandbox.create("profile","p4","sql/002_schema_upgrade.sql","sql/003_username_moderation.sql");
   sandbox.registerDatasourceAndEphemeralJwt(p);
  }
  @BeforeEach void fixtures(){
@@ -197,6 +197,78 @@ class ProfileModerationIntegrationTest {
  @Test void ownerOwnApplicationRequiresExplicitApproval()throws Exception{
   var s=nickname("屋主也先审核",ownerToken);assertThat(publicNickname(owner)).isEqualTo("旧昵称");
   profiles.decide(id(s),decision(s,true),ownerToken);assertThat(publicNickname(owner)).isEqualTo("屋主也先审核");
+ }
+ @Test void usernameModerationLifecycleConcurrencyAndSessionPreservation()throws Exception{
+  // 1. 保留号段、错密码、屋主在线申请与软注销占坑均被准确拦截。
+  assertThat(call("POST","/api/auth/username/submissions",userToken,Map.of("requestId",UUID.randomUUID().toString(),"username","ph123456","currentPassword",PASSWORD)).statusCode()).isEqualTo(400);
+  assertThat(call("POST","/api/auth/username/submissions",userToken,Map.of("requestId",UUID.randomUUID().toString(),"username","Alice_Good","currentPassword","WrongPassword!")).statusCode()).isEqualTo(400);
+  assertThat(call("POST","/api/auth/username/submissions",ownerToken,Map.of("requestId",UUID.randomUUID().toString(),"username","owner_renamed","currentPassword",PASSWORD)).statusCode()).isEqualTo(403);
+  long deletedUser=create("retired_name",UserRoleEnum.USER);
+  jdbc.update("UPDATE sys_user SET deleted=1 WHERE id=?",deletedUser);
+  assertThat(call("POST","/api/auth/username/submissions",userToken,Map.of("requestId",UUID.randomUUID().toString(),"username","retired_name","currentPassword",PASSWORD)).statusCode()).isEqualTo(409);
+
+  // 2. 同用户同时挂载待审昵称、头像与登录账号；他人不可抢注同目标账号。
+  var pendingNick=nickname("同步待审昵称",userToken);
+  var pendingAv=avatar(userToken);
+  String reqId=UUID.randomUUID().toString();
+  var submitted=call("POST","/api/auth/username/submissions",userToken,Map.of("requestId",reqId,"username","Alice_2026","currentPassword",PASSWORD));
+  assertThat(submitted.statusCode()).isEqualTo(200);
+  assertThat(submitted.headers().firstValue("Cache-Control")).contains("no-store");
+  assertThat(json.readTree(submitted.body()).at("/data/proposedValue").asText()).isEqualTo("alice_2026");
+  assertThat(call("POST","/api/auth/username/submissions",otherToken,Map.of("requestId",UUID.randomUUID().toString(),"username","alice_2026","currentPassword",PASSWORD)).statusCode()).isEqualTo(409);
+
+  // 3. 审核台按 USERNAME 筛选可见「原账号 -> 申请账号」，且 USERNAME 绝不进入公开下架接口。
+  var queue=profiles.queue(new ProfileReviewQueryDTO(1,20,ProfileField.USERNAME),ownerToken);
+  assertThat(queue.items()).hasSize(1);
+  assertThat(queue.items().getFirst().username()).isEqualTo("p4_user");
+  assertThat(queue.items().getFirst().proposedValue()).isEqualTo("alice_2026");
+  assertThat(call("GET","/api/manage/profile-published?kind=USERNAME",ownerToken,null).statusCode()).isEqualTo(400);
+
+  // 4. OWNER 批准后：username 生效、会话与 credential_version 不变、待审昵称/头像不被误伤、30 天冷却生效。
+  String beforeCred=jdbc.queryForObject("SELECT CAST(credential_version AS CHAR) FROM sys_user WHERE id=?",String.class,user);
+  profiles.decide(id(queue.items().getFirst()),decision(queue.items().getFirst(),true),ownerToken);
+  assertThat(jdbc.queryForObject("SELECT username FROM sys_user WHERE id=?",String.class,user)).isEqualTo("alice_2026");
+  assertThat(jdbc.queryForObject("SELECT CAST(credential_version AS CHAR) FROM sys_user WHERE id=?",String.class,user)).isEqualTo(beforeCred);
+  assertThat(auth.getCurrentUser(userToken).username()).isEqualTo("alice_2026");
+  assertThat(status(pendingNick.id())).isEqualTo("PENDING");
+  assertThat(status(pendingAv.id())).isEqualTo("PENDING");
+  var mine=profiles.mine(userToken);
+  assertThat(mine.usernameCooldownUntil()).isNotNull();
+  assertThat(call("POST","/api/auth/username/submissions",userToken,Map.of("requestId",UUID.randomUUID().toString(),"username","alice_next","currentPassword",PASSWORD)).statusCode()).isEqualTo(409);
+
+  // 5. 并发审批竞争同一目标账号：恰好一个批准成功，另一个在锁下复核 / uk_username 兜底返回 409。
+  var otherReq=profiles.submitUsername(new UsernameSubmissionDTO(UUID.randomUUID().toString(),"shared_target",PASSWORD),otherToken);
+  var adminReq=profiles.submitUsername(new UsernameSubmissionDTO(UUID.randomUUID().toString(),"temp_admin_name",PASSWORD),adminToken);
+  // 模拟毫秒级双人同时穿透提交预检产生两条同目标 PENDING，交由审批锁与 uk_username 仲裁。
+  jdbc.update("UPDATE sys_profile_submission SET proposed_value='shared_target' WHERE id=?",Long.parseLong(adminReq.id()));
+  CountDownLatch ready=new CountDownLatch(2),start=new CountDownLatch(1);
+  try(var workers=Executors.newFixedThreadPool(2)){
+   var f1=workers.submit(()->{ready.countDown();start.await(5,TimeUnit.SECONDS);return decisionOutcome(otherReq,true);});
+   var f2=workers.submit(()->{ready.countDown();start.await(5,TimeUnit.SECONDS);return decisionOutcome(adminReq,true);});
+   assertThat(ready.await(5,TimeUnit.SECONDS)).isTrue();start.countDown();
+   assertThat(List.of(f1.get(15,TimeUnit.SECONDS),f2.get(15,TimeUnit.SECONDS))).containsExactlyInAnyOrder("success","CONFLICT");
+  }
+ }
+ @Test void schema003UpgradeAndRollbackVerifiedOnIsolatedMysql()throws Exception{
+  try(var isolated=IsolatedMysqlSandbox.createMysqlOnly("u003");var conn=isolated.openConnection();var st=conn.createStatement()){
+   ScriptUtils.executeSqlScript(conn,new EncodedResource(new FileSystemResource("sql/002_schema_upgrade.sql"),StandardCharsets.UTF_8));
+   assertThatThrownBy(()->st.execute("INSERT INTO sys_profile_field(user_id,kind,version,current_id,verified) VALUES(999,'USERNAME',0,null,0)"))
+    .isInstanceOf(SQLException.class);
+   ScriptUtils.executeSqlScript(conn,new EncodedResource(new FileSystemResource("sql/003_username_moderation.sql"),StandardCharsets.UTF_8));
+   st.execute("INSERT INTO sys_profile_field(user_id,kind,version,current_id,verified) VALUES(999,'USERNAME',0,null,0)");
+   st.execute("INSERT INTO sys_profile_submission(id,user_id,kind,status,credential_version,version,request_id,proposed_value,content_hash,created_at,expires_at) "
+    +"VALUES(999,999,'USERNAME','PENDING',0,1,'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee','alice_003',REPEAT('a',64),NOW(6),DATE_ADD(NOW(6),INTERVAL 7 DAY))");
+   st.execute("DELETE FROM sys_profile_submission WHERE kind='USERNAME'");
+   st.execute("DELETE FROM sys_profile_field WHERE kind='USERNAME'");
+   // 执行 003 注释登记的回退步骤：先加回旧 CHECK，再删 v2 CHECK 与辅助索引。
+   st.execute("ALTER TABLE sys_profile_submission ADD CONSTRAINT chk_profile_submission_kind CHECK (kind IN ('NICKNAME','AVATAR'))");
+   st.execute("ALTER TABLE sys_profile_submission DROP CHECK chk_profile_submission_kind_v2");
+   st.execute("ALTER TABLE sys_profile_submission DROP INDEX idx_profile_kind_value");
+   st.execute("ALTER TABLE sys_profile_field ADD CONSTRAINT chk_profile_field_kind CHECK (kind IN ('NICKNAME','AVATAR'))");
+   st.execute("ALTER TABLE sys_profile_field DROP CHECK chk_profile_field_kind_v2");
+   assertThatThrownBy(()->st.execute("INSERT INTO sys_profile_field(user_id,kind,version,current_id,verified) VALUES(999,'USERNAME',0,null,0)"))
+    .isInstanceOf(SQLException.class);
+  }
  }
  @Test void replacementAndRejectionReleaseOnlyPendingBytes()throws Exception{
   var a=avatar(userToken);

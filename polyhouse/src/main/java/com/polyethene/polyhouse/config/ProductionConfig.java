@@ -31,7 +31,7 @@ class ProductionConfig {
     private static final List<PathPattern> SENSITIVE_WRITES = List.of(
             PATHS.parse("/api/auth/password/change"), PATHS.parse("/api/auth/deregister"),
             PATHS.parse("/api/auth/avatar/submissions"), PATHS.parse("/api/auth/nickname/submissions"),
-            PATHS.parse("/api/manage/**"));
+            PATHS.parse("/api/auth/username/submissions"), PATHS.parse("/api/manage/**"));
 
     @Bean
     InitializingBean productionSettings(Environment environment, JwtProperties jwtProperties) {

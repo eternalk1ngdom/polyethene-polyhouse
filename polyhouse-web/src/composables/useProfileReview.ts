@@ -7,6 +7,7 @@ import {
   decideReview,
   changePublished,
   type ProfileField,
+  type PublishableProfileField,
   type ProfileSubmission,
   type PublishedProfile,
 } from '../api/profileModeration'
@@ -26,7 +27,7 @@ export function useProfileReview(section: () => ReviewSection = () => 'pending')
       () => store.isLoggedIn && !store.requiresPasswordChange && store.user?.role === 'OWNER',
     )
   const kind = ref<ProfileField | 'ALL'>('ALL'),
-    publicKind = ref<ProfileField>('AVATAR'),
+    publicKind = ref<PublishableProfileField>('AVATAR'),
     unverified = ref(true)
   const page = ref(1),
     publicPage = ref(1),
@@ -139,7 +140,13 @@ export function useProfileReview(section: () => ReviewSection = () => 'pending')
         await decideReview(
           s.submission,
           approve,
-          value ? reason.value : s.submission.kind === 'AVATAR' ? '通过头像审核' : '通过昵称审核',
+          value
+            ? reason.value
+            : s.submission.kind === 'AVATAR'
+              ? '通过头像审核'
+              : s.submission.kind === 'USERNAME'
+                ? '通过登录账号修改审核'
+                : '通过昵称审核',
           store.token,
         )
       else if (s.type === 'public' && s.published && s.action)

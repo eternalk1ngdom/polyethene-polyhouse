@@ -16,6 +16,7 @@ import {
 import PrivateProfileImage from '../components/PrivateProfileImage.vue'
 import UserAvatar from '../components/UserAvatar.vue'
 import { useProfileReview, type ReviewSection } from '../composables/useProfileReview'
+import type { ProfileField } from '../api/profileModeration'
 import { useUserStore } from '../stores/useUserStore'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
 const route = useRoute()
@@ -66,7 +67,8 @@ const {
   submit,
   next,
 } = useProfileReview(() => section.value)
-const fieldLabel = (field?: 'AVATAR' | 'NICKNAME') => (field === 'AVATAR' ? '头像' : '昵称')
+const fieldLabel = (field?: ProfileField) =>
+  field === 'AVATAR' ? '头像' : field === 'USERNAME' ? '登录账号' : '昵称'
 const title = computed(() =>
   selection.value?.type === 'decision'
     ? `预览${fieldLabel(selection.value.submission?.kind)}申请`
@@ -133,7 +135,9 @@ onMounted(() => {
         <ElSelect v-model="kind" aria-label="申请类型" placeholder="全部资料" class="filter"
           ><ElOption label="全部资料" value="ALL" /><ElOption
             label="头像"
-            value="AVATAR" /><ElOption label="昵称" value="NICKNAME"
+            value="AVATAR" /><ElOption label="昵称" value="NICKNAME" /><ElOption
+            label="登录账号"
+            value="USERNAME"
         /></ElSelect>
         <p v-if="loading" role="status">正在加载…</p>
         <p v-else-if="!items.length">暂无有效待审申请。</p>
@@ -141,6 +145,9 @@ onMounted(() => {
           <li v-for="item in items" :key="item.id">
             <div class="copy">
               <strong>{{ item.username }} · {{ fieldLabel(item.kind) }}</strong
+              ><span v-if="item.kind === 'USERNAME' && item.proposedValue" class="username-diff"
+                >原账号 <code>{{ item.username }}</code> → 申请账号
+                <code>{{ item.proposedValue }}</code></span
               ><small>版本 {{ item.version }} · {{ item.createdAt.replace('T', ' ') }}</small>
             </div>
             <div class="actions">
@@ -246,7 +253,23 @@ onMounted(() => {
           :submission-id="selectedImage"
           @ready="previewReady = $event"
         />
-        <p v-if="selection.submission?.proposedValue" class="proposed">
+        <div
+          v-if="selection.submission?.kind === 'USERNAME' && selection.submission?.proposedValue"
+          class="username-compare"
+        >
+          <p class="username-compare-row">
+            <span>原登录账号</span>
+            <code>{{ selection.submission.username }}</code>
+            <span class="compare-arrow" aria-hidden="true">→</span>
+            <span>申请新账号</span>
+            <code>{{ selection.submission.proposedValue }}</code>
+          </p>
+          <p class="username-compare-note">
+            批准后立即替换该用户登录账号，不强制下线，不影响其待审昵称与头像；用户随后进入 30
+            天冷却期。
+          </p>
+        </div>
+        <p v-else-if="selection.submission?.proposedValue" class="proposed">
           申请内容：{{ selection.submission.proposedValue }}
         </p>
         <p
@@ -422,6 +445,44 @@ section > p {
 }
 .proposed {
   overflow-wrap: anywhere;
+}
+.username-diff {
+  color: var(--ph-ink);
+}
+.username-diff code,
+.username-compare code {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--ph-soft);
+  border: 1px solid var(--ph-line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+.username-compare {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--ph-line);
+  background: var(--ph-soft);
+}
+.username-compare-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ph-ink);
+}
+.compare-arrow {
+  color: var(--ph-muted);
+  font-weight: 600;
+}
+.username-compare-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ph-muted);
 }
 .review-page :deep(.el-button),
 .review-page :deep(.el-select__wrapper) {

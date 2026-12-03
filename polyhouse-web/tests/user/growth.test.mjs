@@ -23,6 +23,7 @@ const userUrl = await moduleUrl('../../src/stores/useUserStore.ts', {
   '../api/auth': authUrl,
   '../api/index': apiUrl,
   '../utils/localProfileCover': await moduleUrl('../../src/utils/localProfileCover.ts'),
+  '../utils/rememberedAccount': await moduleUrl('../../src/utils/rememberedAccount.ts'),
 })
 const growthApiUrl = await moduleUrl('../../src/api/growth.ts', { './index': apiUrl })
 const growthStoreUrl = await moduleUrl('../../src/stores/useUserGrowthStore.ts', {
