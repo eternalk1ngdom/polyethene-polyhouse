@@ -2,12 +2,15 @@ package com.polyethene.polyhouse.service.trend;
 
 import com.fasterxml.jackson.core.*;
 import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.polyethene.polyhouse.common.constant.ErrorCode;
 import com.polyethene.polyhouse.common.exception.BusinessException;
 import com.polyethene.polyhouse.config.TrendAiProperties;
 import com.polyethene.polyhouse.model.entity.TrendCollection;
 import com.polyethene.polyhouse.model.vo.TrendInsightVO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -16,6 +19,7 @@ import java.util.*;
 /** Prompt 不含凭据，JSON 模式之外仍限制结构、重复字段、长度和用量。 */
 @Component
 public class TrendInsightCodec {
+    private static final Logger LOGGER = LoggerFactory.getLogger(TrendInsightCodec.class);
     /** 解读口径变化时更新版本，同一口径的格式兼容可继续复用已验证解读。 */
     public static final String RULE = "radar-4";
     /** 支持输出技术风向观察字段的规则版本集合，供 7 日风向统计准确计数。 */
@@ -24,6 +28,11 @@ public class TrendInsightCodec {
     private static final int MAX_PAIN_POINT_CHARS = 600;
     private static final int MAX_TREND_SIGNAL_CHARS = 260;
     private static final int MAX_DESCRIPTION_ZH_CHARS = 240;
+    /** 每栏列表对外展示与落库严格上限。 */
+    private static final int MAX_LIST_ITEMS = 3;
+    /** 模型偶发多写 1～3 条纯文本要点时允许温和截断保留前 3 条；超过此数视为结构失控直接拒收。 */
+    private static final int MAX_TRIMMED_LIST_ITEMS = 6;
+    private static final List<String> LIST_FIELDS = List.of("highlights", "documentedLimitations", "inferredRisks");
     /** 固定业务分类的稳定顺序，供校验集合与 Prompt 分类枚举串共用单一事实源。 */
     public static final List<String> CATEGORY_ORDER = List.of(
             "AI_AGENT", "AI_INFRA", "FRONTEND", "BACKEND", "DEVTOOLS", "DESKTOP", "GRAPHICS", "OTHER");
@@ -70,7 +79,7 @@ public class TrendInsightCodec {
                     材料充足时写约 220～360 字，必须用空行（\\n\\n）分成两段（第一段写手头情况与卡点，第二段写处理过程、拿到什么成品与不管哪一块）；
                     painPoint 必须是非空 JSON 字符串，最多 600 个字符（英文字母、路径、标点和换行均计入长度）。接近上限时只讲透一个完整例子。
                     举例须用“比如”等词标明是例子。材料只有一句简介时，只写 1～2 句并点明哪个关键环节文档未交代，不得编造流程或效果。
-                    highlights 选 1～3 个有依据的设计，每条最多 80 字，必须与正文互补，不复读正文已讲的流程；专门补充正文未展开的具体机制、路径规范或工程区别，没有依据可为空数组。
+                    highlights 严格选 1～3 个有依据的设计（绝对不超过 3 条），每条最多 80 字，必须与正文互补，不复读正文已讲的流程；专门补充正文未展开的具体机制、路径规范或工程区别，没有依据可为空数组。
                     trendSignal 是“技术风向观察”（最多 200 字，最多 260 字符，材料过薄看不出方向时填 null）。
                     站在技术演进与开发者工作流视角，简明指出该项目折射出哪条技术方向变化（从什么旧做法转向什么新做法）、它把哪一步变轻或标准化了，并说明还需观察什么验证信号。
                     严禁把单项目或单日热度夸大为已定型的行业风口，不写当日排名或涨星数。
@@ -78,7 +87,7 @@ public class TrendInsightCodec {
                     当仓库原始简介非空且主要为英文或其他非中文时，忠实直译其原意，不扩写不评价；若原始简介为空、本身已是中文或已包含完整中文句意，则填 null。
                     comparison 仅写资料明确支持的比较（最多 120 字），无依据用 null。
                     documentedLimitations 只放项目文档明示的限制；许可证未确认、字段缺失等资料采集状态绝不是项目限制，不要写入此栏。
-                    inferredRisks 只放有具体前提的推断风险。两栏各最多 3 条，每条 80 字以内，允许空数组。
+                    inferredRisks 只放有具体前提的推断风险。两栏各严格最多 3 条（绝对不超过 3 条），每条 80 字以内，允许空数组。
                     不编造性能数据、用户口碑、实测结果或商业替代关系，不把相互冲突的数字当定论。
                     category 从 __CATEGORIES__ 选一。
                     只输出一个完整 JSON 对象，顶层键名必须严格且仅包含以下 9 个（不得新增、拼错或漏掉任何键，严禁把输入资料中的 repository、description、language、license、readme 抄进输出）：category、definition、painPoint、comparison、highlights、documentedLimitations、inferredRisks、trendSignal、descriptionZh。以下为虚构项目的写法示范，请严格效仿其两段结构、术语中文括注、纯文本格式与各栏分工，严禁照抄示范中的虚构内容：
@@ -142,7 +151,7 @@ public class TrendInsightCodec {
         }
     }
 
-    private static void normalizeOptionalFields(ObjectNode node) {
+    private void normalizeOptionalFields(ObjectNode node) {
         // 缺省可选栏目等价于暂无资料，保留现有文字，不改写类型错误或缺失的核心内容。
         for (String field : List.of("comparison", "trendSignal", "descriptionZh")) {
             var value = node.path(field);
@@ -150,9 +159,31 @@ public class TrendInsightCodec {
                 node.putNull(field);
             }
         }
-        for (String field : List.of("highlights", "documentedLimitations", "inferredRisks")) {
-            if (!node.hasNonNull(field)) node.putArray(field);
+        for (String field : LIST_FIELDS) {
+            if (!node.hasNonNull(field)) {
+                node.putArray(field);
+                continue;
+            }
+            var value = node.path(field);
+            // 模型对功能较多的项目偶发写出 4～6 条要点；仅当全部为文本元素时温和截断前 3 条，避免整篇误杀。
+            if (value.isArray() && value.size() > MAX_LIST_ITEMS && value.size() <= MAX_TRIMMED_LIST_ITEMS
+                    && allTextual(value)) {
+                ArrayNode trimmed = json.createArrayNode();
+                for (int i = 0; i < MAX_LIST_ITEMS; i++) {
+                    trimmed.add(value.get(i));
+                }
+                LOGGER.info("星潮 AI 列表项轻度超出已温和截断：字段={}，原条数={}，保留条数={}",
+                        field, value.size(), MAX_LIST_ITEMS);
+                node.set(field, trimmed);
+            }
         }
+    }
+
+    private static boolean allTextual(JsonNode array) {
+        for (var item : array) {
+            if (!item.isTextual()) return false;
+        }
+        return true;
     }
 
     private static TrendInsightVO readInsight(ObjectNode node, String sha, String model, Instant analyzedAt, String rule) {
@@ -232,7 +263,8 @@ public class TrendInsightCodec {
     }
     private static List<String> lines(JsonNode root, String field, int max) {
         var value = root.path(field);
-        if (!value.isArray() || value.size() > 3) throw new OutputRejected("INVALID_LIST_" + field);
+        if (!value.isArray()) throw new OutputRejected("NON_ARRAY_" + field);
+        if (value.size() > MAX_LIST_ITEMS) throw new OutputRejected("TOO_MANY_" + field);
         List<String> result = new ArrayList<>();
         for (var line : value) {
             if (!line.isTextual() || line.asText().isBlank() || line.asText().length() > max) {

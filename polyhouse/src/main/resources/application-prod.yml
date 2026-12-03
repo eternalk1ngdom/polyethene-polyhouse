@@ -28,6 +28,10 @@ spring:
       minimum-idle: 1
       connection-timeout: 3000
       validation-timeout: 1000
+      # TiDB Cloud Serverless 代理层会在约 10 分钟左右回收静默连接，缩短存活期并适度探活可避免取出已断开旧连接。
+      idle-timeout: 240000
+      max-lifetime: 480000
+      keepalive-time: 180000
   data:
     redis:
       host: ${REDIS_HOST}
