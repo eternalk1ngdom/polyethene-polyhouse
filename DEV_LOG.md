@@ -1,18 +1,18 @@
 # 聚妙屋：当前状态与日志索引
 
-更新时间：2026-12-02（Asia/Shanghai）。**v1.0 开发中。** 当前阶段：[v1.0-dev.34.md](docs/dev-log/v1.0-dev.34.md)。
+更新时间：2026-12-03（Asia/Shanghai）。**v1.0 开发中。** 当前阶段：[v1.0-dev.34.md](docs/dev-log/v1.0-dev.34.md)。
 
 ## 当前焦点
 
-- **dev.34 阶段一与阶段二体检/首入提速均已合 `dev` 并推 `origin/dev`（待上线晋级授权）**：生产 0 项 P0 阻断；全量 L1（后端 837/前端 684）与 L2 隔离专项、512MB 容器（峰值 196.3MiB）及双主题浏览器走查全绿；首页双列三卡布局锁定不动。
+- **dev.34 阶段一～三云端上线全链路打通**：TiDB Cloud 实库完成 `002` 升级（27 表 / 14 外键 / 17 CHECK）、Render 全开上线、`dev` 已合入 `main`（`a128192`）并跑通 `#16` Pages 双作业公网发布与首期真实星潮 AI 日报（16 项 / 14 篇解读）；首页双列三卡布局锁定不动。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 
 - **本机正式屋主**：禁清空初始化、禁在开发库跑未隔离 OWNER 夹具；凭据复用忽略的 `polyhouse/.idea/workspace.xml`（先 Inspect，勿输出）。
 - **免密隔离验收默认触发**：改及 SQL/Mapper/事务/调度/鉴权或登录态回归，先自动跑 `Invoke-LocalAuth.ps1 -Action Verify` 对应随机隔离专项（`-TrendOnly/-TrendHttpOnly/-TrendBrowserOnly/-Account*Only/-ProfileModerationOnly`，现造临时库与临时屋主，不索要正式密码）；仅验本机真实库或收费 Key 时再请用户配合。
 - **版本与范围红线**：后端依赖冻结（仅批 Tomcat `10.1.61`）；T5 换底/PDF/云预设已否决；云模板未接入，3D/社交不在范围；公网与线上部署须具体授权。
-- **待授权与未闭环**：`main` 晋级、云端 `015/018` 迁移、平台账单对账、线上部署与 `#16` Pages 双作业首轮验收待确认；动态卡面、架构条件项及维护延后项 `#7/#8/#9/#11/#12/#13` 暂不排期；11-20 断源首故障仍缺现场证据。
-- **线上基线与核心能力**：`dev` `7a422e5` → `main` `aaa4ddc`（Render/TiDB/Upstash/Pages，见[上线清单](docs/dev-log/launch-preparation.md)）；已交付认证/多端/唯一 OWNER/受控开户与资料先审后发（ADMIN 仅管 USER，历史资料待核）、视觉 1.0（[设计](docs/design/frontend-v2.md)/[回滚](docs/operations/frontend-variants.md)）、妙替 R1～R7、妙压 T1～T4（[指南](docs/guides/features.md)）、星潮雷达与 7 日简报、[前端技能](docs/operations/ui-ux-skill.md) v2.15.0。
+- **待授权与未闭环**：次日 06:20～07:55 外部唤醒实测、满 3 天 7 日简报首跑、平台账单对账、独立根站按需同步；动态卡面、架构条件项及维护延后项 `#7/#8/#9/#11/#12/#13` 暂不排期；11-20 断源首故障仍缺现场证据。
+- **线上基线与核心能力**：`dev` `5113ad3` → `main` `a128192`（Render/TiDB 27 表/Upstash/Pages，见[上线清单](docs/dev-log/launch-preparation.md)）；已交付认证/多端/唯一 OWNER/受控开户与资料先审后发（ADMIN 仅管 USER，历史资料待核）、深浅色主题与视觉 1.0（[设计](docs/design/frontend-v2.md)/[回滚](docs/operations/frontend-variants.md)）、妙替 R1～R7、妙压 T1～T4（[指南](docs/guides/features.md)）、星潮雷达/7 日简报/个人卡面、[前端技能](docs/operations/ui-ux-skill.md) v2.15.0。
 - **常用入口**：[契约](AGENTS.md) / [README](README.md) / [设计](docs/design/blueprint-index.md) / [计划](docs/plans/README.md) / [验证](docs/operations/verification.md) / [审核](docs/operations/profile-moderation.md) / [数据库](docs/operations/database-bootstrap.md)。
 
 ## 近期阶段（滚动保留最近 4 期）
