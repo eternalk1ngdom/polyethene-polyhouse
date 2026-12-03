@@ -390,7 +390,16 @@ async function runBatch(target: TargetKbTarget, dpi: number | null, id: number):
       if (!isCurrentTask(id)) return
       entry.status = 'running'
       progress.value = null
-      const bytes = await entry.file.arrayBuffer()
+      let bytes: ArrayBuffer
+      try {
+        bytes = await entry.file.arrayBuffer()
+      } catch {
+        // 单张原图读取失败（如文件已移动或权限失效）只标记当前行，不中断其余图片的压缩与打包。
+        if (!isCurrentTask(id)) return
+        entry.status = 'failed'
+        entry.message = '读取图片失败，请确认文件仍在原位置。'
+        continue
+      }
       if (!isCurrentTask(id)) return
       const reply = await sendEncode(bytes, target, dpi, id)
       if (!isCurrentTask(id) || reply.reason === 'cancelled') return
@@ -820,7 +829,7 @@ onBeforeUnmount(() => {
   padding: 30px;
   border: 1px solid var(--ph-line);
   border-radius: 16px;
-  background: white;
+  background: var(--ph-elevated);
 }
 h2 {
   font-size: 20px;
@@ -906,7 +915,7 @@ label:not(.file-drop) {
   flex: none;
   object-fit: cover;
   border-radius: 6px;
-  background: white;
+  background: var(--ph-elevated);
 }
 .pick-name {
   flex: 1 1 auto;
@@ -954,7 +963,7 @@ label:not(.file-drop) {
 .change {
   margin-left: 8px;
   font-size: 13px;
-  color: #1f7a45;
+  color: var(--ph-success-ink);
 }
 .change.grew {
   color: var(--ph-accent-strong);

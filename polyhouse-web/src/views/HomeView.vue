@@ -1,47 +1,88 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { ElButton, ElIcon, ElInput } from 'element-plus'
-import { ArrowDown, ArrowRight, Crop, Search, Switch } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, Crop, Search, Switch, TrendCharts } from '@element-plus/icons-vue'
 import { toolRegistry } from '../config/toolRegistry'
 import ToolArtwork from '../components/ToolArtwork.vue'
+import { starTide } from '../config/starTide'
+import { prefetchRoute, scheduleIdlePrefetch } from '../utils/routePrefetch'
 
 /** 分类只筛选真实注册工具，不生成尚未交付的入口。 */
 interface Category {
-  /** all 不限制类别，其他值与注册表一致。 */
-  value: 'all' | 'text' | 'image'
+  /** 独立日报可单独筛选，工具分类继续沿用原注册表。 */
+  value: 'all' | 'trend' | 'text' | 'image'
   /** 可见名称同时用于辅助阅读。 */
   label: string
 }
 const categories: readonly Category[] = [
   { value: 'all', label: '全部工具' },
+  { value: 'trend', label: '开源资讯' },
   { value: 'text', label: '文本处理' },
   { value: 'image', label: '图片处理' },
 ]
 const query = ref('')
 const category = ref<Category['value']>('all')
 const router = useRouter()
-const toolIcons = { Switch, Crop }
-// 搜索只匹配本地注册表，不上传关键词，也不依赖账号或后端。
-const visibleTools = computed(() => {
-  const needle = query.value.trim().toLocaleLowerCase()
-  return toolRegistry.filter(
+const toolIcons = { Switch, Crop, TrendCharts }
+// 星潮沿用独立路由，在首页与两个工具共用卡片和筛选。
+const galleryTools = [
+  {
+    ...starTide,
+    actionLabel: '阅读星潮',
+    code: starTide.name,
+    category: 'trend',
+    icon: 'TrendCharts',
+    accent: 'mist',
+    status: 'available',
+    plannedFeatures: [],
+  } as const,
+  ...toolRegistry.map((tool) => ({
+    ...tool,
+    actionLabel: tool.status === 'available' ? tool.actionLabel : '查看计划',
+  })),
+]
+// 首页只筛选本地入口，不上传关键词或请求日报。
+const needle = computed(() => query.value.trim().toLocaleLowerCase())
+function matchesSearch(fields: readonly string[]): boolean {
+  return fields.join(' ').toLocaleLowerCase().includes(needle.value)
+}
+const visibleTools = computed(() =>
+  galleryTools.filter(
     (tool) =>
       (category.value === 'all' || tool.category === category.value) &&
-      [tool.title, tool.subtitle, tool.tag, tool.description, ...tool.plannedFeatures]
-        .join(' ')
-        .toLocaleLowerCase()
-        .includes(needle),
-  )
-})
+      matchesSearch([
+        tool.title,
+        tool.subtitle,
+        tool.tag,
+        tool.description,
+        ...tool.plannedFeatures,
+      ]),
+  ),
+)
 function resetFilters(): void {
   query.value = ''
+  category.value = 'all'
+}
+/** 建议词跨分类可用；同时回到全部分类，避免先选分类再点建议词时出现空结果。 */
+function suggest(keyword: string): void {
+  query.value = keyword
   category.value = 'all'
 }
 /** 搜索即时筛选；按 Enter 也把键盘用户带到结果区。 */
 async function showResults(): Promise<void> {
   await router.push({ path: '/', hash: '#tools' })
 }
+// 首页首屏稳定后，在浏览器空闲时段温和预热星潮核心静态包（省流模式下自动跳过）。
+let cancelIdlePrefetch: (() => void) | undefined
+onMounted(() => {
+  cancelIdlePrefetch = scheduleIdlePrefetch(() => {
+    void prefetchRoute(starTide.route)
+  })
+})
+onBeforeUnmount(() => {
+  cancelIdlePrefetch?.()
+})
 </script>
 
 <template>
@@ -65,9 +106,10 @@ async function showResults(): Promise<void> {
         ></RouterLink>
       </form>
       <div class="popular-searches">
-        <span>试试搜索</span><button type="button" @click="query = '文本'">文本替换</button
-        ><button type="button" @click="query = '文件夹'">文件夹处理</button
-        ><button type="button" @click="query = '图片'">图片处理</button>
+        <span>试试搜索</span><button type="button" @click="suggest('日报')">开源日报</button
+        ><button type="button" @click="suggest('文本')">文本替换</button
+        ><button type="button" @click="suggest('文件夹')">文件夹处理</button
+        ><button type="button" @click="suggest('图片')">图片处理</button>
       </div>
       <RouterLink class="discover-link" :to="{ path: '/', hash: '#tools' }"
         >发现小工具<ElIcon><ArrowDown /></ElIcon
@@ -90,23 +132,29 @@ async function showResults(): Promise<void> {
         </div>
       </div>
       <p class="results-count" role="status">
-        {{ query.trim() ? `“${query.trim()}” · ` : '' }}{{ visibleTools.length }} 个工具 ·
-        实际开放状态见卡片
+        {{ query.trim() ? `“${query.trim()}” · ` : '' }}{{ visibleTools.length }} 个结果
       </p>
       <div v-if="visibleTools.length" class="tool-grid">
         <article v-for="tool in visibleTools" :key="tool.code" class="tool-card">
           <RouterLink
             :to="tool.route"
             class="artwork-link"
-            :aria-label="`${tool.status === 'available' ? '打开' : '了解'}${tool.title}`"
+            :aria-label="
+              tool.category === 'trend' ? tool.actionLabel : `${tool.actionLabel}（${tool.title}）`
+            "
+            @pointerenter="prefetchRoute(tool.route)"
+            @focus="prefetchRoute(tool.route)"
             ><ToolArtwork :kind="tool.category" /><span class="artwork-cta"
-              >{{ tool.status === 'available' ? '开始使用' : '查看计划'
-              }}<ElIcon><ArrowRight /></ElIcon></span
+              >{{ tool.actionLabel }}<ElIcon><ArrowRight /></ElIcon></span
           ></RouterLink>
           <div class="card-meta">
             <span class="tool-icon" :class="tool.accent"
               ><ElIcon><component :is="toolIcons[tool.icon]" /></ElIcon></span
-            ><RouterLink :to="tool.route" class="tool-title"
+            ><RouterLink
+              :to="tool.route"
+              class="tool-title"
+              @pointerenter="prefetchRoute(tool.route)"
+              @focus="prefetchRoute(tool.route)"
               ><h3>{{ tool.title }}</h3>
               <span>{{ tool.subtitle }}</span></RouterLink
             ><span class="tool-status" :class="{ available: tool.status === 'available' }">{{
@@ -116,7 +164,13 @@ async function showResults(): Promise<void> {
           <p class="tool-description">{{ tool.description }}</p>
           <div class="tool-tags">
             <span>{{ tool.tag }}</span
-            ><span>{{ tool.status === 'available' ? '本地运行 · 无需登录' : '尚未开放处理' }}</span>
+            ><span>{{
+              tool.category === 'trend'
+                ? '在线阅读 · 无需登录'
+                : tool.status === 'available'
+                  ? '本地运行 · 无需登录'
+                  : '尚未开放处理'
+            }}</span>
           </div>
         </article>
       </div>
@@ -126,14 +180,6 @@ async function showResults(): Promise<void> {
         <p>换个关键词，或看看全部工具。</p>
         <ElButton @click="resetFilters">查看全部工具</ElButton>
       </div>
-    </section>
-    <section id="about" class="about-section" aria-labelledby="about-title">
-      <p class="about-kicker">SMALL TOOLS. MORE POSSIBILITIES.</p>
-      <h2 id="about-title">把时间，留给你喜欢的事。</h2>
-      <p>聚妙屋是一份持续生长的日常工具集。<br />从一个小需求出发，认真做好每一次处理。</p>
-      <RouterLink to="/account" class="about-action"
-        >去我的个人空间<ElIcon><ArrowRight /></ElIcon></RouterLink
-      ><span class="about-signature" aria-hidden="true">a little more possibility.</span>
     </section>
   </div>
 </template>
@@ -210,17 +256,16 @@ h1 {
   place-items: center;
   width: 46px;
   height: 46px;
-  background: var(--ph-ink);
-  color: white;
+  background: var(--ph-brand);
+  color: var(--ph-on-brand);
   border-radius: 50%;
   font-size: 22px;
   transition: background 0.2s;
 }
 .search-action:hover,
-.search-action:focus-visible,
-.about-action:hover,
-.about-action:focus-visible {
-  background: var(--ph-accent-strong);
+.search-action:focus-visible {
+  background: var(--ph-cta-hover-bg);
+  color: #ffffff;
 }
 .popular-searches {
   display: flex;
@@ -233,7 +278,7 @@ h1 {
   color: var(--ph-muted);
 }
 .popular-searches button {
-  background: white;
+  background: var(--ph-elevated);
   border: 1px solid var(--ph-line);
   border-radius: 99px;
   padding: 8px 14px;
@@ -285,7 +330,7 @@ h2 {
 .categories button {
   min-height: 44px;
   padding: 10px 19px;
-  background: white;
+  background: var(--ph-surface);
   border: 1px solid transparent;
   border-radius: 99px;
   cursor: pointer;
@@ -308,6 +353,7 @@ h2 {
   overflow-wrap: anywhere;
 }
 .tool-grid {
+  --star-tide-cover: var(--ph-trend-cover);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 34px;
@@ -328,16 +374,18 @@ h2 {
   position: absolute;
   right: 20px;
   bottom: 20px;
+  z-index: 2;
   padding: 11px 17px;
   border-radius: 99px;
-  background: var(--ph-ink);
-  color: white;
+  background: var(--ph-brand);
+  color: var(--ph-on-brand);
   font-size: 12px;
   transition: background 0.2s;
 }
 .artwork-link:hover .artwork-cta,
 .artwork-link:focus-visible .artwork-cta {
-  background: var(--ph-accent-strong);
+  background: var(--ph-cta-hover-bg);
+  color: #ffffff;
 }
 .card-meta {
   display: flex;
@@ -359,6 +407,9 @@ h2 {
 }
 .peach {
   background: var(--ph-peach);
+}
+.mist {
+  background: var(--ph-trend-icon-bg);
 }
 .tool-title {
   display: flex;
@@ -424,46 +475,6 @@ h3 {
   color: var(--ph-muted);
   font-size: 14px;
 }
-.about-section {
-  text-align: center;
-  background: var(--ph-cream);
-  margin-top: 90px;
-  padding: 58px 24px 42px;
-  border-radius: 22px;
-}
-.about-kicker {
-  font-size: 10px;
-  letter-spacing: 2px;
-  margin: 0 0 22px;
-}
-.about-section h2 {
-  font-size: clamp(27px, 3vw, 40px);
-  letter-spacing: -1px;
-}
-.about-section > p:not(.about-kicker) {
-  color: var(--ph-muted);
-  line-height: 1.9;
-  font-size: 15px;
-  margin: 20px 0 22px;
-}
-.about-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 22px;
-  background: var(--ph-ink);
-  color: white;
-  border-radius: 99px;
-  font-size: 14px;
-  transition: background 0.2s;
-}
-.about-signature {
-  display: block;
-  font-family: Georgia, serif;
-  font-style: italic;
-  font-size: 22px;
-  margin-top: 34px;
-}
 @media (max-width: 760px) {
   .home-page {
     width: calc(100% - 40px);
@@ -492,9 +503,6 @@ h3 {
   .categories button {
     flex: 1;
     padding: 10px;
-  }
-  .about-section {
-    margin-top: 56px;
   }
   .tool-search {
     padding-left: 14px;

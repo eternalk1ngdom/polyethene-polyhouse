@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import { RouterLink, useRoute } from 'vue-router'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElIcon, ElPopover } from 'element-plus'
 import { ArrowDown, User } from '@element-plus/icons-vue'
 import BrandLogo from './BrandLogo.vue'
 import { toolRegistry } from '../config/toolRegistry'
+import { starTide } from '../config/starTide'
 import AuthDialog from './AuthDialog.vue'
 import DeregisterDialog from './DeregisterDialog.vue'
 import PasswordChangeDialog from './PasswordChangeDialog.vue'
+import ThemeSwitcher from './ThemeSwitcher.vue'
 import UserAvatar from './UserAvatar.vue'
 import UserPopoverCard from './UserPopoverCard.vue'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
 import { useUserStore } from '../stores/useUserStore'
+import { prefetchRoute } from '../utils/routePrefetch'
+import { isRouteProgressVisible } from '../utils/routeProgress'
 import { userDisplayName } from '../utils/userPresentation'
 
 // 点击与键盘都能打开；切页或会话变化时收起，避免旧资料留在小窗中。
@@ -19,6 +23,10 @@ const accountVisible = ref(false)
 const userStore = useUserStore()
 const accountUi = useAccountUiStore()
 const route = useRoute()
+// RouterLink 只在完全匹配时标记当前页；星潮详情是子路由，需要单独告诉读屏仍位于星潮。
+const inStarTide = computed(
+  () => route.path === starTide.route || route.path.startsWith(`${starTide.route}/`),
+)
 
 async function logout(): Promise<void> {
   if (await accountUi.logout()) accountVisible.value = false
@@ -47,66 +55,80 @@ watch(
       <nav class="primary-nav" aria-label="主导航">
         <RouterLink to="/" exact-active-class="is-active">首页</RouterLink>
         <RouterLink
+          :to="starTide.route"
+          active-class="is-active"
+          :aria-current="inStarTide ? 'page' : undefined"
+          @pointerenter="prefetchRoute(starTide.route)"
+          @focus="prefetchRoute(starTide.route)"
+        >
+          {{ starTide.title }}<span class="nav-description">{{ starTide.tag }}</span>
+        </RouterLink>
+        <RouterLink
           v-for="tool in toolRegistry"
           :key="tool.code"
           :to="tool.route"
           active-class="is-active"
+          @pointerenter="prefetchRoute(tool.route)"
+          @focus="prefetchRoute(tool.route)"
         >
           {{ tool.title }}<span class="nav-description">{{ tool.tag }}</span>
         </RouterLink>
       </nav>
-      <button
-        v-if="!userStore.isLoggedIn"
-        class="account-trigger login-trigger"
-        type="button"
-        :disabled="userStore.status === 'checking'"
-        :aria-busy="userStore.status === 'checking'"
-        @click="accountUi.openLogin"
-      >
-        <span class="account-avatar"
-          ><ElIcon><User /></ElIcon
-        ></span>
-        <span class="account-label">{{
-          userStore.status === 'checking' ? '正在恢复' : '登录'
-        }}</span>
-      </button>
-      <!-- 只有 /me 或登录响应确认的资料才显示为已登录，缓存用户资料不会进入此分支。 -->
-      <ElPopover
-        v-else
-        v-model:visible="accountVisible"
-        trigger="click"
-        width="min(288px, calc(100vw - 48px))"
-        placement="bottom-end"
-        :teleported="false"
-      >
-        <template #reference>
-          <button
-            class="account-trigger"
-            type="button"
-            aria-label="打开账号菜单"
-            :aria-expanded="accountVisible"
-          >
-            <UserAvatar
-              v-if="userStore.user"
-              :name="userDisplayName(userStore.user)"
-              :src="userStore.user.avatar"
-              :size="36"
-            />
-            <span class="account-label">{{
-              userStore.user?.nickname || userStore.user?.username
-            }}</span>
-            <ElIcon class="account-chevron"><ArrowDown /></ElIcon>
-          </button>
-        </template>
-        <UserPopoverCard
-          v-if="userStore.user"
-          :profile="userStore.user"
-          :busy="!!accountUi.pending"
-          :error="accountUi.actionError"
-          @navigate="accountVisible = false"
-          @logout="logout"
-        />
-      </ElPopover>
+      <div class="header-actions">
+        <ThemeSwitcher />
+        <button
+          v-if="!userStore.isLoggedIn"
+          class="account-trigger login-trigger"
+          type="button"
+          :disabled="userStore.status === 'checking'"
+          :aria-busy="userStore.status === 'checking'"
+          @click="accountUi.openLogin"
+        >
+          <span class="account-avatar"
+            ><ElIcon><User /></ElIcon
+          ></span>
+          <span class="account-label">{{
+            userStore.status === 'checking' ? '正在恢复' : '登录'
+          }}</span>
+        </button>
+        <!-- 只有 /me 或登录响应确认的资料才显示为已登录，缓存用户资料不会进入此分支。 -->
+        <ElPopover
+          v-else
+          v-model:visible="accountVisible"
+          trigger="click"
+          width="min(288px, calc(100vw - 48px))"
+          placement="bottom-end"
+          :teleported="false"
+        >
+          <template #reference>
+            <button
+              class="account-trigger"
+              type="button"
+              aria-label="打开账号菜单"
+              :aria-expanded="accountVisible"
+            >
+              <UserAvatar
+                v-if="userStore.user"
+                :name="userDisplayName(userStore.user)"
+                :src="userStore.user.avatar"
+                :size="36"
+              />
+              <span class="account-label">{{
+                userStore.user?.nickname || userStore.user?.username
+              }}</span>
+              <ElIcon class="account-chevron"><ArrowDown /></ElIcon>
+            </button>
+          </template>
+          <UserPopoverCard
+            v-if="userStore.user"
+            :profile="userStore.user"
+            :busy="!!accountUi.pending"
+            :error="accountUi.actionError"
+            @navigate="accountVisible = false"
+            @logout="logout"
+          />
+        </ElPopover>
+      </div>
     </div>
     <div
       v-if="userStore.sessionMessage || userStore.storageMessage"
@@ -138,16 +160,53 @@ watch(
     <AuthDialog v-model="accountUi.authVisible" />
     <DeregisterDialog />
     <PasswordChangeDialog v-model="accountUi.passwordVisible" />
+    <div v-if="isRouteProgressVisible" class="route-progress" aria-hidden="true"></div>
   </header>
 </template>
 
 <style scoped>
 .site-header {
+  position: relative;
   background: var(--ph-surface);
+}
+/* 仅慢网异步路由切换超过 120ms 时浮现 2px 极细提示线，不改变顶栏高度。 */
+.route-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--ph-line);
+}
+.route-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  background: var(--ph-accent);
+  animation: route-progress-slide 1.1s ease-in-out infinite;
+}
+@keyframes route-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(360%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .route-progress::after {
+    width: 100%;
+    animation: none;
+    opacity: 0.7;
+  }
 }
 .header-inner {
   width: min(1440px, calc(100% - 80px));
-  min-height: 96px;
+  /* 顶栏让出首屏高度给首页卡面，品牌与链接仍保持 44px 触控高度。 */
+  min-height: 80px;
   margin: auto;
   display: flex;
   align-items: center;
@@ -175,11 +234,17 @@ watch(
   font-weight: 550;
   white-space: nowrap;
   border-radius: 99px;
+  border: 1px solid transparent;
   transition: background 0.2s;
 }
+/* 悬停只给浅灰底；当前页再加原框与字重，和首页分类选中一致，二者不再混淆。 */
 .primary-nav a:hover,
 .primary-nav a.is-active {
   background: var(--ph-soft);
+}
+.primary-nav a.is-active {
+  border-color: var(--ph-line);
+  font-weight: 650;
 }
 .nav-description {
   margin-left: 7px;
@@ -187,11 +252,17 @@ watch(
   font-size: 12px;
   font-weight: 400;
 }
+.header-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
 .account-trigger {
   display: flex;
   align-items: center;
   gap: 9px;
-  margin-left: auto;
   min-height: 46px;
   cursor: pointer;
   border: 0;
@@ -212,12 +283,12 @@ watch(
   font-size: 13px;
 }
 .login-trigger {
-  background: var(--ph-ink);
-  color: white;
+  background: var(--ph-brand);
+  color: var(--ph-on-brand);
   padding: 8px 20px;
 }
 .login-trigger:hover:not(:disabled) {
-  background: #39384b;
+  background: var(--ph-brand-hover);
 }
 .account-avatar {
   display: none;
@@ -266,11 +337,11 @@ watch(
 @media (max-width: 640px) {
   .header-inner {
     width: calc(100% - 40px);
-    min-height: 82px;
+    min-height: 72px;
     gap: 12px;
     flex-wrap: wrap;
-    padding-top: 16px;
-    padding-bottom: 10px;
+    padding-top: 10px;
+    padding-bottom: 6px;
   }
   .primary-nav {
     order: 3;
@@ -297,6 +368,19 @@ watch(
     flex-wrap: wrap;
     gap: 8px;
     padding: 10px 20px;
+  }
+}
+/* 320px 超窄屏收紧左右留白与按钮内边距，确保品牌、主题切换与登录同排显示不折行。 */
+@media (max-width: 380px) {
+  .header-inner {
+    width: calc(100% - 28px);
+    gap: 8px;
+  }
+  .header-actions {
+    gap: 6px;
+  }
+  .login-trigger {
+    padding: 8px 12px;
   }
 }
 </style>

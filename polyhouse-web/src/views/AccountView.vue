@@ -11,12 +11,16 @@ import {
   Switch,
   Refresh,
   SwitchButton,
+  TrendCharts,
   User,
 } from '@element-plus/icons-vue'
+import ProfileCoverPicker from '../components/ProfileCoverPicker.vue'
+import type { CoverKey } from '../api/profileCovers'
 import UserAvatar from '../components/UserAvatar.vue'
 import AvatarUploadDialog from '../components/AvatarUploadDialog.vue'
 import ProfileSubmissionsPanel from '../components/ProfileSubmissionsPanel.vue'
 import UserGrowthPanel from '../components/UserGrowthPanel.vue'
+import { starTide } from '../config/starTide'
 import { toolRegistry } from '../config/toolRegistry'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
 import { useUserStore } from '../stores/useUserStore'
@@ -30,6 +34,8 @@ const accountUi = useAccountUiStore()
 const growth = useUserGrowthStore()
 const stats = computed(() => growth.summary ?? userStore.user)
 const refreshing = ref(false)
+const equippedCover = ref<CoverKey>('window')
+const localCoverImages = ref<{ desktop: string; mobile: string } | null>(null)
 const avatarVisible = ref(false)
 const avatarNotice = ref('')
 const route = useRoute()
@@ -54,14 +60,38 @@ watch(activeSection, (selected) => {
     })
   }
 })
-const toolIcons = { Switch, Crop }
+const toolIcons = { Switch, Crop, TrendCharts }
+/** 常用入口：星潮是独立阅读模块，放在首位并标“可阅读”，工具仍按注册表状态显示。 */
+const toolShortcuts = [
+  {
+    code: starTide.name,
+    route: starTide.route,
+    icon: 'TrendCharts',
+    title: starTide.title,
+    note: `${starTide.tag} · 可阅读`,
+  } as const,
+  ...toolRegistry.map((tool) => ({
+    code: tool.code,
+    route: tool.route,
+    icon: tool.icon,
+    title: tool.title,
+    note: `${tool.tag} · ${tool.status === 'planned' ? '开发中' : '可使用'}`,
+  })),
+]
 let refreshSequence = 0
 
 watch(
-  [() => userStore.token, () => userStore.user?.id, () => userStore.isLoggedIn],
+  [
+    () => userStore.token,
+    () => userStore.user?.id,
+    () => userStore.isLoggedIn,
+    () => userStore.requiresPasswordChange,
+  ],
   () => {
     refreshSequence++
     refreshing.value = false
+    equippedCover.value = 'window'
+    localCoverImages.value = null
     avatarVisible.value = false
     avatarNotice.value = ''
   },
@@ -114,10 +144,11 @@ onMounted(() => {
     >
     <template v-if="userStore.isLoggedIn && userStore.user">
       <section class="profile-hero" aria-labelledby="profile-name">
-        <div class="profile-cover">
-          <span>MY SPACE / 我的个人空间</span
-          ><span class="cover-word" aria-hidden="true">Hello, you.</span
-          ><span class="cover-stamp" aria-hidden="true">MAKE ROOM<br />FOR YOURSELF</span>
+        <div class="profile-cover" :data-cover="equippedCover" aria-hidden="true">
+          <picture v-if="localCoverImages" class="local-cover-image">
+            <source media="(max-width: 560px)" :srcset="localCoverImages.mobile" />
+            <img :src="localCoverImages.desktop" alt="" @error="localCoverImages = null" />
+          </picture>
         </div>
         <div class="profile-overview">
           <button
@@ -142,13 +173,41 @@ onMounted(() => {
             </h1>
             <p class="profile-account">@{{ userStore.user.username }}</p>
           </div>
-          <ElButton
-            class="refresh-button"
-            :loading="refreshing"
-            :disabled="!!accountUi.pending"
-            @click="refreshProfile()"
-            ><ElIcon><Refresh /></ElIcon>刷新资料</ElButton
-          >
+          <div class="profile-actions">
+            <ProfileCoverPicker
+              v-if="!userStore.requiresPasswordChange"
+              :key="userStore.token + ':' + userStore.user.id"
+              :account-id="userStore.user.id"
+              @applied="equippedCover = $event"
+              @local="localCoverImages = $event"
+            >
+              <template #avatar>
+                <UserAvatar
+                  :name="userDisplayName(userStore.user)"
+                  :src="userStore.user.avatar"
+                  :size="44"
+                />
+              </template>
+              <template #preview="{ cover }">
+                <div class="profile-cover cover-preview" :data-cover="cover">
+                  <div class="preview-avatar">
+                    <UserAvatar
+                      :name="userDisplayName(userStore.user)"
+                      :src="userStore.user.avatar"
+                      :size="44"
+                    />
+                  </div>
+                </div>
+              </template>
+            </ProfileCoverPicker>
+            <ElButton
+              class="refresh-button"
+              :loading="refreshing"
+              :disabled="!!accountUi.pending"
+              @click="refreshProfile()"
+              ><ElIcon><Refresh /></ElIcon>刷新资料</ElButton
+            >
+          </div>
         </div>
         <dl class="profile-stats">
           <div>
@@ -266,7 +325,7 @@ onMounted(() => {
             </div>
           </div>
           <RouterLink
-            v-for="tool in toolRegistry"
+            v-for="tool in toolShortcuts"
             :key="tool.code"
             :to="tool.route"
             class="tool-shortcut"
@@ -274,9 +333,7 @@ onMounted(() => {
               ><ElIcon><component :is="toolIcons[tool.icon]" /></ElIcon></span
             ><span class="shortcut-copy"
               ><strong>{{ tool.title }}</strong
-              ><small
-                >{{ tool.tag }} · {{ tool.status === 'planned' ? '开发中' : '可使用' }}</small
-              ></span
+              ><small>{{ tool.note }}</small></span
             ><ElIcon><ArrowRight /></ElIcon
           ></RouterLink>
           <p class="panel-note">云端词库模板与压缩预设尚未开放。</p>
@@ -394,41 +451,53 @@ onMounted(() => {
   border: 1px solid var(--ph-line);
   border-radius: 20px;
   overflow: hidden;
-  background: white;
+  background: var(--ph-elevated);
 }
 .profile-cover {
-  height: 180px;
-  background: var(--ph-lilac);
   position: relative;
-  overflow: hidden;
+  --cover-art: url('../assets/profile-window-panorama.webp');
+  height: 180px;
   padding: 25px 34px;
+  background: #f8dfc0 var(--cover-art) 92% center / cover no-repeat;
   color: var(--ph-ink);
-  font-size: 10px;
-  letter-spacing: 2px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
 }
-.cover-word {
-  position: absolute;
-  right: 13%;
-  bottom: -20px;
-  font-family: Georgia, serif;
-  font-style: italic;
-  font-weight: 500;
-  font-size: clamp(75px, 10vw, 140px);
-  letter-spacing: -6px;
-  color: #443259;
-  transform: rotate(-6deg);
+.local-cover-image,
+.local-cover-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
-.cover-stamp {
+.local-cover-image {
   position: absolute;
-  right: 30px;
-  top: 27px;
-  padding: 13px;
-  border: 1px solid #89729e;
-  font-size: 8px;
-  line-height: 1.6;
-  transform: rotate(8deg);
+  inset: 0;
+}
+.local-cover-image img {
+  object-fit: cover;
+}
+.cover-preview {
+  border-radius: 12px;
+}
+.preview-avatar {
+  position: absolute;
+  bottom: -14px;
+  left: 15px;
+  border: 3px solid var(--ph-elevated);
   border-radius: 50%;
+  background: var(--ph-elevated);
 }
+.profile-cover[data-cover='koi'],
+.profile-cover[data-cover='astrolabe'] {
+  background: var(--cover-art) 76% center / cover no-repeat #17192e;
+}
+.profile-cover[data-cover='koi'] {
+  --cover-art: url('../assets/profile-koi-panorama.webp');
+}
+.profile-cover[data-cover='astrolabe'] {
+  --cover-art: url('../assets/profile-astrolabe-panorama.webp');
+}
+
 .profile-overview {
   display: flex;
   gap: 24px;
@@ -468,7 +537,7 @@ onMounted(() => {
 }
 .avatar-edit:not(:disabled):hover .avatar-edit-label,
 .avatar-edit:not(:disabled):active .avatar-edit-label {
-  background: var(--ph-ink);
+  background: #0d0c22;
 }
 .identity-copy {
   min-width: 0;
@@ -503,10 +572,15 @@ h1 {
   color: var(--ph-muted);
   overflow-wrap: anywhere;
 }
-.refresh-button {
+.profile-actions {
+  display: flex;
+  gap: 8px;
   margin-left: auto;
   margin-top: 40px;
   flex-shrink: 0;
+}
+.profile-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 .refresh-button .el-icon,
 .management-row .el-icon {
@@ -533,6 +607,7 @@ h1 {
   margin: 0;
   font-size: 28px;
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .profile-nav {
@@ -581,7 +656,7 @@ h1 {
   padding: 30px;
   border: 1px solid var(--ph-line);
   border-radius: 18px;
-  background: white;
+  background: var(--ph-elevated);
 }
 .panel-title {
   display: flex;
@@ -753,19 +828,8 @@ h1 {
     height: 145px;
     padding: 20px;
   }
-  .cover-stamp {
-    right: 14px;
-    font-size: 7px;
-  }
-  .cover-word {
-    right: 12%;
-    font-size: clamp(48px, 14vw, 68px);
-    line-height: 1.05;
-    white-space: nowrap;
-    bottom: -8px;
-  }
   .profile-overview {
-    /* 固定头像列和资料列，刷新按钮独占下一行，避免中间宽度把昵称挤成竖排。 */
+    /* 固定头像列和资料列，两个资料按钮排在下一行，避免中间宽度把昵称挤成竖排。 */
     display: grid;
     grid-template-columns: 92px minmax(0, 1fr);
     padding: 0 20px;
@@ -781,7 +845,7 @@ h1 {
     display: table;
     margin: 7px 0 0;
   }
-  .refresh-button {
+  .profile-actions {
     grid-column: 2;
     justify-self: start;
     margin: 0;
@@ -814,6 +878,44 @@ h1 {
     display: flex;
     justify-content: center;
     margin: 22px 0 0;
+  }
+}
+@media (max-width: 560px) {
+  .profile-cover {
+    --cover-art: url('../assets/profile-window-closeup.webp');
+    background-position: 67% center;
+  }
+  .profile-cover[data-cover='koi'] {
+    --cover-art: url('../assets/profile-koi-closeup.webp');
+  }
+  .profile-cover[data-cover='astrolabe'] {
+    --cover-art: url('../assets/profile-astrolabe-closeup.webp');
+  }
+}
+@media (max-width: 480px) {
+  .profile-actions {
+    grid-column: 1 / -1;
+  }
+  .profile-nav {
+    /* 窄屏保持单行横向滚动，避免标签折两行导致激活底线悬浮在行间。 */
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .profile-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .profile-nav a {
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 420px) {
+  .profile-stats {
+    gap: 10px;
+  }
+  .profile-stats dd {
+    /* 极窄屏收敛三列大数字字号，避免 5～6 位含千分位数字在中间折断。 */
+    font-size: clamp(16px, 5vw, 20px);
   }
 }
 </style>

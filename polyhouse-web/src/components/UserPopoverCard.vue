@@ -172,11 +172,11 @@ dd {
   gap: 10px;
 }
 .profile-link:hover {
-  background: #fffcfd;
+  background: var(--ph-soft);
 }
 .action-error {
   font-size: 12px;
-  color: #a74738;
+  color: var(--el-color-danger);
   line-height: 1.8;
   padding: 0 14px;
 }

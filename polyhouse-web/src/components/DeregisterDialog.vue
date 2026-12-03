@@ -98,7 +98,7 @@ watch(
   overflow-y: auto;
   padding: 28px;
   border-radius: 18px;
-  background: #ffffff;
+  background: var(--ph-elevated);
 }
 .cancellation-host :deep(.el-dialog__title) {
   font-size: 21px;

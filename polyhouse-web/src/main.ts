@@ -1,12 +1,18 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import 'element-plus/dist/index.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
 
 import App from './App.vue'
 import router from './router'
 import { setUnauthorizedHandler, setPasswordChangeRequiredHandler } from './api'
+import { useThemeStore } from './stores/useThemeStore'
 import { useUserStore } from './stores/useUserStore'
 import { useUserGrowthStore } from './stores/useUserGrowthStore'
+import { preconnectApiOrigin } from './utils/routePrefetch'
+
+// 跨源生产部署（如 GitHub Pages 对接 Render）提前完成 API 域名 DNS/TCP/TLS 握手，不发业务请求。
+preconnectApiOrigin(import.meta.env?.VITE_API_BASE_URL)
 
 const app = createApp(App)
 
@@ -14,6 +20,7 @@ const pinia = createPinia()
 app.use(pinia)
 app.use(router)
 
+useThemeStore(pinia).init()
 const userStore = useUserStore(pinia)
 const growthStore = useUserGrowthStore(pinia)
 setUnauthorizedHandler(userStore.expireSession)

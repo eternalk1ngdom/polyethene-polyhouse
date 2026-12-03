@@ -45,17 +45,17 @@ const markUrl = `${import.meta.env.BASE_URL}polyhouse-mark.svg`
     font-size: 25px;
   }
 }
-/* 超窄屏压缩字标，保留与登录按钮同一行的空间。 */
-@media (max-width: 360px) {
+/* 超窄屏压缩字标，保留与主题切换、登录按钮同一行的空间。 */
+@media (max-width: 380px) {
   .brand-logo {
-    gap: 8px;
+    gap: 6px;
   }
   .brand-symbol {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
   }
   .brand-wordmark {
-    font-size: 23px;
+    font-size: 20px;
   }
 }
 </style>

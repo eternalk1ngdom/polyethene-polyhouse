@@ -1,0 +1,86 @@
+package com.polyethene.polyhouse.controller;
+
+import com.polyethene.polyhouse.common.annotation.SkipBearerAuth;
+import com.polyethene.polyhouse.common.result.Result;
+import com.polyethene.polyhouse.model.dto.TrendBriefingQueryDTO;
+import com.polyethene.polyhouse.model.dto.TrendPeriodsQueryDTO;
+import com.polyethene.polyhouse.model.dto.TrendReportQueryDTO;
+import com.polyethene.polyhouse.model.dto.TrendWindowQueryDTO;
+import com.polyethene.polyhouse.model.vo.TrendBriefingVO;
+import com.polyethene.polyhouse.model.vo.TrendPeriodsVO;
+import com.polyethene.polyhouse.model.vo.TrendReportVO;
+import com.polyethene.polyhouse.model.vo.TrendWindowStatsVO;
+import com.polyethene.polyhouse.service.TrendBriefingService;
+import com.polyethene.polyhouse.service.TrendReportService;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 匿名只读入口逐方法显式声明，未来管理接口不会因类级跳过鉴权被意外公开。
+ * 公开只读成功响应在服务查询成功后覆盖为合理的公共 Cache-Control；任何异常、404/400/429 及私密/管理接口仍由拦截器严守 no-store。
+ */
+@RestController
+@RequestMapping("/api/trend")
+public class TrendController {
+    private static final String PUBLIC_SHORT = CacheControl.maxAge(60, TimeUnit.SECONDS).cachePublic().getHeaderValue();
+    private static final String PUBLIC_HISTORY = CacheControl.maxAge(300, TimeUnit.SECONDS).cachePublic().getHeaderValue();
+
+    private final TrendReportService reports;
+    private final TrendBriefingService briefings;
+
+    /** 只访问查询服务，不注入采集和发布组件，确保阅读没有外部调用副作用。 */
+    public TrendController(TrendReportService reports, TrendBriefingService briefings) {
+        this.reports = reports;
+        this.briefings = briefings;
+    }
+
+    /** 只返回已发布日期，无报告时是空列表；日历日期及分页边界必须校验。 */
+    @SkipBearerAuth
+    @GetMapping("/periods")
+    public Result<TrendPeriodsVO> periods(@Valid @ModelAttribute TrendPeriodsQueryDTO request,
+                                          HttpServletResponse response) {
+        TrendPeriodsVO data = reports.periods(request);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, PUBLIC_SHORT);
+        return Result.success(data);
+    }
+
+    /** 未传期号读取最新日报（短缓存 60s），指定历史日期使用 300s 公共缓存；无已发布版本返回 404（no-store）。 */
+    @SkipBearerAuth
+    @GetMapping("/report")
+    public Result<TrendReportVO> report(@Valid @ModelAttribute TrendReportQueryDTO request,
+                                        HttpServletResponse response) {
+        TrendReportVO data = reports.report(request);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, request.periodKey() == null ? PUBLIC_SHORT : PUBLIC_HISTORY);
+        return Result.success(data);
+    }
+
+    /** 基于已入库的近 7 日已发布日报做确定性风向统计，零模型费用且绝不自动生成。 */
+    @SkipBearerAuth
+    @GetMapping("/window")
+    public Result<TrendWindowStatsVO> window(@Valid @ModelAttribute TrendWindowQueryDTO request,
+                                             HttpServletResponse response) {
+        TrendWindowStatsVO data = reports.window(request);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, request.periodKey() == null ? PUBLIC_SHORT : PUBLIC_HISTORY);
+        return Result.success(data);
+    }
+
+    /**
+     * 只读查询 7 日风口简报；当期未生成时返回 200 且 status=ABSENT，绝不触发模型调用。
+     * ABSENT 维持拦截器设置的 no-store 以保证发布台定时发布后的 8 秒自动复查不被浏览器缓存拦住；READY 覆盖为公共缓存。
+     */
+    @SkipBearerAuth
+    @GetMapping("/briefing")
+    public Result<TrendBriefingVO> briefing(@Valid @ModelAttribute TrendBriefingQueryDTO request,
+                                            HttpServletResponse response) {
+        TrendBriefingVO view = briefings.query(request);
+        if ("READY".equals(view.status())) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, request.periodKey() == null ? PUBLIC_SHORT : PUBLIC_HISTORY);
+        }
+        return Result.success(view);
+    }
+}

@@ -55,6 +55,7 @@ class ProductionConfig {
 
     @Bean
     FilterRegistrationBean<ApiRequestLimitFilter> productionApiLimit(ObjectMapper mapper, ApiLimitProperties settings) {
+        // 全站总闸兜底入口，并发严格守住 Render 512MB 与 TiDB 3 连接预算。
         var api = new ApiRequestBudget(settings.api(), System::nanoTime);
         return registerApiFilter(new ApiRequestLimitFilter(mapper, request -> api), "apiLimit", CORS_ORDER + 1);
     }
@@ -67,6 +68,7 @@ class ProductionConfig {
     @Bean
     FilterRegistrationBean<ApiRequestLimitFilter> productionSensitiveLimit(ObjectMapper mapper,
                                                                           ApiLimitProperties settings) {
+        // L1 登录防爆破与 L2 敏感写操作预算：与星潮管理/公开只读共享同一 ApiLimitProperties 配置源。
         var login = new ApiRequestBudget(settings.login(), System::nanoTime);
         var writes = new ApiRequestBudget(settings.sensitive(), System::nanoTime);
         // 先完成有界读取，慢速上传只占用入口额度，不独占登录或敏感写入的执行位置。
