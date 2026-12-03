@@ -179,6 +179,35 @@ class TrendInsightCodecTest {
         assertRejected(codec.envelope(unfinished.getBytes(StandardCharsets.UTF_8)).content(), "NO_COMPLETE_TEXT");
     }
 
+    @ParameterizedTest(name = "温和截断轻度超出条数的列表 {0}（{1} 条 -> 3 条）")
+    @CsvSource({
+            "highlights, 4",
+            "highlights, 6",
+            "documentedLimitations, 4",
+            "inferredRisks, 5"
+    })
+    void trimsModeratelyOversizedTextListsToThreeAndKeepsStrictCacheCheck(String field, int count) throws Exception {
+        var node = (com.fasterxml.jackson.databind.node.ObjectNode) TrendFixture.json().readTree(TrendAiFixture.content());
+        var list = node.putArray(field);
+        for (int i = 1; i <= count; i++) {
+            list.add("要点" + i);
+        }
+        var value = codec.insight(node.toString(), TrendAiFixture.SHA, "deepseek-flash", TrendAiFixture.NOW);
+        var actual = switch (field) {
+            case "highlights" -> value.highlights();
+            case "documentedLimitations" -> value.documentedLimitations();
+            case "inferredRisks" -> value.inferredRisks();
+            default -> throw new IllegalArgumentException(field);
+        };
+        assertThat(actual).containsExactly("要点1", "要点2", "要点3");
+        assertThat(codec.cached(codec.encode(value))).isEqualTo(value);
+
+        // 落库缓存已被规范化为最多 3 条；若持久化数据被篡改塞入 4 条，cached() 仍须严格拒绝。
+        var tampered = (com.fasterxml.jackson.databind.node.ObjectNode) TrendFixture.json().readTree(codec.encode(value));
+        tampered.putArray(field).add("要点1").add("要点2").add("要点3").add("要点4");
+        assertThatThrownBy(() -> codec.cached(tampered.toString())).isInstanceOf(BusinessException.class);
+    }
+
     @ParameterizedTest(name = "拒绝无效内容并报告诊断码 {1}")
     @MethodSource("rejectedInsightPayloads")
     void rejectsInvalidInsightPayloadsWithSafeReasons(String payload, String expectedReason) {
@@ -198,7 +227,10 @@ class TrendInsightCodecTest {
                 Arguments.of(content.replace("\"category\":", "\"description\":\"raw\",\"category\":"), "UNEXPECTED_FIELD_description"),
                 Arguments.of(content.replace("\"category\":", "\"description_zh\":\"译文\",\"category\":"), "UNEXPECTED_FIELD_description_zh"),
                 Arguments.of(content.replace("\"category\":", "\"secretArbitraryKey\":true,\"category\":"), "UNEXPECTED_FIELDS"),
-                Arguments.of(content.replace("[\"根据项目资料提取步骤\"]", "\"根据项目资料提取步骤\""), "INVALID_LIST_highlights"));
+                Arguments.of(content.replace("[\"根据项目资料提取步骤\"]", "\"根据项目资料提取步骤\""), "NON_ARRAY_highlights"),
+                Arguments.of(content.replace("[\"根据项目资料提取步骤\"]", "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\"]"), "TOO_MANY_highlights"),
+                Arguments.of(content.replace("[\"根据项目资料提取步骤\"]", "[\"a\",\"b\",\"c\",123]"), "TOO_MANY_highlights"),
+                Arguments.of(content.replace("[\"根据项目资料提取步骤\"]", "[\"a\",\"  \",\"c\",\"d\"]"), "INVALID_ITEM_highlights"));
     }
 
     @Test void validatesUsageBeforeContentAndRejectsMissingOrInconsistentUsage() {
@@ -215,8 +247,9 @@ class TrendInsightCodecTest {
         var project = TrendAiFixture.project(1, TrendAiFixture.SHA);
         assertThatThrownBy(() -> codec.prepare(new com.polyethene.polyhouse.model.entity.TrendCollection.Project(project.snapshot(), project.readmeVersion(), "x".repeat(5001)), "deepseek-flash"))
                 .isInstanceOf(BusinessException.class);
-        String tooMany = TrendAiFixture.content().replace("\"documentedLimitations\":[]", "\"documentedLimitations\":[\"a\",\"b\",\"c\",\"d\"]");
-        assertThatThrownBy(() -> codec.insight(tooMany, TrendAiFixture.SHA, "deepseek-flash", TrendAiFixture.NOW)).isInstanceOf(BusinessException.class);
+        String tooMany = TrendAiFixture.content().replace("\"documentedLimitations\":[]",
+                "\"documentedLimitations\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\"]");
+        assertRejected(tooMany, "TOO_MANY_documentedLimitations");
     }
 
     private void assertRejected(String content, String reason) {
