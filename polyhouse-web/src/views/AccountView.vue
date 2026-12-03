@@ -5,6 +5,8 @@ import { ElAlert, ElButton, ElIcon } from 'element-plus'
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
+  CopyDocument,
   Crop,
   Document,
   Lock,
@@ -38,6 +40,9 @@ const equippedCover = ref<CoverKey>('window')
 const localCoverImages = ref<{ desktop: string; mobile: string } | null>(null)
 const avatarVisible = ref(false)
 const avatarNotice = ref('')
+const usernameCopied = ref(false)
+const copyFallbackMessage = ref('')
+let copyTimer: ReturnType<typeof setTimeout> | undefined
 const route = useRoute()
 const router = useRouter()
 const sectionContainer = ref<HTMLElement>()
@@ -94,6 +99,9 @@ watch(
     localCoverImages.value = null
     avatarVisible.value = false
     avatarNotice.value = ''
+    usernameCopied.value = false
+    copyFallbackMessage.value = ''
+    clearTimeout(copyTimer)
   },
   { flush: 'sync' },
 )
@@ -108,7 +116,26 @@ watch(
 )
 onBeforeUnmount(() => {
   refreshSequence++
+  clearTimeout(copyTimer)
 })
+
+async function copyUsername(): Promise<void> {
+  const account = userStore.user?.username
+  if (!account) return
+  copyFallbackMessage.value = ''
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
+    await navigator.clipboard.writeText(account)
+    usernameCopied.value = true
+    clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
+      usernameCopied.value = false
+    }, 2000)
+  } catch {
+    usernameCopied.value = false
+    copyFallbackMessage.value = '浏览器暂不支持自动复制，请手动选中上方账号复制'
+  }
+}
 
 function openAvatar(): void {
   avatarVisible.value = true
@@ -171,7 +198,20 @@ onMounted(() => {
               {{ userDisplayName(userStore.user)
               }}<span class="role-badge">{{ userRoleLabel(userStore.user.role) }}</span>
             </h1>
-            <p class="profile-account">@{{ userStore.user.username }}</p>
+            <p class="profile-account">
+              <span>@{{ userStore.user.username }}</span>
+              <ElButton
+                class="copy-account-button"
+                size="small"
+                :aria-label="usernameCopied ? '已复制登录账号' : '复制登录账号'"
+                @click="copyUsername"
+                ><ElIcon><Check v-if="usernameCopied" /><CopyDocument v-else /></ElIcon
+                >{{ usernameCopied ? '已复制' : '复制账号' }}</ElButton
+              >
+            </p>
+            <p v-if="copyFallbackMessage" class="copy-fallback" role="status">
+              {{ copyFallbackMessage }}
+            </p>
           </div>
           <div class="profile-actions">
             <ProfileCoverPicker
@@ -296,7 +336,17 @@ onMounted(() => {
             </div>
             <div>
               <dt>登录账号</dt>
-              <dd>{{ userStore.user.username }}</dd>
+              <dd class="account-value-row">
+                <span>{{ userStore.user.username }}</span>
+                <ElButton
+                  class="copy-account-button"
+                  size="small"
+                  :aria-label="usernameCopied ? '已复制登录账号' : '复制登录账号'"
+                  @click="copyUsername"
+                  ><ElIcon><Check v-if="usernameCopied" /><CopyDocument v-else /></ElIcon
+                  >{{ usernameCopied ? '已复制' : '复制' }}</ElButton
+                >
+              </dd>
             </div>
             <div>
               <dt>用户编号</dt>
@@ -567,10 +617,33 @@ h1 {
   vertical-align: middle;
 }
 .profile-account {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 6px 0 0;
   font-size: 13px;
   color: var(--ph-muted);
   overflow-wrap: anywhere;
+}
+.account-value-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.copy-account-button {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.copy-account-button .el-icon {
+  margin-right: 4px;
+}
+.copy-fallback {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ph-muted);
 }
 .profile-actions {
   display: flex;

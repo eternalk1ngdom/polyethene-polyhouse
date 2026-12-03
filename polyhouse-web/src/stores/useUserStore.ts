@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError } from '../api/index'
 import { deleteLocalCover } from '../utils/localProfileCover'
+import { clearRememberedUsername, syncRememberedUsername } from '../utils/rememberedAccount'
 import {
   AuthCommandError,
   deregister as deregisterAccount,
@@ -203,6 +204,8 @@ export const useUserStore = defineStore('user', () => {
         status.value = 'authenticated'
         sessionMessage.value = ''
         cacheProfile()
+        // 账号改名审核通过后，经 /api/auth/me 自动把新账号同步到本地“记住上次登录账号”。
+        syncRememberedUsername(profile.username)
       } catch (error: unknown) {
         if (
           revision !== submittedRevision ||
@@ -280,9 +283,12 @@ export const useUserStore = defineStore('user', () => {
     }
     // 请求等待期间若已登录另一账号或取得新 Token，旧响应不能清掉新会话。
     if (token.value === submittedToken && revision === submittedRevision) clearSession()
-    if (cancelAccount && submittedUserId) {
-      // 账号已由服务端注销。浏览器拒绝访问存储时，仍维持注销成功结果。
-      void deleteLocalCover(submittedUserId).catch(() => undefined)
+    if (cancelAccount) {
+      // 注销账号后立即清除本地记住的失效账号名；本地卡面同样静默清理。
+      clearRememberedUsername()
+      if (submittedUserId) {
+        void deleteLocalCover(submittedUserId).catch(() => undefined)
+      }
     }
   }
 

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   ElAlert,
   ElButton,
+  ElCheckbox,
   ElDialog,
   ElForm,
   ElFormItem,
@@ -16,6 +17,13 @@ import { ApiError } from '../api'
 import { usesExternalLoginApi, waitForLoginService } from '../api/loginReadiness'
 import { useUserStore } from '../stores/useUserStore'
 import { passwordError, usernameError } from '../utils/authValidation'
+import {
+  clearRememberedUsername,
+  isRememberAccountEnabled,
+  readRememberedUsername,
+  saveRememberedUsername,
+  setRememberAccountPreference,
+} from '../utils/rememberedAccount'
 
 /** 弹窗仅接收显示状态，不接收或向父组件传递密码。 */
 interface Props {
@@ -46,6 +54,8 @@ let activeProbe: AbortController | undefined
 const errorMessage = ref('')
 const formRef = ref<FormInstance>()
 const usernameInput = ref<InputInstance>()
+const passwordInput = ref<InputInstance>()
+const rememberAccount = ref(isRememberAccountEnabled())
 const form = reactive<AuthFormValues>({
   username: '',
   password: '',
@@ -68,6 +78,21 @@ const rules = computed<FormRules<AuthFormValues>>(() => ({
 
 function clearPasswords(): void {
   form.password = ''
+}
+
+function onRememberChange(checked: string | number | boolean): void {
+  const enabled = Boolean(checked)
+  rememberAccount.value = enabled
+  setRememberAccountPreference(enabled)
+}
+
+function focusInitialField(): void {
+  // 自动填充上次登录账号后直接聚焦密码框，减少一次点击或 Tab 切换。
+  if (form.username) {
+    passwordInput.value?.focus()
+  } else {
+    usernameInput.value?.focus()
+  }
 }
 
 function closeDialog(): void {
@@ -93,6 +118,11 @@ async function submit(): Promise<void> {
       waitingForService.value = false
     }
     if (await userStore.login({ username: form.username, password: form.password })) {
+      if (rememberAccount.value) {
+        saveRememberedUsername(userStore.user?.username ?? form.username)
+      } else {
+        clearRememberedUsername()
+      }
       emit('update:modelValue', false)
     } else {
       errorMessage.value = '登录状态已变化，请重新操作'
@@ -115,7 +145,10 @@ watch(
     clearPasswords()
     errorMessage.value = ''
     formRef.value?.clearValidate()
-    if (!open) {
+    if (open) {
+      rememberAccount.value = isRememberAccountEnabled()
+      form.username = rememberAccount.value ? readRememberedUsername() : ''
+    } else {
       activeProbe?.abort()
       form.username = ''
     }
@@ -149,7 +182,7 @@ onBeforeUnmount(() => activeProbe?.abort())
       :close-on-press-escape="canClose"
       :show-close="canClose"
       :before-close="closeDialog"
-      @opened="usernameInput?.focus()"
+      @opened="focusInitialField"
       @update:model-value="emit('update:modelValue', $event)"
     >
       <div class="auth-content">
@@ -191,6 +224,7 @@ onBeforeUnmount(() => activeProbe?.abort())
           /></ElFormItem>
           <ElFormItem label="密码" prop="password"
             ><ElInput
+              ref="passwordInput"
               v-model="form.password"
               name="password"
               type="password"
@@ -199,6 +233,15 @@ onBeforeUnmount(() => activeProbe?.abort())
               :maxlength="72"
               show-password
           /></ElFormItem>
+          <div class="remember-row">
+            <ElCheckbox
+              :model-value="rememberAccount"
+              :disabled="submitting"
+              @change="onRememberChange"
+              >记住上次登录账号</ElCheckbox
+            >
+            <span class="remember-hint">仅保存账号名，绝不保存密码</span>
+          </div>
           <ElButton class="submit-button" type="primary" native-type="submit" :loading="submitting"
             >登录，回到小屋</ElButton
           >
@@ -256,6 +299,18 @@ onBeforeUnmount(() => activeProbe?.abort())
 }
 .form-notice {
   margin-bottom: 20px;
+}
+.remember-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: -4px 0 14px;
+}
+.remember-hint {
+  font-size: 11px;
+  color: var(--ph-muted);
 }
 .submit-button {
   width: 100%;

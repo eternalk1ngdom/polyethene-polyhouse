@@ -18,10 +18,12 @@ async function moduleUrl(path, replacements = {}) {
 
 const apiUrl = await moduleUrl('../../src/api/index.ts')
 const authUrl = await moduleUrl('../../src/api/auth.ts', { './index': apiUrl })
+const rememberedUrl = await moduleUrl('../../src/utils/rememberedAccount.ts')
 const storeUrl = await moduleUrl('../../src/stores/useUserStore.ts', {
   '../api/auth': authUrl,
   '../api/index': apiUrl,
   '../utils/localProfileCover': await moduleUrl('../../src/utils/localProfileCover.ts'),
+  '../utils/rememberedAccount': rememberedUrl,
 })
 const { useUserStore } = await import(storeUrl)
 const { useAccountUiStore } = await import(

@@ -13,12 +13,13 @@
 | POST `/api/auth/avatar/submissions` | 本人完整会话；JSON 的 avatarBase64 与小写 UUID requestId；标准 Base64 最长 60,000 字符，只接受 160×160、20 KiB 以内的静态 WebP |
 | 原 POST `/api/auth/avatar` | 新后端明确关闭，合法完整身份请求返回 409；不调用上传或发布服务 |
 | POST `/api/auth/nickname/submissions` | 本人完整会话；requestId/nickname；昵称 1～32 字符，不含控制/格式/换行字符，按纯文本显示 |
-| GET `/api/auth/profile-submissions` | 本人最近十条记录与两种当日额度，不接受他人用户编号 |
+| POST `/api/auth/username/submissions` | 非 OWNER 完整会话；requestId/username/currentPassword；格式 `^[a-z0-9_]{4,32}$` 自动转小写，禁 `ph[0-9]{6,18}` 保留号段；核验当前密码并受敏感写限流保护；预检全表（含软注销）及他人有效 PENDING 抢注，批准事务锁下复核并由 `uk_username` 兜底转 409；通过后进入 30 天冷却、保持当前会话不变且不误伤待审头像/昵称 |
+| GET `/api/auth/profile-submissions` | 本人最近十条记录、三类当日额度及改名 30 天冷却截止时间，不接受他人用户编号 |
 | GET `/api/profile-submissions/{id}/image` | 仅有效待审图的本人/OWNER；返回 WebP 字节，no-store、nosniff；终态、过期和账号安全版本不符均不提供图片 |
 | GET `/api/manage/profile-reviews` | 仅 OWNER；page/pageSize（默认 20、最多 50）/kind；仅有效待审申请及同条件计数 |
 | POST `/api/manage/profile-reviews/{id}/decision` | 仅 OWNER；expectedVersion/approve/reason；批准或驳回精确版本，不能替换申请内容 |
-| GET `/api/manage/profile-published` | 仅 OWNER；page/pageSize/kind/unverifiedOnly；清点历史与已发布内容，不返回完整用户实体 |
-| POST `/api/manage/accounts/{id}/profile/takedown` | 仅 OWNER；kind/expectedVersion/expectedValue/action/reason；action 为 KEEP 确认保留历史，或 TAKEDOWN 下架 |
+| GET `/api/manage/profile-published` | 仅 OWNER；page/pageSize/kind（仅 AVATAR/NICKNAME，拒绝 USERNAME）/unverifiedOnly；清点历史与已发布内容，不返回完整用户实体 |
+| POST `/api/manage/accounts/{id}/profile/takedown` | 仅 OWNER；kind（仅 AVATAR/NICKNAME，拒绝 USERNAME）/expectedVersion/expectedValue/action/reason；action 为 KEEP 确认保留历史，或 TAKEDOWN 下架 |
 
 除图片外均为 `Result<VO>`；正常私有 JSON 和图片均 no-store。编号/版本以字符串返回，待审 Base64、磁盘路径和内容指纹不进入 VO。路径 DTO 转换器防止同名查询 id 覆盖 URI。400 输入不符，401 会话失效，403 角色/首次改密受限，404 资源不可用，409 版本/状态/意图冲突，429 当日次数用完，503 存储暂不可用。
 

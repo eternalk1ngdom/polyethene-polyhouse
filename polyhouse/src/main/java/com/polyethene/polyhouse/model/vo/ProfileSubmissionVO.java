@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
  * @param status 申请状态
  * @param version 精确审核版本
  * @param requestId 提交防重编号
- * @param proposedValue 昵称申请纯文本，头像固定 null
+ * @param proposedValue 昵称或登录账号申请纯文本，头像固定 null
  * @param reason 驳回/失效等必要说明
  * @param createdAt 提交时间（上海）
  * @param expiresAt 待审有效期
