@@ -13,6 +13,7 @@ import com.polyethene.polyhouse.model.dto.RegisterDTO;
 import com.polyethene.polyhouse.model.entity.User;
 import com.polyethene.polyhouse.model.vo.LoginVO;
 import com.polyethene.polyhouse.service.AuthRedisStore;
+import com.polyethene.polyhouse.service.ProfileCoverService;
 import com.polyethene.polyhouse.service.UserGrowthService;
 import com.polyethene.polyhouse.utils.JwtUtils;
 import com.polyethene.polyhouse.utils.PasswordUtils;
@@ -205,6 +206,25 @@ class AuthServiceImplTest {
                 new ObjectMapper().findAndRegisterModules().writeValueAsString(result)).get("accessToken").asText())
                 .isEqualTo(result.accessToken());
         verify(sessions).saveSession(any(), eq(Duration.ofDays(7)));
+    }
+
+    @Test
+    void shouldAttachEquippedCoverHintOnLoginWhenCoverServiceIsPresent() {
+        ProfileCoverService coverService = org.mockito.Mockito.mock(ProfileCoverService.class);
+        AuthServiceImpl serviceWithCover = new AuthServiceImpl(mapper, sessions, properties,
+                validatorFactory.getValidator(), growth, Clock.fixed(NOW, ZoneOffset.UTC), coverService);
+        when(mapper.selectOne(any())).thenReturn(activeUser());
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        when(growth.rewardDailyLogin(42L)).thenReturn(activeUser());
+        when(coverService.attachEquippedCoverHint(any())).thenAnswer(inv -> {
+            com.polyethene.polyhouse.model.vo.UserProfileVO base = inv.getArgument(0);
+            return base.withEquippedCover("astrolabe");
+        });
+
+        LoginVO result = serviceWithCover.login(new LoginDTO("alice", PASSWORD, "PC"), null);
+
+        assertThat(result.user().equippedCover()).isEqualTo("astrolabe");
+        verify(coverService).attachEquippedCoverHint(any());
     }
 
     @Test

@@ -21,6 +21,7 @@ import {
   saveLocalCover,
   type LocalProfileCover,
 } from '../utils/localProfileCover'
+import { writeLocalCoverHint, writeOfficialCoverHint } from '../utils/profileCoverHint'
 
 interface Props {
   accountId: string
@@ -100,6 +101,10 @@ function clearImageUrls() {
   imageUrls = null
 }
 
+function hasServerEquippedHint() {
+  return user.user?.equippedCover !== undefined
+}
+
 async function loadLocal() {
   const request = ++localSequence
   try {
@@ -107,7 +112,9 @@ async function loadLocal() {
     if (!isCurrentAccount() || request !== localSequence) return
     clearImageUrls()
     localCover.value = saved
-    if (saved?.enabled)
+    const enabled = saved?.enabled === true
+    writeLocalCoverHint(accountId, enabled)
+    if (enabled && saved)
       imageUrls = {
         desktop: URL.createObjectURL(saved.desktop),
         mobile: URL.createObjectURL(saved.mobile),
@@ -127,7 +134,7 @@ async function loadLocal() {
 }
 
 function refreshOnFocus() {
-  if (!confirm.value) void load()
+  if (!confirm.value && (!hasServerEquippedHint() || visible.value)) void load()
   void loadLocal()
 }
 onMounted(() => {
@@ -196,6 +203,8 @@ async function changeLocal(action: 'toggle' | 'delete') {
 function accept(data: CoverCatalog) {
   if (data.userId !== user.user?.id) throw new Error('卡面与当前账号不匹配')
   catalog.value = data
+  writeOfficialCoverHint(data.userId, data.equipped)
+  user.applyEquippedCover?.(accountToken, data.userId, data.equipped)
   emit('applied', data.equipped)
   ready.value = true
 }
@@ -238,7 +247,8 @@ watch(
   (next) => {
     if (!lastEligibility) {
       lastEligibility = next
-      void load()
+      // 新后端已在登录和 /api/auth/me 无锁捎带 equippedCover；弹窗未打开时跳过首入目录请求，避免与 /me、/growth 抢用户行锁。
+      if (!hasServerEquippedHint() || visible.value) void load()
       return
     }
     // 成长商店刷新或失败期间会短暂清空 summary；若角色与用户等级未变，不把临时空值当作资格变更重查目录。
@@ -252,13 +262,19 @@ watch(
     }
     if (sameEligibility(next, lastEligibility)) return
     lastEligibility = next
-    void load()
+    if (!hasServerEquippedHint() || visible.value) {
+      void load()
+    } else {
+      // 弹窗关闭状态下资格变化仅作废旧目录快照，待下次打开弹窗再发权威目录请求。
+      catalog.value = undefined
+      ready.value = false
+    }
   },
   { immediate: true },
 )
 function open() {
   visible.value = true
-  picked.value = catalog.value?.equipped ?? 'window'
+  picked.value = catalog.value?.equipped ?? user.user?.equippedCover ?? 'window'
   void load(true)
   void loadLocal()
 }

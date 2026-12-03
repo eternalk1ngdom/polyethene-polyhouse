@@ -1,4 +1,5 @@
 import { ApiError, apiRequest, isRecord } from './index'
+import type { CoverKey } from './profileCovers'
 
 /** 服务端脱敏资料；ID、经验、硬币按字符串传递，避免 JavaScript 整数精度丢失。 */
 export interface UserProfile {
@@ -20,6 +21,8 @@ export interface UserProfile {
   level: number
   /** 硬币余额保持十进制字符串。 */
   coins: string
+  /** 服务端无锁捎带的当前生效官方卡面提示（可选，兼容旧后端不返回该字段）。 */
+  equippedCover?: CoverKey
 }
 
 /** 登录只接收账号与原始密码，不做裁剪或归一化。 */
@@ -98,7 +101,13 @@ export function decodeUserProfile(value: unknown): UserProfile {
   ) {
     throw new ApiError('用户资料格式不完整，请稍后重试', 502)
   }
-  return {
+  const equippedCover: CoverKey | undefined =
+    value.equippedCover === 'window' ||
+    value.equippedCover === 'astrolabe' ||
+    value.equippedCover === 'koi'
+      ? value.equippedCover
+      : undefined
+  const profile: UserProfile = {
     id: value.id,
     username: value.username,
     nickname: value.nickname,
@@ -109,6 +118,10 @@ export function decodeUserProfile(value: unknown): UserProfile {
     level: value.level,
     coins: value.coins,
   }
+  if (equippedCover !== undefined) {
+    profile.equippedCover = equippedCover
+  }
+  return profile
 }
 
 function decodeLogin(value: unknown): LoginResponse {

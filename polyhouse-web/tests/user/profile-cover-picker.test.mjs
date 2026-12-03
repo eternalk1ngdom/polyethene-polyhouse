@@ -50,6 +50,10 @@ const fixturesUrl = codeUrl(`
   export const enableLocalCover = async () => {}
   export const deleteLocalCover = async () => {}
   export const localCoverChannel = 'polyhouse-local-cover'
+  export const hintWrites = []
+  export const writeOfficialCoverHint = (id, key) => hintWrites.push(['official', id, key])
+  export const writeLocalCoverHint = (id, enabled) => hintWrites.push(['local', id, enabled])
+  export const clearHintWrites = () => { hintWrites.length = 0 }
   let userStore
   let growthStore
   export const installStores = (u, g) => { userStore = u; growthStore = g }
@@ -79,9 +83,11 @@ const { default: component } = await import(
     '../stores/useUserGrowthStore': fixturesUrl,
     './LocalCoverEditor.vue': fixturesUrl,
     '../utils/localProfileCover': fixturesUrl,
+    '../utils/profileCoverHint': fixturesUrl,
   })
 )
-const { handlers, installStores, listeners, resetFixtures } = await import(fixturesUrl)
+const { clearHintWrites, handlers, hintWrites, installStores, listeners, resetFixtures } =
+  await import(fixturesUrl)
 
 const renderer = createRenderer({
   createElement: () => ({}),
@@ -316,4 +322,43 @@ test('强制权威重读始终发起新请求且忽略迟到旧结果，购买�
     assert.equal(f.user.user.coins, '10')
     assert.match(f.exposed.error.value, /请核对最新卡面和余额后再操作/)
   })
+})
+
+test('新后端捎带 equippedCover 时首入与回焦免发目录请求，打开弹窗才发权威目录并同步提示', async (t) => {
+  t.after(() => {
+    resetFixtures()
+    clearHintWrites()
+  })
+  let reads = 0
+  handlers.readCovers = async () => {
+    reads += 1
+    return sampleCatalog({ equipped: 'koi' })
+  }
+  const appliedToStore = []
+  const f = mountPicker({
+    user: {
+      user: { id: 'u-1', role: 'USER', level: 3, coins: '20', equippedCover: 'astrolabe' },
+      applyEquippedCover(_tok, id, key) {
+        appliedToStore.push([id, key])
+        this.user = { ...this.user, equippedCover: key }
+      },
+    },
+  })
+  t.after(f.unmount)
+  await flushMicrotasks()
+
+  // 首入挂载与未开弹窗的窗口回焦均不打 /api/profile/covers，避免与 /me、/growth 抢 TiDB 行锁。
+  assert.equal(reads, 0)
+  listeners.get('focus')?.()
+  await flushMicrotasks()
+  assert.equal(reads, 0)
+
+  // 点击“更换卡面”打开弹窗：初始即选中当前 equippedCover（不闪 window），并拉取权威目录。
+  f.exposed.open()
+  assert.equal(f.exposed.picked.value, 'astrolabe')
+  await flushMicrotasks()
+  assert.equal(reads, 1)
+  assert.equal(f.exposed.picked.value, 'koi')
+  assert.deepEqual(appliedToStore, [['u-1', 'koi']])
+  assert.ok(hintWrites.some(([kind, id, value]) => kind === 'official' && id === 'u-1' && value === 'koi'))
 })

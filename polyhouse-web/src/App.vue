@@ -1,7 +1,28 @@
 <script setup lang="ts">
+import { watch } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
 import TopNavBar from './components/TopNavBar.vue'
 import BrandLogo from './components/BrandLogo.vue'
+import { useUserStore } from './stores/useUserStore'
+import { readCoverHint } from './utils/profileCoverHint'
+import { preloadOfficialCover } from './utils/profileCoverAssets'
+
+const userStore = useUserStore()
+
+// 登录或 /api/auth/me 捎带官方卡面后，按当前视口断点静默预热解码，进入个人空间时直接命中缓存秒出。
+watch(
+  [
+    () => userStore.user?.id,
+    () => userStore.user?.equippedCover,
+    () => userStore.requiresPasswordChange,
+  ],
+  ([userId, equippedCover, requiresPasswordChange]) => {
+    if (!userId || !equippedCover || requiresPasswordChange) return
+    if (readCoverHint(userId)?.localCoverEnabled === true) return
+    void preloadOfficialCover(equippedCover)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
@@ -57,6 +78,13 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-trend-icon-bg: #deebf2;
   --ph-lilac-cover: #e7e1f7;
   --ph-peach-cover: #f5dfce;
+  --ph-cover-placeholder-base: linear-gradient(118deg, #f3f1ee 0%, #ebe9f2 52%, #f5efe9 100%);
+  --ph-cover-placeholder-shimmer: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.52) 50%,
+    transparent 80%
+  );
   --ph-cta-hover-bg: #b52b62;
   --ph-art-filter: none;
   --ph-trend-art-filter: none;
@@ -185,6 +213,13 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-trend-icon-bg: #1d3044;
   --ph-lilac-cover: linear-gradient(160deg, #211d36 0%, #161529 100%);
   --ph-peach-cover: linear-gradient(160deg, #1b2338 0%, #141a2b 100%);
+  --ph-cover-placeholder-base: linear-gradient(118deg, #1d2130 0%, #242a3d 52%, #1f2435 100%);
+  --ph-cover-placeholder-shimmer: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.06) 50%,
+    transparent 80%
+  );
   --ph-cta-hover-bg: #d85a8f;
   --ph-art-filter: brightness(0.92) drop-shadow(0 10px 14px rgba(10, 8, 22, 0.4));
   --ph-trend-art-filter: brightness(0.86) saturate(0.86) contrast(1.04);

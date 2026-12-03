@@ -16,11 +16,13 @@ import com.polyethene.polyhouse.model.vo.UserProfileVO;
 import com.polyethene.polyhouse.model.vo.UserGrowthVO;
 import com.polyethene.polyhouse.service.AuthRedisStore;
 import com.polyethene.polyhouse.service.AuthService;
+import com.polyethene.polyhouse.service.ProfileCoverService;
 import com.polyethene.polyhouse.service.UserGrowthService;
 import com.polyethene.polyhouse.utils.JwtUtils;
 import com.polyethene.polyhouse.utils.PasswordUtils;
 import io.jsonwebtoken.JwtException;
 import jakarta.validation.Validator;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
@@ -55,23 +57,31 @@ public class AuthServiceImpl implements AuthService {
     private final Validator validator;
     private final Clock clock;
     private final UserGrowthService growth;
+    private final ProfileCoverService covers;
 
     /** 注入有状态依赖，真实运行使用 UTC 时钟，数据库审计时间显式转换到既有上海时区约定。 */
     @Autowired
     public AuthServiceImpl(UserMapper mapper, AuthRedisStore sessions, JwtProperties jwt, Validator validator,
-                           UserGrowthService growth) {
-        this(mapper, sessions, jwt, validator, growth, Clock.systemUTC());
+                           UserGrowthService growth, ObjectProvider<ProfileCoverService> covers) {
+        this(mapper, sessions, jwt, validator, growth, Clock.systemUTC(), covers.getIfAvailable());
     }
 
     /** 包内构造入口允许测试提供固定时钟，不修改系统时间或在工具类中缓存时间。 */
     AuthServiceImpl(UserMapper mapper, AuthRedisStore sessions, JwtProperties jwt, Validator validator,
                     UserGrowthService growth, Clock clock) {
+        this(mapper, sessions, jwt, validator, growth, clock, null);
+    }
+
+    /** 包内构造入口支持注入只读卡面服务，验证登录响应捎带 equippedCover 的行为。 */
+    AuthServiceImpl(UserMapper mapper, AuthRedisStore sessions, JwtProperties jwt, Validator validator,
+                    UserGrowthService growth, Clock clock, ProfileCoverService covers) {
         this.mapper = mapper;
         this.sessions = sessions;
         this.jwt = jwt;
         this.validator = validator;
         this.clock = clock;
         this.growth = growth;
+        this.covers = covers;
     }
 
     /** 仅供内部历史夹具/兼容调用；公共注册已关闭，网页开户必须经过独立屋主授权服务。 */
@@ -155,7 +165,11 @@ public class AuthServiceImpl implements AuthService {
                 jwt.tokenTtl(), rewarded.getCredentialVersion());
         JwtUtils.TokenClaims claims = JwtUtils.parseAndValidate(token, key, now);
         sessions.saveSession(claims, Duration.between(clock.instant(), claims.expiresAt()));
-        return new LoginVO(token, "Bearer", claims.expiresAt(), UserProfileVO.from(rewarded));
+        UserProfileVO profile = UserProfileVO.from(rewarded);
+        if (covers != null) {
+            profile = covers.attachEquippedCoverHint(profile);
+        }
+        return new LoginVO(token, "Bearer", claims.expiresAt(), profile);
     }
 
     /** 从数据库读取当前角色而非盲信 Token 中的旧角色快照，确保降权、禁用和软删除及时生效。 */
