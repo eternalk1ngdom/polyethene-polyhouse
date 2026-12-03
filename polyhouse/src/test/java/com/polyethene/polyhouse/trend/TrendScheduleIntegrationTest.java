@@ -177,25 +177,30 @@ class TrendScheduleIntegrationTest {
         String published = UUID.randomUUID().toString(); archive.publish(published, TrendFixture.collection("2026-11-15T22:32:01Z"));
         jdbc.update("DELETE FROM tool_trend_job WHERE actor_id IS NULL");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tool_trend_schedule", Long.class)).isZero();
+        var scheduleDdls = TrendSchemaFixture.snapshotDdl(jdbc, List.of("tool_trend_schedule"));
         jdbc.execute("DROP TABLE tool_trend_schedule");
         jdbc.execute("ALTER TABLE tool_trend_job DROP CHECK ck_trend_job_actor_source, MODIFY actor_id BIGINT NOT NULL, MODIFY credential_version BIGINT NOT NULL, ADD CONSTRAINT ck_trend_job_actor CHECK(actor_id>0 AND credential_version>=0 AND generation>0)");
         assertThat(realJobs.count()).isEqualTo(1); assertThat(realJobs.lockJob(manual).actorId()).isEqualTo(42L);
         assertThat(reports.latestHeader().id()).isEqualTo(published);
-        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) { migrate(connection, "014_trend_schedule.sql"); }
+        jdbc.execute("ALTER TABLE tool_trend_job DROP CHECK ck_trend_job_actor, MODIFY actor_id BIGINT NULL, MODIFY credential_version BIGINT NULL, ADD CONSTRAINT ck_trend_job_actor_source CHECK (generation > 0 AND ((actor_id IS NULL AND credential_version IS NULL) OR (actor_id IS NOT NULL AND credential_version IS NOT NULL AND actor_id > 0 AND credential_version >= 0)))");
+        TrendSchemaFixture.restoreDdl(jdbc, scheduleDdls);
     }
 
     @Test void migration018KillSwitchBlocksAutomaticSchedulePreservesManualAndRollsBackCleanly() throws Exception {
-        // 1. 未迁移 018 时：只读状态安全回退为未暂停，写暂停返回明确 503。
-        assertThat(store.scheduleStatus().schedulePaused()).isFalse();
-        assertThatThrownBy(() -> store.setSchedulePaused(true))
-                .isInstanceOfSatisfying(com.polyethene.polyhouse.common.exception.BusinessException.class,
-                        ex -> assertThat(ex.getErrorCode()).isEqualTo(com.polyethene.polyhouse.common.constant.ErrorCode.SERVICE_UNAVAILABLE));
-
-        // 2. 执行 018 正向迁移：人工急停阻断定时窗口受理，但不影响屋主手动更新；恢复后定时窗口重新生效。
-        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) {
-            migrate(connection, "018_trend_schedule_pause.sql");
-        }
+        String addPauseCol = "ALTER TABLE tool_trend_job_slot ADD COLUMN schedule_paused BOOLEAN NOT NULL DEFAULT FALSE";
+        // 1. 临时模拟旧库缺失 schedule_paused 列：只读状态安全回退为未暂停，写暂停返回明确 503。
+        jdbc.execute("ALTER TABLE tool_trend_job_slot DROP COLUMN schedule_paused");
+        boolean colRestored = false;
         try {
+            assertThat(store.scheduleStatus().schedulePaused()).isFalse();
+            assertThatThrownBy(() -> store.setSchedulePaused(true))
+                    .isInstanceOfSatisfying(com.polyethene.polyhouse.common.exception.BusinessException.class,
+                            ex -> assertThat(ex.getErrorCode()).isEqualTo(com.polyethene.polyhouse.common.constant.ErrorCode.SERVICE_UNAVAILABLE));
+
+            // 2. 补回 002 急停列：人工急停阻断定时窗口受理，但不影响屋主手动更新；恢复后定时窗口重新生效。
+            jdbc.execute(addPauseCol);
+            colRestored = true;
+
             var paused = store.setSchedulePaused(true);
             assertThat(paused.schedulePaused()).isTrue();
             assertThat(paused.todayStatus()).isEqualTo("PAUSED");
@@ -215,16 +220,16 @@ class TrendScheduleIntegrationTest {
             assertThat(autoJob).isNotNull();
             assertThat(scheduled.byJob(autoJob.id()).periodDate()).isEqualTo(LocalDate.of(2026, 11, 17));
         } finally {
-            // 3. 逆序回退 018 还原随机库基线。
-            jdbc.execute("ALTER TABLE tool_trend_job_slot DROP COLUMN schedule_paused");
+            if (!colRestored) {
+                jdbc.execute(addPauseCol);
+            } else {
+                jdbc.update("UPDATE tool_trend_job_slot SET schedule_paused=FALSE");
+            }
         }
         assertThat(store.scheduleStatus().schedulePaused()).isFalse();
     }
 
     @Test void catchUpModeAdmitsAfterDailyTimeTriggersScheduledBriefingPreventsSameDayDuplicateAndHonorsKillSwitch() throws Exception {
-        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) {
-            migrate(connection, "018_trend_schedule_pause.sql");
-        }
         try {
             // 北京时间 2026-11-16 14:30（UTC 06:30），已远超默认 06:30~06:39 窄窗口。
             var afternoon = LocalDateTime.parse("2026-11-16T06:30:00");
@@ -280,7 +285,7 @@ class TrendScheduleIntegrationTest {
             assertThat(restarted.scheduleDue()).isNull();
             assertThat(realJobs.count()).isEqualTo(1);
 
-            // 4. 次日 15:00 验证 018 人工急停仍可立即拦截补采，恢复后回归 CATCH_UP_PENDING 并可正常受理。
+            // 4. 次日 15:00 验证 002 人工急停仍可立即拦截补采，恢复后回归 CATCH_UP_PENDING 并可正常受理。
             now.set(afternoon.plusDays(1).plusMinutes(30));
             var paused = restarted.setSchedulePaused(true);
             assertThat(paused.schedulePaused()).isTrue();
@@ -296,7 +301,7 @@ class TrendScheduleIntegrationTest {
             assertThat(scheduled.byJob(nextDayJob.id()).periodDate()).isEqualTo(LocalDate.of(2026, 11, 17));
             assertThat(scheduled.byJob(nextDayJob.id()).attempt()).isZero();
         } finally {
-            jdbc.execute("ALTER TABLE tool_trend_job_slot DROP COLUMN schedule_paused");
+            jdbc.update("UPDATE tool_trend_job_slot SET schedule_paused=FALSE");
         }
     }
 
@@ -305,9 +310,6 @@ class TrendScheduleIntegrationTest {
     }
     private TrendJobStore service(TrendScheduleProperties settings, TrendBriefingProperties briefing) {
         return new TrendJobStore(jobs, owners, archive, new TrendProperties(true, null), new TrendJobProperties(true), TrendAiFixture.settings(), manager, settings, scheduled, briefing);
-    }
-    private static void migrate(Connection connection, String file) {
-        ScriptUtils.executeSqlScript(connection, new EncodedResource(new FileSystemResource("sql/" + file), StandardCharsets.UTF_8));
     }
     /** 固定本机数据库基线，创建独立随机库，删除前验证完整名字，不碰现有OWNER。 */
     private static final class Sandbox implements AutoCloseable {
@@ -327,7 +329,7 @@ class TrendScheduleIntegrationTest {
             url = direct.replace("/?", "/" + name + "?");
             try (var connection = DriverManager.getConnection(direct, user, password); var command = connection.createStatement()) {
                 command.execute("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4"); connection.setCatalog(name);
-                try { for (String file : List.of("010_trend_reports.sql", "011_trend_ai.sql", "012_trend_jobs.sql", "013_trend_ai_resolution.sql", "014_trend_schedule.sql")) migrate(connection, file); }
+                try { TrendSchemaFixture.applyFullSchema(connection); }
                 catch (RuntimeException failure) { try { close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); } throw failure; }
             }
         }

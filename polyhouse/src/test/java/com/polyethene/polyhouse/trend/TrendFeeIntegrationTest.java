@@ -236,38 +236,68 @@ class TrendFeeIntegrationTest {
         var backup = feeMapper.resolution(request.resolutionId());
         assertThatThrownBy(() -> jdbc.update("UPDATE tool_trend_ai_resolution SET accounted_micros=0"))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        var ddls = TrendSchemaFixture.snapshotDdl(jdbc, List.of("tool_trend_ai_resolution"));
         jdbc.execute("DROP TABLE tool_trend_ai_resolution");
         assertClosed(id, 2800); ledger.settle(id, 100, 20, null); assertClosed(id, 2800);
-        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) { migrate(connection, "013_trend_ai_resolution.sql"); }
+        TrendSchemaFixture.restoreDdl(jdbc, ddls);
         assertThat(feeMapper.insert(backup)).isEqualTo(1);
         assertThat(fees.resolve(request, "fixture").replayed()).isTrue();
         assertThat(fees.query(new TrendFeeQueryDTO("2026-11", null, null), "fixture").conservativeMicros()).isEqualTo(2800);
     }
 
     @Test void migration017DegradesSafelyBeforeApplyComputesDualBookAfterApplyAndRollsBackCleanly() throws Exception {
-        // 1. 017 未迁移前：单仓与简报带缓存命中拆分结算不得污染主事务，usage 安全降级为 null。
-        String preRepo = UUID.randomUUID().toString();
-        assertThat(ledger.reserve(preRepo, 10L, TrendAiFixture.SHA, 1000, 100, null).status()).isEqualTo("GRANTED");
-        ledger.settle(preRepo, 500, 100, 300, 200, null);
+        String dropBriefingCacheCols = "ALTER TABLE tool_trend_briefing_request DROP CHECK chk_trend_briefing_req_cache_tokens, "
+                + "DROP COLUMN estimated_actual_micros, DROP COLUMN cache_miss_tokens, DROP COLUMN cache_hit_tokens";
+        String dropAiCacheCols = "ALTER TABLE tool_trend_ai_request DROP CHECK chk_trend_ai_req_cache_tokens, "
+                + "DROP COLUMN estimated_actual_micros, DROP COLUMN cache_miss_tokens, DROP COLUMN cache_hit_tokens";
+        String addAiCacheCols = """
+                ALTER TABLE tool_trend_ai_request
+                    ADD COLUMN cache_hit_tokens INT NULL,
+                    ADD COLUMN cache_miss_tokens INT NULL,
+                    ADD COLUMN estimated_actual_micros BIGINT NULL,
+                    ADD CONSTRAINT chk_trend_ai_req_cache_tokens CHECK (
+                        (cache_hit_tokens IS NULL OR cache_hit_tokens >= 0)
+                        AND (cache_miss_tokens IS NULL OR cache_miss_tokens >= 0)
+                        AND (estimated_actual_micros IS NULL OR estimated_actual_micros >= 0))
+                """;
+        String addBriefingCacheCols = """
+                ALTER TABLE tool_trend_briefing_request
+                    ADD COLUMN cache_hit_tokens INT NULL,
+                    ADD COLUMN cache_miss_tokens INT NULL,
+                    ADD COLUMN estimated_actual_micros BIGINT NULL,
+                    ADD CONSTRAINT chk_trend_briefing_req_cache_tokens CHECK (
+                        (cache_hit_tokens IS NULL OR cache_hit_tokens >= 0)
+                        AND (cache_miss_tokens IS NULL OR cache_miss_tokens >= 0)
+                        AND (estimated_actual_micros IS NULL OR estimated_actual_micros >= 0))
+                """;
 
-        LocalDate anchor1 = LocalDate.of(2026, 11, 20);
-        String preBrief = UUID.randomUUID().toString();
-        assertThat(briefingLedger.reserve(preBrief, anchor1, "1".repeat(64), 1000, 100, null).status()).isEqualTo("GRANTED");
-        briefingLedger.settle(preBrief, 400, 50, 200, 200, new TrendBriefingLedger.SettlementPayload(
-                anchor1.minusDays(6), anchor1, 4, "LIMITED", "{\"headline\":\"未迁移017样本\"}", TrendAiFixture.NOW));
-
-        // 500*2 + 100*8 = 1800; 400*2 + 50*8 = 1200; 合计 3000 微元。
-        assertThat(number("used_micros", "2026-11")).isEqualTo(3000L);
-        assertThat(number("held_micros", "2026-11")).isZero();
-        var before017 = fees.query(new TrendFeeQueryDTO("2026-11", null, null), "fixture");
-        assertThat(before017.accountedMicros()).isEqualTo(3000L);
-        assertThat(before017.usage()).isNull();
-
-        // 2. 执行 017 正向迁移，验证 CHECK 约束、单仓+简报+旧行双口径汇总，并在 finally 逆序回退以保持同库基线。
-        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) {
-            migrate(connection, "017_trend_ai_cache_tokens.sql");
-        }
+        // 1. 模拟旧库尚未包含缓存命中列：单仓与简报带缓存拆分结算不得污染主事务，usage 安全降级为 null。
+        jdbc.execute(dropBriefingCacheCols);
+        jdbc.execute(dropAiCacheCols);
+        boolean colsRestored = false;
         try {
+            String preRepo = UUID.randomUUID().toString();
+            assertThat(ledger.reserve(preRepo, 10L, TrendAiFixture.SHA, 1000, 100, null).status()).isEqualTo("GRANTED");
+            ledger.settle(preRepo, 500, 100, 300, 200, null);
+
+            LocalDate anchor1 = LocalDate.of(2026, 11, 20);
+            String preBrief = UUID.randomUUID().toString();
+            assertThat(briefingLedger.reserve(preBrief, anchor1, "1".repeat(64), 1000, 100, null).status()).isEqualTo("GRANTED");
+            briefingLedger.settle(preBrief, 400, 50, 200, 200, new TrendBriefingLedger.SettlementPayload(
+                    anchor1.minusDays(6), anchor1, 4, "LIMITED", "{\"headline\":\"未迁移017样本\"}", TrendAiFixture.NOW));
+
+            // 500*2 + 100*8 = 1800; 400*2 + 50*8 = 1200; 合计 3000 微元。
+            assertThat(number("used_micros", "2026-11")).isEqualTo(3000L);
+            assertThat(number("held_micros", "2026-11")).isZero();
+            var before017 = fees.query(new TrendFeeQueryDTO("2026-11", null, null), "fixture");
+            assertThat(before017.accountedMicros()).isEqualTo(3000L);
+            assertThat(before017.usage()).isNull();
+
+            // 2. 补回 002 缓存命中列与非负 CHECK 约束，验证单仓+简报+旧行双口径汇总。
+            jdbc.execute(addAiCacheCols);
+            jdbc.execute(addBriefingCacheCols);
+            colsRestored = true;
+
             assertThatThrownBy(() -> jdbc.update(
                     "UPDATE tool_trend_ai_request SET cache_hit_tokens=-1 WHERE id=?", preRepo))
                     .isInstanceOf(org.springframework.dao.DataAccessException.class);
@@ -302,17 +332,20 @@ class TrendFeeIntegrationTest {
             assertThat(after017.usage().completionTokens()).isEqualTo(100L + 50L + 200L + 100L);
             // 预计平台实扣 = 旧行回退保守额 3000 + 新行空闲 5 折估算 1114 + 612 = 4726 微元。
             assertThat(after017.usage().estimatedActualMicros()).isEqualTo(4726L);
-        } finally {
-            // 3. 逆序回退 017：先删 CHECK 约束再删三列，确认既有主费用与请求事实完整无损且降级回 usage=null。
-            jdbc.execute("ALTER TABLE tool_trend_briefing_request DROP CHECK chk_trend_briefing_req_cache_tokens, "
-                    + "DROP COLUMN estimated_actual_micros, DROP COLUMN cache_miss_tokens, DROP COLUMN cache_hit_tokens");
-            jdbc.execute("ALTER TABLE tool_trend_ai_request DROP CHECK chk_trend_ai_req_cache_tokens, "
-                    + "DROP COLUMN estimated_actual_micros, DROP COLUMN cache_miss_tokens, DROP COLUMN cache_hit_tokens");
-        }
 
-        var afterRollback = fees.query(new TrendFeeQueryDTO("2026-11", null, null), "fixture");
-        assertThat(afterRollback.accountedMicros()).isEqualTo(9000L);
-        assertThat(afterRollback.usage()).isNull();
+            // 3. 验证逆序回退删列：既有主费用与请求事实完整无损且降级回 usage=null。
+            colsRestored = false;
+            jdbc.execute(dropBriefingCacheCols);
+            jdbc.execute(dropAiCacheCols);
+            var afterRollback = fees.query(new TrendFeeQueryDTO("2026-11", null, null), "fixture");
+            assertThat(afterRollback.accountedMicros()).isEqualTo(9000L);
+            assertThat(afterRollback.usage()).isNull();
+        } finally {
+            if (!colsRestored) {
+                jdbc.execute(addAiCacheCols);
+                jdbc.execute(addBriefingCacheCols);
+            }
+        }
     }
 
     private TrendFeeService service(TrendAiProperties settings) {
@@ -335,9 +368,6 @@ class TrendFeeIntegrationTest {
         if (!Set.of("used_micros", "held_micros").contains(field)) throw new IllegalArgumentException("Unknown fixed test field");
         return jdbc.queryForObject("SELECT " + field + " FROM tool_trend_ai_month WHERE month_key=?", Long.class, month);
     }
-    private static void migrate(Connection connection, String file) {
-        ScriptUtils.executeSqlScript(connection, new EncodedResource(new FileSystemResource("sql/" + file), StandardCharsets.UTF_8));
-    }
     /** 只允许本机配置，随机库名创建/清理前严格核验；不在开发库初始化OWNER或模块表。 */
     private static final class Sandbox implements AutoCloseable {
         private final String name = "polyhouse_trend_fee_" + UUID.randomUUID().toString().replace("-", "");
@@ -357,8 +387,7 @@ class TrendFeeIntegrationTest {
             try (var connection = DriverManager.getConnection(direct, user, password); var command = connection.createStatement()) {
                 command.execute("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4"); connection.setCatalog(name);
                 try {
-                    for (String file : List.of("010_trend_reports.sql", "011_trend_ai.sql", "012_trend_jobs.sql",
-                            "013_trend_ai_resolution.sql", "015_trend_briefings.sql")) migrate(connection, file);
+                    TrendSchemaFixture.applyFullSchema(connection);
                 } catch (RuntimeException failure) { try { close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); } throw failure; }
             }
         }

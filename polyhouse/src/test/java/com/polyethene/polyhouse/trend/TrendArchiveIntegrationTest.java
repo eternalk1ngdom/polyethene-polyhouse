@@ -186,18 +186,15 @@ class TrendArchiveIntegrationTest {
                 .isInstanceOfSatisfying(org.springframework.dao.DataAccessException.class, failure ->
                         assertThat(failure.getMostSpecificCause()).isInstanceOfSatisfying(SQLException.class,
                                 sql -> assertThat(sql.getErrorCode()).isEqualTo(1452)));
-        jdbc.execute("DROP TABLE tool_trend_daily");
-        jdbc.execute("DROP TABLE tool_trend_report_version");
-        assertThat(jdbc.queryForList("SHOW TABLES")).isEmpty();
-        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) {
-            migrate(connection);
-        }
+        var tables = List.of("tool_trend_report_version", "tool_trend_daily", "tool_trend_job", "tool_trend_job_slot", "tool_trend_schedule");
+        var ddls = TrendSchemaFixture.snapshotDdl(jdbc, tables);
+        for (int i = tables.size() - 1; i >= 0; i--) jdbc.execute("DROP TABLE " + tables.get(i));
+        assertThat(jdbc.queryForList("SHOW TABLES LIKE 'tool_trend_daily'")).isEmpty();
+        assertThat(jdbc.queryForList("SHOW TABLES LIKE 'tool_trend_report_version'")).isEmpty();
+        TrendSchemaFixture.restoreDdl(jdbc, ddls);
+        jdbc.update("INSERT INTO tool_trend_job_slot(singleton_id) VALUES (1)");
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-16T02:00:00Z"));
         assertThat(reports.report(new TrendReportQueryDTO(null, null)).items()).hasSize(2);
-    }
-
-    private static void migrate(Connection connection) {
-        ScriptUtils.executeSqlScript(connection, new EncodedResource(new FileSystemResource("sql/010_trend_reports.sql"), StandardCharsets.UTF_8));
     }
 
     private static final class Sandbox implements AutoCloseable {
@@ -220,7 +217,7 @@ class TrendArchiveIntegrationTest {
                 // 数据库标识符不能参数绑定；名字完全由固定前缀和随机十六进制构造。
                 command.execute("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4");
                 connection.setCatalog(name);
-                try { migrate(connection); }
+                try { TrendSchemaFixture.applyFullSchema(connection); }
                 catch (RuntimeException failure) {
                     try { close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
                     throw failure;

@@ -4,7 +4,7 @@
 
 ## 个人空间卡面追加迁移
 
-卡面版本在基础账号表建立之后执行 [016_profile_covers.sql](../../polyhouse/sql/016_profile_covers.sql)，同样适用于已有账号库。先核对目标库名，执行后用 SHOW CREATE TABLE 分别核对 sys_profile_cover_purchase 的联合主键、正支出约束与外键，及 sys_profile_cover_preference 的账号主键与外键。应用回退时保留两表与用户余额，避免丢失真实支出的凭证。旧版前端会显示默认窗景。迁移不发币、不购买，也无需为旧账号补行。
+卡面版本表与星潮全套增量表已统一整合至 [002_schema_upgrade.sql](../../polyhouse/sql/002_schema_upgrade.sql)（含原 `016_profile_covers.sql`），适用于已有 `001` 账号库的一次性升级；若仅需单独追加卡面表，可截取其中 `sys_profile_cover_purchase` 与 `sys_profile_cover_preference` 建表段。先核对目标库名，执行后用 SHOW CREATE TABLE 分别核对 sys_profile_cover_purchase 的联合主键、正支出约束与外键，及 sys_profile_cover_preference 的账号主键与外键。应用回退时保留两表与用户余额，避免丢失真实支出的凭证。旧版前端会显示默认窗景。迁移不发币、不购买，也无需为旧账号补行。
 
 ## 建库与核对
 

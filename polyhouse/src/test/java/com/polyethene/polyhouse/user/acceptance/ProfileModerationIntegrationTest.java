@@ -77,7 +77,7 @@ class ProfileModerationIntegrationTest {
  private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
  private long owner,user,other,admin;private String ownerToken,userToken,otherToken,adminToken;
  @DynamicPropertySource static void properties(DynamicPropertyRegistry p)throws Exception{
-  sandbox=IsolatedMysqlSandbox.create("profile","p4","sql/016_profile_covers.sql");
+  sandbox=IsolatedMysqlSandbox.create("profile","p4","sql/002_schema_upgrade.sql");
   sandbox.registerDatasourceAndEphemeralJwt(p);
  }
  @BeforeEach void fixtures(){

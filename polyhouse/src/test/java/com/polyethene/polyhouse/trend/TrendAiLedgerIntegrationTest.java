@@ -199,11 +199,12 @@ class TrendAiLedgerIntegrationTest {
         mapper.ensureMonth("2026-11");
         assertThatThrownBy(() -> jdbc.update("UPDATE tool_trend_ai_month SET used_micros=10000001 WHERE month_key=?", "2026-11"))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class);
-        jdbc.execute("DROP TABLE tool_trend_ai_request");
-        jdbc.execute("DROP TABLE tool_trend_ai_repository");
-        jdbc.execute("DROP TABLE tool_trend_ai_month");
+        var tables = List.of("tool_trend_ai_month", "tool_trend_ai_repository", "tool_trend_ai_request",
+                "tool_trend_ai_resolution", "tool_trend_briefing_request", "tool_trend_briefing_resolution");
+        var ddls = TrendSchemaFixture.snapshotDdl(jdbc, tables);
+        for (int i = tables.size() - 1; i >= 0; i--) jdbc.execute("DROP TABLE " + tables.get(i));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tool_trend_daily", Long.class)).isZero();
-        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) { migrate(connection, "011_trend_ai.sql"); }
+        TrendSchemaFixture.restoreDdl(jdbc, ddls);
         assertThat(ledger(TrendAiFixture.NOW, TrendAiFixture.settings()).reserve(UUID.randomUUID().toString(), 1, TrendAiFixture.SHA, 1000, 100, null).status()).isEqualTo("GRANTED");
         assertThat(TrendAiLedger.cost(1, 1, new BigDecimal("2.1"), new BigDecimal("8"))).isEqualTo(11);
     }
@@ -213,10 +214,7 @@ class TrendAiLedgerIntegrationTest {
         if (!Set.of("used_micros", "held_micros").contains(field)) throw new IllegalArgumentException("Unknown fixed test field");
         return jdbc.queryForObject("SELECT " + field + " FROM tool_trend_ai_month WHERE month_key='2026-11'", Long.class);
     }
-    private static void migrate(Connection connection, String file) {
-        ScriptUtils.executeSqlScript(connection, new EncodedResource(new FileSystemResource("sql/" + file), StandardCharsets.UTF_8));
-    }
-    /** 与G1分离的随机五表库；名字由内部生成，删除前再次验证，失败不遗留半建库。 */
+    /** 独立随机完整库；名字由内部生成，删除前再次验证，失败不遗留半建库。 */
     private static final class Sandbox implements AutoCloseable {
         private final String name = "polyhouse_trend_ai_" + UUID.randomUUID().toString().replace("-", "");
         private final String user = System.getenv("DB_USERNAME");
@@ -235,7 +233,7 @@ class TrendAiLedgerIntegrationTest {
             try (var connection = DriverManager.getConnection(direct, user, password); var command = connection.createStatement()) {
                 command.execute("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4");
                 connection.setCatalog(name);
-                try { migrate(connection, "010_trend_reports.sql"); migrate(connection, "011_trend_ai.sql"); }
+                try { TrendSchemaFixture.applyFullSchema(connection); }
                 catch (RuntimeException failure) { try { close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); } throw failure; }
             }
         }

@@ -190,19 +190,19 @@ class TrendJobIntegrationTest {
 
     @Test void migrationRollbackLeavesPublishedReportsAndAiLedgerIntact() throws Exception {
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-16T00:00:00Z"));
-        jdbc.execute("DROP TABLE tool_trend_job_slot"); jdbc.execute("DROP TABLE tool_trend_job");
+        var tables = List.of("tool_trend_job", "tool_trend_job_slot", "tool_trend_schedule");
+        var ddls = TrendSchemaFixture.snapshotDdl(jdbc, tables);
+        for (int i = tables.size() - 1; i >= 0; i--) jdbc.execute("DROP TABLE " + tables.get(i));
         assertThat(reports.latest()).isNotNull();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tool_trend_ai_month", Long.class)).isZero();
-        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) { migrate(connection, "012_trend_jobs.sql"); }
+        TrendSchemaFixture.restoreDdl(jdbc, ddls);
+        jdbc.update("INSERT INTO tool_trend_job_slot(singleton_id) VALUES (1)");
         assertThat(store.submit(UUID.randomUUID().toString(), actor).accepted()).isTrue();
     }
 
     private static void ageCooldown() { jdbc.update("UPDATE tool_trend_job_slot SET last_accepted_at=UTC_TIMESTAMP(6)-INTERVAL 61 SECOND"); }
     private TrendJobStore store(TrendJobProperties jobs, TrendAiProperties ai) {
         return new TrendJobStore(mapper, owners, archive, new TrendProperties(true, null), jobs, ai, manager);
-    }
-    private static void migrate(Connection connection, String file) {
-        ScriptUtils.executeSqlScript(connection, new EncodedResource(new FileSystemResource("sql/" + file), StandardCharsets.UTF_8));
     }
     /** 单独的本机随机库，删除前严格验证名字，始终不在现有polyhouse_db建表或创建屋主。 */
     private static final class Sandbox implements AutoCloseable {
@@ -222,7 +222,7 @@ class TrendJobIntegrationTest {
             url = direct.replace("/?", "/" + name + "?");
             try (var connection = DriverManager.getConnection(direct, user, password); var command = connection.createStatement()) {
                 command.execute("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4"); connection.setCatalog(name);
-                try { migrate(connection, "010_trend_reports.sql"); migrate(connection, "011_trend_ai.sql"); migrate(connection, "012_trend_jobs.sql"); }
+                try { TrendSchemaFixture.applyFullSchema(connection); }
                 catch (RuntimeException failure) { try { close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); } throw failure; }
             }
         }

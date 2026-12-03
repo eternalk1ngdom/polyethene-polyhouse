@@ -277,20 +277,14 @@ class TrendBriefingLedgerIntegrationTest {
         long usedBeforeRollback = jdbc.queryForObject("SELECT used_micros FROM tool_trend_ai_month WHERE month_key='2026-11'", Long.class);
         assertThat(usedBeforeRollback).isEqualTo(1000L);
 
-        jdbc.execute("DROP TABLE tool_trend_briefing_resolution");
-        jdbc.execute("DROP TABLE tool_trend_briefing_request");
-        jdbc.execute("DROP TABLE tool_trend_briefing");
+        var tables = List.of("tool_trend_briefing", "tool_trend_briefing_request", "tool_trend_briefing_resolution");
+        var ddls = TrendSchemaFixture.snapshotDdl(jdbc, tables);
+        for (int i = tables.size() - 1; i >= 0; i--) jdbc.execute("DROP TABLE " + tables.get(i));
         assertThat(jdbc.queryForObject("SELECT used_micros FROM tool_trend_ai_month WHERE month_key='2026-11'", Long.class))
                 .isEqualTo(usedBeforeRollback);
 
-        try (var connection = DriverManager.getConnection(sandbox.url, sandbox.user, sandbox.password)) {
-            migrate(connection, "015_trend_briefings.sql");
-        }
+        TrendSchemaFixture.restoreDdl(jdbc, ddls);
         assertThat(briefingLedger.briefing(ANCHOR)).isNull();
-    }
-
-    private static void migrate(Connection connection, String file) {
-        ScriptUtils.executeSqlScript(connection, new EncodedResource(new FileSystemResource("sql/" + file), StandardCharsets.UTF_8));
     }
 
     private static final class Sandbox implements AutoCloseable {
@@ -315,10 +309,7 @@ class TrendBriefingLedgerIntegrationTest {
                 command.execute("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4");
                 connection.setCatalog(name);
                 try {
-                    for (String file : List.of("010_trend_reports.sql", "011_trend_ai.sql", "012_trend_jobs.sql",
-                            "013_trend_ai_resolution.sql", "015_trend_briefings.sql")) {
-                        migrate(connection, file);
-                    }
+                    TrendSchemaFixture.applyFullSchema(connection);
                 } catch (RuntimeException failure) {
                     try { close(); } catch (Exception cleanup) { failure.addSuppressed(cleanup); }
                     throw failure;
