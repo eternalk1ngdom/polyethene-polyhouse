@@ -15,6 +15,7 @@ async function compile(path, replacements = {}) {
 }
 
 const rememberedUrl = await compile('../../src/utils/rememberedAccount.ts')
+const coverHintUrl = await compile('../../src/utils/profileCoverHint.ts')
 const validationUrl = await compile('../../src/utils/authValidation.ts')
 const apiUrl = await compile('../../src/api/index.ts')
 const authUrl = await compile('../../src/api/auth.ts', { './index': apiUrl })
@@ -23,6 +24,7 @@ const storeUrl = await compile('../../src/stores/useUserStore.ts', {
   '../api/auth': authUrl,
   '../api/index': apiUrl,
   '../utils/localProfileCover': await compile('../../src/utils/localProfileCover.ts'),
+  '../utils/profileCoverHint': coverHintUrl,
   '../utils/rememberedAccount': rememberedUrl,
 })
 

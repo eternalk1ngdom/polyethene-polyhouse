@@ -141,8 +141,12 @@ class ProfileModerationIntegrationTest {
     assertThat(count("sys_profile_cover_purchase")).isEqualTo(1);
     assertThat(call("POST",base+"/equip",second,brass).statusCode()).isEqualTo(200);
     assertThat(json.readTree(call("GET",base,userToken,null).body()).at("/data/equipped").asText()).isEqualTo("astrolabe");
+    // /api/auth/me 与登录响应向后兼容捎带当前生效的官方卡面提示。
+    assertThat(json.readTree(call("GET","/api/auth/me",userToken,null).body()).at("/data/equippedCover").asText()).isEqualTo("astrolabe");
+    assertThat(auth.login(new LoginDTO("p4_user", PASSWORD, "PLUGIN"), null).user().equippedCover()).isEqualTo("astrolabe");
     assertThat(jdbc.queryForObject("SELECT experience FROM sys_user WHERE id=?",Long.class,user)).isEqualTo(200);
     assertThat(call("POST",base+"/equip",userToken,koi).statusCode()).isEqualTo(200);
+    assertThat(json.readTree(call("GET","/api/auth/me",userToken,null).body()).at("/data/equippedCover").asText()).isEqualTo("koi");
     // 真实购买在身份升降后仍然有效。
     for (var role : List.of(UserRoleEnum.INSIDER, UserRoleEnum.USER)) {
         jdbc.update("UPDATE sys_user SET role=? WHERE id=?", role.getCode(), user);
@@ -150,12 +154,15 @@ class ProfileModerationIntegrationTest {
     }
     jdbc.update("UPDATE sys_user SET password_change_required=1 WHERE id=?",admin);
     assertThat(call("GET",base,adminToken,null).statusCode()).isEqualTo(403);
+    assertThat(json.readTree(call("GET","/api/auth/me",adminToken,null).body()).at("/data").has("equippedCover")).isFalse();
     for (String token : List.of(otherToken,ownerToken)) {
         assertThat(call("POST",base+"/purchase",token,purchase).statusCode()).isEqualTo(200);
         assertThat(call("POST",base+"/equip",token,koi).statusCode()).isEqualTo(200);
     }
     assertThat(count("sys_profile_cover_purchase")).isEqualTo(1);
     jdbc.update("UPDATE sys_user SET role=? WHERE id=?",UserRoleEnum.USER.getCode(),other);
+    // 降权后在未触碰 /api/profile/covers 之前，/api/auth/me 即已实时回退为 window，绝不返回失效高阶卡面。
+    assertThat(json.readTree(call("GET","/api/auth/me",otherToken,null).body()).at("/data/equippedCover").asText()).isEqualTo("window");
     assertThat(json.readTree(call("GET",base,otherToken,null).body()).at("/data/equipped").asText()).isEqualTo("window");
 
  }

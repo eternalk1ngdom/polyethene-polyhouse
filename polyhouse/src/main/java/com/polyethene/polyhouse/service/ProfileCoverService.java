@@ -11,8 +11,12 @@ import com.polyethene.polyhouse.model.dto.CoverPurchaseDTO;
 import com.polyethene.polyhouse.model.entity.User;
 import com.polyethene.polyhouse.model.vo.CoverCatalogVO;
 import com.polyethene.polyhouse.model.vo.CoverCatalogVO.Item;
+import com.polyethene.polyhouse.model.vo.UserProfileVO;
 import com.polyethene.polyhouse.utils.JwtUtils;
 import io.jsonwebtoken.JwtException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
@@ -20,8 +24,8 @@ import java.util.List;
 
 /** 用户行串行化成长、购买与佩戴；临时角色资格不登记成永久购买。 */
 @Service
-@Transactional
 public class ProfileCoverService {
+    private static final Logger log = LoggerFactory.getLogger(ProfileCoverService.class);
     private static final int PRICE = 10;
     private static final String VERSION = "1";
     private final UserMapper users;
@@ -55,8 +59,45 @@ public class ProfileCoverService {
     }
 
     /** 目录同时纠正失效偏好，避免身份恢复后自动换回旧款。 */
+    @Transactional
     public CoverCatalogVO catalog(String token) {
         return snapshot(lock(token));
+    }
+
+    /**
+     * 无锁只读计算当前生效的官方卡面，供登录与 /api/auth/me 捎带首帧视觉提示。
+     * 不加用户行锁、不改写偏好表，也不替代 /api/profile/covers 购买与佩戴写接口的权威资格校验。
+     */
+    public String resolveEquippedCover(long userId, UserRoleEnum role, long experience) {
+        if (userId <= 0 || role == null || experience < 0) return "window";
+        String saved = covers.selected(userId);
+        if (saved == null || "window".equals(saved)) return "window";
+        boolean privileged = isPrivileged(role);
+        if ("koi".equals(saved)) {
+            return (privileged || experience >= UserGrowthRules.experienceForLevel(3)) ? "koi" : "window";
+        }
+        if ("astrolabe".equals(saved)) {
+            return (privileged || covers.hasAstrolabe(userId) > 0) ? "astrolabe" : "window";
+        }
+        return "window";
+    }
+
+    /**
+     * 为已核验资料安全附带官方卡面视觉提示。
+     * 临时凭据保持不附带；若底层环境尚未建卡面表或只读异常，仅记调试日志并原样返回，不阻断认证主链路。
+     */
+    public UserProfileVO attachEquippedCoverHint(UserProfileVO profile) {
+        if (profile == null || profile.passwordChangeRequired() || profile.equippedCover() != null) {
+            return profile;
+        }
+        try {
+            long userId = Long.parseLong(profile.id());
+            long experience = Long.parseLong(profile.experience());
+            return profile.withEquippedCover(resolveEquippedCover(userId, profile.role(), experience));
+        } catch (DataAccessException | IllegalArgumentException failure) {
+            log.debug("跳过附带官方卡面视觉提示，保留原资料响应: userId={}", profile.id(), failure);
+            return profile;
+        }
     }
 
     private CoverCatalogVO snapshot(User user) {
@@ -69,7 +110,7 @@ public class ProfileCoverService {
     }
 
     static List<Item> options(User user, boolean purchased) {
-        boolean privileged = user.getRole() == UserRoleEnum.INSIDER || user.getRole() == UserRoleEnum.OWNER;
+        boolean privileged = isPrivileged(user.getRole());
         long missing = Math.max(0, UserGrowthRules.experienceForLevel(3) - user.getExperience());
         String brass = purchased ? "purchased" : privileged ? "role" : "coins";
         String koi = missing == 0 ? "level" : privileged ? "role" : "levelRequired";
@@ -77,7 +118,12 @@ public class ProfileCoverService {
                 new Item("koi", koi, 0, missing));
     }
 
+    private static boolean isPrivileged(UserRoleEnum role) {
+        return role == UserRoleEnum.INSIDER || role == UserRoleEnum.OWNER;
+    }
+
     /** 重试已购或身份开放的星盘直接返回，不产生第二笔支出。 */
+    @Transactional
     public CoverCatalogVO purchase(String token, CoverPurchaseDTO request) {
         User user = lock(token);
         if (!"astrolabe".equals(request.coverKey())) throw new BusinessException(ErrorCode.INVALID_PARAMETER);
@@ -91,6 +137,7 @@ public class ProfileCoverService {
     }
 
     /** 所有客户端包括旧页面都必须重新通过当前的佩戴资格。 */
+    @Transactional
     public CoverCatalogVO equip(String token, String key) {
         User user = lock(token);
         var before = snapshot(user);
