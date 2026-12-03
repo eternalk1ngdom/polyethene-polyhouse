@@ -6,7 +6,7 @@
 
 | 范围 | 需要准备 |
 | --- | --- |
-| 在线体验 | 浏览器，访问[聚妙屋](https://eternalk1ngdom.github.io/)，账号向屋主申请 |
+| 在线体验 | 浏览器，访问[聚妙屋在线站](https://eternalk1ngdom.github.io/polyethene-polyhouse/)（星潮、妙替、妙压免登录可用；账号向屋主申请；另有按需同步的[独立根站](https://eternalk1ngdom.github.io/)） |
 | 本地工具 | Git、Node.js/npm，先按[前端快速开始](../../README.md#前端快速开始)启动页面 |
 | 完整本地栈 | 上述环境、JDK 21、Maven、MySQL 8.0、Redis，按下文顺序操作 |
 
@@ -27,7 +27,7 @@ npm --version
 mysql --version
 ```
 
-本轮机器为 JDK 21.0.12.1、Maven 3.9.4、Node 24.22.1、npm 11.19.1、MySQL 客户端 8.0.34。项目的实际声明以 [pom.xml](../../polyhouse/pom.xml)、[package.json](../../polyhouse-web/package.json)和锁文件为准。Node 引擎声明与锁内传递依赖、项目 Pages 工作流的 Node 20 存在差异，首次安装选择已验证的 Node 24.22.1；这里记录环境差异，依赖和工作流版本沿用仓库现状。
+本轮机器为 JDK 21.0.12.1、Maven 3.9.4、Node 24.22.1、npm 11.19.1、MySQL 客户端 8.0.34。项目的实际声明以 [pom.xml](../../polyhouse/pom.xml)、[package.json](../../polyhouse-web/package.json) 和锁文件为准。项目 Pages 发布工作流（[deploy.yml](../../.github/workflows/deploy.yml)）已统一使用 Node 24 与原生 Node 24 Action，首次安装建议选择已验证的 Node 24.22.1（或满足 `package.json` 引擎声明与锁文件传递依赖要求的高版本）。
 
 在自己选择的工作目录克隆仓库，后续 `$projectRoot` 始终表示这个副本的绝对路径。
 
@@ -55,12 +55,14 @@ USE polyhouse_local;
 SELECT DATABASE();
 SHOW TABLES;
 source polyhouse/sql/001_schema.sql
+-- 如需同时在本机运行星潮与个人卡面完整功能，紧接着执行整合增量升级脚本（升级至 27 张表）：
+source polyhouse/sql/002_schema_upgrade.sql
 SHOW TABLES;
 SELECT COUNT(*) FROM sys_user;
 quit
 ```
 
-预期建表前 `SHOW TABLES` 为空，建表后有 13 张表，`sys_user` 行数为 0。客户端显式选择 `utf8mb4`，防止本机 GBK 默认值改变生成列元数据并导致屋主校验拒绝。`source` 路径相对于启动客户端的目录，找不到文件时用自己副本的绝对路径并将反斜杠换成 `/`。表已存在时报错，应回头检查库名和当前结构。应用启动不会自动建表。[空库基线](../../polyhouse/sql/001_schema.sql)也保留了已有库升级语句的注释，整份运行会跳过注释。
+预期建表前 `SHOW TABLES` 为空；仅执行 [001_schema.sql](../../polyhouse/sql/001_schema.sql) 后有 13 张基础表，继续执行 [002_schema_upgrade.sql](../../polyhouse/sql/002_schema_upgrade.sql) 后为完整的 27 张表（含 1 条 `tool_trend_job_slot` 种子记录），`sys_user` 行数为 0。客户端显式选择 `utf8mb4`，防止本机 GBK 默认值改变生成列元数据并导致屋主校验拒绝。`source` 路径相对于启动客户端的目录，找不到文件时用自己副本的绝对路径并将反斜杠换成 `/`。表已存在时报错，应回头检查库名和当前结构。应用启动不会自动建表；已有库的升级与回退详见[数据库说明](database-bootstrap.md)。
 
 ## 3 · 准备 Redis
 
@@ -102,7 +104,7 @@ Remove-Variable keyBytes, random
 
 JWT 密钥用于签名和核验登录令牌。上面的随机密钥只在当前终端及子进程有效，关闭后若换密钥，原会话需要重新登录。长期开发可按[配置参考](local-configuration.md)保存在私有 IDEA 运行配置中。Redis 有 ACL 或密码时同样通过私有变量设置 `REDIS_USERNAME`、`REDIS_PASSWORD`。示例的 MySQL 非 TLS 连接仅用于本机，云端按[生产配置计划](../plans/render-docker-production.md)使用证书校验。
 
-根 `.env.example` 只作变量示例，复制为 `.env` 不会自动注入 Spring Boot。数据库密码、JWT 密钥属于后端私有运行环境。前端只需要 API 地址。当前头像持久化到数据库，`.env.example` 的历史 `POLYHOUSE_AVATAR_DIRECTORY` 示例已不是现行配置读取项。[完整变量表](local-configuration.md)
+根 `.env.example` 只作变量示例，复制为 `.env` 不会自动注入 Spring Boot。数据库密码、JWT 密钥以及星潮外部凭据（如 `POLYHOUSE_GITHUB_TOKEN`、`POLYHOUSE_DEEPSEEK_API_KEY`）均属于后端私有运行环境；星潮与 AI 开关默认关闭，不会在未显式配置时误触发收费调用。前端只需要 API 地址。当前头像持久化到数据库，`.env.example` 的历史 `POLYHOUSE_AVATAR_DIRECTORY` 示例已不是现行配置读取项。[完整变量表](local-configuration.md)
 
 ## 5 · 创建首个屋主并启动后端
 

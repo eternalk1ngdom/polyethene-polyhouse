@@ -1,19 +1,29 @@
 # 聚妙屋 Polyhouse
 
-聚妙屋是一个面向日常效率的轻量工具箱与开源阅读站：星潮聚合每日 GitHub 热门项目与中文风向解读，妙替在浏览器中批量替换文本，妙压按目标体积处理图片。文件处理在本机完成，支持跟随系统/浅色/深色主题（含星潮深海夜读），账号系统提供登录、成长、个人卡面、资料审核与受控账号管理。
+聚妙屋是一个面向日常效率的轻量工具箱与开源阅读站：**星潮**聚合每日 GitHub 热门项目与中文风向解读，**妙替**在浏览器中批量替换文本，**妙压**按目标体积处理图片。文本与图片处理均在本机浏览器完成，全站支持跟随系统 / 浅色 / 深色三态主题（含星潮深海夜读），账号系统提供登录、成长、个人卡面、资料先审后发与受控账号管理。
 
-当前为 v1.0 开发阶段，已经部署试用。实现状态与发布证据见 [DEV_LOG.md](DEV_LOG.md)，阶段号与正式版本标签分别管理。
+> **当前状态**：公网全链路已上线运行（TiDB Cloud + Render + GitHub Pages 自动发布，首期星潮 AI 开源日刊已实跑发布），目前处于 **v1.1 门面升级与稳定性打磨**阶段（按 `v1.1.0 → v1.1.1 → v1.1.2` 演进）。详细实施进度与验收证据见 [DEV_LOG.md](DEV_LOG.md)，开发阶段号与正式版本标签分别管理。
+
+## 界面预览
+
+| 首页 · 浅色模式 | 首页 · 深色模式 |
+| --- | --- |
+| ![聚妙屋首页浅色模式](docs/assets/home-light.png) | ![聚妙屋首页深色模式](docs/assets/home-dark.png) |
+
+**星潮 StarTide · 深海夜读（每日开源日刊与 AI 中文解读）**
+
+![星潮深海夜读模式](docs/assets/trend-dark.png)
 
 ## 选择使用方式
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
-| 直接使用 | [打开聚妙屋](https://eternalk1ngdom.github.io/)；另有[项目站入口](https://eternalk1ngdom.github.io/polyethene-polyhouse/) |
-| 本机使用妙替、妙压 | 按下面的前端快速开始操作 |
-| 本机运行登录、账号和审核 | [完整首次运行指南](docs/operations/getting-started.md) |
+| 直接在线使用（推荐） | [打开聚妙屋在线站](https://eternalk1ngdom.github.io/polyethene-polyhouse/)（最新主推公网入口；另有按需同步的[独立根站](https://eternalk1ngdom.github.io/)） |
+| 本机使用妙替、妙压 | 按下面的[前端快速开始](#前端快速开始)操作 |
+| 本机运行星潮、账号与审核 | [完整首次运行指南](docs/operations/getting-started.md) |
 | 参与开发、提交修复 | [贡献指南](CONTRIBUTING.md) |
 
-线上账号由屋主创建。公共注册已关闭，需要登录时请向站点维护者申请账号。Render 免费实例空闲后需要唤醒，首次登录可能等待约一分钟。使用方法、数据保存范围及全部功能限制见[使用指南](docs/guides/features.md)。
+星潮阅读、妙替与妙压均**无需登录即可直接使用**；线上账号由屋主创建，公共注册已关闭，需要登录时请向站点维护者申请。Render 免费后端空闲休眠后会自动唤醒，首次打开星潮或登录可能等待约一分钟。使用方法、数据保存范围及全部功能边界见[使用指南](docs/guides/features.md)。
 
 ## 已实现的功能
 
@@ -56,9 +66,11 @@ npm run dev
 
 修改前完整阅读 [AGENTS.md](AGENTS.md)，按[贡献指南](CONTRIBUTING.md)准备环境、定位模块并从 `dev` 建任务分支。只读策划书通过[设计索引](docs/design/blueprint-index.md)按需查阅。
 
-依赖准备完成后，在仓库根目录可运行普通验证。
+依赖准备完成后，在仓库根目录可运行普通验证（日常推荐静默汇总入口，通过仅输出一行摘要）：
 
 ```powershell
+.\polyhouse\scripts\Test-Quiet.ps1 -Scope All
+# 或完整展开日志入口：
 .\polyhouse\scripts\Test-Project.ps1
 ```
 
