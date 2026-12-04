@@ -1109,10 +1109,7 @@ h1 {
   border-top: 1px solid var(--ph-line);
 }
 .cancellation-row h3 {
-  color: #b42335;
-}
-:global(html.dark) .cancellation-row h3 {
-  color: #f87171;
+  color: var(--ph-danger-ink);
 }
 .action-error {
   margin-bottom: 12px;

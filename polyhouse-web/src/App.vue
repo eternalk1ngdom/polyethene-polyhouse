@@ -87,6 +87,7 @@ function skipToMain(): void {
   --ph-hit-active: #fbd680;
   --ph-del-bg: #f3e8ef;
   --ph-success-ink: #1f7a45;
+  --ph-danger-ink: #b42335;
   --ph-trend-cover: #deebf2;
   --ph-trend-cover-fade: none;
   --ph-trend-icon-bg: #deebf2;
@@ -209,6 +210,7 @@ function skipToMain(): void {
   --ph-hit-active: rgba(245, 194, 76, 0.52);
   --ph-del-bg: rgba(236, 122, 166, 0.24);
   --ph-success-ink: #6ee7a8;
+  --ph-danger-ink: #f87171;
   --ph-trend-cover: linear-gradient(
     180deg,
     #131f30 0%,

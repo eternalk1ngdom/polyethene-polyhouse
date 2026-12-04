@@ -252,3 +252,60 @@ test('资料申请状态解码支持改名额度与冷却截止时间，且公�
 
   await assert.rejects(getPublished(1, 'AVATAR', true, 'fixture-token'), ApiError)
 })
+
+test('getProfileStatus 向后兼容老后端缺省 username 字段，并拒绝非法值', async (t) => {
+  const previousAdapter = apiClient.defaults.adapter
+  t.after(() => {
+    apiClient.defaults.adapter = previousAdapter
+  })
+  const cases = [
+    {
+      name: '老后端未返回 usernameRemainingToday 与 usernameCooldownUntil 时安全回退',
+      payload: { submissions: [], avatarRemainingToday: 5, nicknameRemainingToday: 2 },
+      expectError: false,
+      expectedQuota: 0,
+      expectedCooldown: null,
+    },
+    {
+      name: '新后端返回非法负数 usernameRemainingToday 仍严格报 502',
+      payload: {
+        submissions: [],
+        avatarRemainingToday: 5,
+        nicknameRemainingToday: 2,
+        usernameRemainingToday: -1,
+        usernameCooldownUntil: null,
+      },
+      expectError: true,
+    },
+    {
+      name: '新后端返回非法类型 usernameCooldownUntil 仍严格报 502',
+      payload: {
+        submissions: [],
+        avatarRemainingToday: 5,
+        nicknameRemainingToday: 2,
+        usernameRemainingToday: 2,
+        usernameCooldownUntil: 12345,
+      },
+      expectError: true,
+    },
+  ]
+
+  for (const item of cases) {
+    await t.test(item.name, async () => {
+      apiClient.defaults.adapter = async (config) => ({
+        config,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: { code: 0, message: 'ok', data: item.payload },
+      })
+      if (item.expectError) {
+        await assert.rejects(getProfileStatus('fixture-token'), ApiError)
+      } else {
+        const result = await getProfileStatus('fixture-token')
+        assert.equal(result.usernameRemainingToday, item.expectedQuota)
+        assert.equal(result.usernameCooldownUntil, item.expectedCooldown)
+      }
+    })
+  }
+})

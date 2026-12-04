@@ -118,6 +118,10 @@ export function getProfileStatus(token: string): Promise<ProfileStatus> {
   return apiRequest(
     { method: 'GET', url: '/auth/profile-submissions' },
     (v) => {
+      // 向后兼容尚未升级 v1.1 的旧后端响应：缺省 usernameRemainingToday / usernameCooldownUntil 时安全回退，
+      // 但若字段存在且类型或范围非法仍严格按 502 拒绝。
+      const hasUsernameQuota = isRecord(v) && v.usernameRemainingToday !== undefined
+      const hasUsernameCooldown = isRecord(v) && v.usernameCooldownUntil !== undefined
       if (
         !isRecord(v) ||
         !Array.isArray(v.submissions) ||
@@ -128,18 +132,22 @@ export function getProfileStatus(token: string): Promise<ProfileStatus> {
         !Number.isInteger(v.nicknameRemainingToday) ||
         Number(v.nicknameRemainingToday) < 0 ||
         Number(v.nicknameRemainingToday) > 2 ||
-        !Number.isInteger(v.usernameRemainingToday) ||
-        Number(v.usernameRemainingToday) < 0 ||
-        Number(v.usernameRemainingToday) > 2 ||
-        !(v.usernameCooldownUntil === null || typeof v.usernameCooldownUntil === 'string')
+        (hasUsernameQuota &&
+          (!Number.isInteger(v.usernameRemainingToday) ||
+            Number(v.usernameRemainingToday) < 0 ||
+            Number(v.usernameRemainingToday) > 2)) ||
+        (hasUsernameCooldown &&
+          !(v.usernameCooldownUntil === null || typeof v.usernameCooldownUntil === 'string'))
       )
         throw new ApiError('资料申请状态不完整', 502)
       return {
         submissions: v.submissions.map(decodeSubmission),
         avatarRemainingToday: Number(v.avatarRemainingToday),
         nicknameRemainingToday: Number(v.nicknameRemainingToday),
-        usernameRemainingToday: Number(v.usernameRemainingToday),
-        usernameCooldownUntil: v.usernameCooldownUntil,
+        usernameRemainingToday: hasUsernameQuota ? Number(v.usernameRemainingToday) : 0,
+        usernameCooldownUntil: hasUsernameCooldown
+          ? (v.usernameCooldownUntil as string | null)
+          : null,
       }
     },
     token,

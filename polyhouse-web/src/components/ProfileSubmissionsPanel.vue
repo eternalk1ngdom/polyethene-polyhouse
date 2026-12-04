@@ -99,7 +99,12 @@ const usernameSubmitDisabled = computed(
 <template>
   <div v-if="allowed" class="submissions-panel">
     <h3>资料申请</h3>
-    <p>昵称、头像与自定义登录账号均需屋主审核通过后生效；新申请会替代同类待审申请，待审有效期七天。</p>
+    <p v-if="isOwner">
+      为保留统一审计留痕，屋主修改头像与昵称同样走先提交、后在审核台显式批准流程；新申请会替代同类待审申请，待审有效期七天。
+    </p>
+    <p v-else>
+      昵称、头像与自定义登录账号均需屋主审核通过后生效；新申请会替代同类待审申请，待审有效期七天。
+    </p>
     <ElAlert v-if="error" :title="error" type="error" :closable="false" role="alert" />
     <ElAlert v-if="notice" :title="notice" type="success" :closable="false" role="status" />
     <p v-if="status" class="quota">
