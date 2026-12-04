@@ -540,7 +540,7 @@ async function closed(): Promise<void> {
   border-top: 1px solid var(--ph-line);
 }
 .library-error {
-  color: #a33b21;
+  color: var(--ph-danger-ink);
   font-size: 13px;
   line-height: 1.7;
   overflow-wrap: anywhere;

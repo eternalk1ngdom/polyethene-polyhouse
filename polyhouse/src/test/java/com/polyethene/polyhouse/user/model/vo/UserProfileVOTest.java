@@ -57,6 +57,33 @@ class UserProfileVOTest {
         assertThat(UserProfileVO.from(user).avatar()).isNull();
     }
 
+    @Test
+    void shouldIncludeEquippedCoverOnlyWhenExplicitlyAttached() throws Exception {
+        UserProfileVO base = UserProfileVO.from(persistedUser());
+        JsonNode baseJson = objectMapper.readTree(objectMapper.writeValueAsString(Result.success(base))).get("data");
+        assertThat(baseJson.has("equippedCover")).isFalse();
+
+        UserProfileVO enriched = base.withEquippedCover("astrolabe");
+        JsonNode enrichedJson = objectMapper.readTree(objectMapper.writeValueAsString(Result.success(enriched))).get("data");
+        assertThat(enrichedJson.get("equippedCover").asText()).isEqualTo("astrolabe");
+    }
+
+    @ParameterizedTest(name = "拒绝非法官方卡面提示：{0}")
+    @MethodSource("invalidCovers")
+    void shouldRejectInvalidEquippedCover(String label, String coverKey) {
+        UserProfileVO base = UserProfileVO.from(persistedUser());
+        assertThatThrownBy(() -> base.withEquippedCover(coverKey)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static Stream<Arguments> invalidCovers() {
+        return Stream.of(
+                Arguments.of("空字符串", ""),
+                Arguments.of("纯空白", " "),
+                Arguments.of("未知卡面名", "nebula"),
+                Arguments.of("大小写不规范", "KOI")
+        );
+    }
+
     @ParameterizedTest(name = "拒绝残缺或非法用户实体：{0}")
     @MethodSource("invalidUsers")
     void shouldRejectIncompleteIdentityOrInvalidGrowthData(String label, Consumer<User> mutator,

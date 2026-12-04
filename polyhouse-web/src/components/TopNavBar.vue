@@ -95,6 +95,7 @@ watch(
         <ElPopover
           v-else
           v-model:visible="accountVisible"
+          popper-class="account-popover"
           trigger="click"
           width="min(288px, calc(100vw - 48px))"
           placement="bottom-end"
@@ -106,6 +107,8 @@ watch(
               type="button"
               aria-label="打开账号菜单"
               :aria-expanded="accountVisible"
+              @pointerenter="prefetchRoute('/account')"
+              @focus="prefetchRoute('/account')"
             >
               <UserAvatar
                 v-if="userStore.user"

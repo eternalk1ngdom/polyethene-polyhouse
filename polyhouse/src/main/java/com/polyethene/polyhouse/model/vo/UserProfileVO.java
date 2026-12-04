@@ -1,10 +1,12 @@
 package com.polyethene.polyhouse.model.vo;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.polyethene.polyhouse.common.constant.UserRoleEnum;
 import com.polyethene.polyhouse.model.entity.User;
 import com.polyethene.polyhouse.utils.AvatarImageUtils;
 
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 当前用户的安全资料投影，只允许明确列出的展示字段进入接口响应。
@@ -18,14 +20,37 @@ import java.util.Objects;
  * @param level 成长等级从 1 到 6，不授予任何角色权限
  * @param coins 整数硬币余额以十进制字符串输出，每日奖励已启用，消费用途待定
  * @param passwordChangeRequired 临时凭据仅可读取必要资料、改密和退出，后端独立强制执行
+ * @param equippedCover 可选的官方卡面首帧提示（window/astrolabe/koi），仅登录与 /api/auth/me 附带，null 时省略以兼容旧协议
  */
 public record UserProfileVO(String id, String username, String nickname, String avatar, UserRoleEnum role,
-                            String experience, int level, String coins, boolean passwordChangeRequired) {
+                            String experience, int level, String coins, boolean passwordChangeRequired,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) String equippedCover) {
 
-    /** 保留旧内部资料投影构造方式；真实账号始终通过 from 显式读取数据库的改密状态。 */
+    private static final Set<String> VALID_COVERS = Set.of("window", "astrolabe", "koi");
+
+    /** 紧凑构造校验，防止非白名单卡面值进入接口响应。 */
+    public UserProfileVO {
+        if (equippedCover != null && !VALID_COVERS.contains(equippedCover)) {
+            throw new IllegalArgumentException("equippedCover must be a valid official cover key or null");
+        }
+    }
+
+    /** 保留旧 8 参内部资料投影构造方式；真实账号始终通过 from 显式读取数据库的改密状态。 */
     public UserProfileVO(String id, String username, String nickname, String avatar, UserRoleEnum role,
                          String experience, int level, String coins) {
-        this(id, username, nickname, avatar, role, experience, level, coins, false);
+        this(id, username, nickname, avatar, role, experience, level, coins, false, null);
+    }
+
+    /** 保留旧 9 参资料投影构造方式，不附带官方卡面提示时保持 null。 */
+    public UserProfileVO(String id, String username, String nickname, String avatar, UserRoleEnum role,
+                         String experience, int level, String coins, boolean passwordChangeRequired) {
+        this(id, username, nickname, avatar, role, experience, level, coins, passwordChangeRequired, null);
+    }
+
+    /** 返回附带指定官方卡面首帧提示的新副本，不改变其他已核验资料字段。 */
+    public UserProfileVO withEquippedCover(String coverKey) {
+        return new UserProfileVO(id, username, nickname, avatar, role, experience, level, coins,
+                passwordChangeRequired, coverKey);
     }
 
     /**
@@ -52,6 +77,7 @@ public record UserProfileVO(String id, String username, String nickname, String 
                 user.getNickname(), AvatarImageUtils.displaySource(user.getAvatar()),
                 Objects.requireNonNull(user.getRole(), "persisted user role must not be null"),
                 experience.toString(), level, coins.toString(),
-                Objects.requireNonNull(user.getPasswordChangeRequired(), "persisted password state must not be null"));
+                Objects.requireNonNull(user.getPasswordChangeRequired(), "persisted password state must not be null"),
+                null);
     }
 }

@@ -20,6 +20,11 @@ public class ProfileModerationController {
     public ResponseEntity<Result<ProfileSubmissionVO>> nickname(@Valid @RequestBody NicknameSubmissionDTO dto,@Valid SessionTokenDTO session) {
         return response(service.submitNickname(dto,session.token()));
     }
+    /** 本人自定义登录账号仅提交，需核验当前密码并由 OWNER 批准后生效；屋主账号禁止在线申请。 */
+    @PostMapping("/api/auth/username/submissions")
+    public ResponseEntity<Result<ProfileSubmissionVO>> username(@Valid @RequestBody UsernameSubmissionDTO dto,@Valid SessionTokenDTO session) {
+        return response(service.submitUsername(dto,session.token()));
+    }
     /** 本人申请/额度，不能附带用户编号读取他人资料。 */
     @GetMapping("/api/auth/profile-submissions")
     public ResponseEntity<Result<ProfileStatusVO>> mine(@Valid SessionTokenDTO session) { return response(service.mine(session.token())); }

@@ -81,9 +81,9 @@ function nameParts(fullName: string): [string, string] {
 
 <style scoped>
 .sibling-nav {
-  margin-top: 36px;
-  padding-top: 14px;
-  border-top: 2px solid var(--st-line-strong);
+  margin-top: 30px;
+  padding-top: 18px;
+  border-top: 1px solid var(--st-line);
 }
 .scope {
   margin: 0 0 12px;
@@ -149,6 +149,10 @@ strong {
   font-weight: 450;
 }
 @media (max-width: 520px) {
+  .sibling-nav {
+    margin-top: 26px;
+    padding-top: 16px;
+  }
   .links {
     grid-template-columns: 1fr;
     gap: 10px;

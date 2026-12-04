@@ -30,7 +30,7 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "DB_HOST=localhost", "DB_USERNAME=unused-test-user", "DB_PASSWORD=unused",
         "REDIS_HOST=localhost", "REDIS_PASSWORD=unused",
-        "polyhouse.api-limits.api.requests-per-minute=1", "polyhouse.api-limits.api.burst=9",
+        "polyhouse.api-limits.api.requests-per-minute=1", "polyhouse.api-limits.api.burst=13",
         "polyhouse.api-limits.login.requests-per-minute=1", "polyhouse.api-limits.login.burst=2",
         "polyhouse.api-limits.sensitive.requests-per-minute=1", "polyhouse.api-limits.sensitive.burst=1"
 })
@@ -81,6 +81,11 @@ class ProductionRateLimitHttpTest {
             assertLimited(send(client, post(LOGIN + "?nonce=two", CREDENTIALS)));
             assertThat(send(client, post("/api/auth/password/change", "{}")).statusCode()).isEqualTo(401);
             assertLimited(send(client, post("/api/manage/accounts/42/ban", "{}")));
+            assertLimited(send(client, post("/api/auth/username/submissions", "{}")));
+            assertLimited(send(client, post("/api/profile/covers/purchase", "{}")));
+            assertLimited(send(client, post("/api/profile/covers/equip", "{}")));
+            // 星潮管理接口改由 TrendConfiguration 独立分级限流，不再被全站敏感写桶误伤或反占他人改密额度。
+            assertThat(send(client, post("/api/manage/trend/briefings", "{}")).statusCode()).isEqualTo(401);
             assertThat(send(client, post("/api/auth/logout", "{}")).statusCode()).isEqualTo(400);
 
             String oversized = "x".repeat(384 * 1024 + 1);

@@ -194,6 +194,12 @@ async function setupOwnerHarness(t, initialUser) {
       return globalThis.__ownerUserStore
     }
   `)
+  const fakeTrendEditionUrl = dataUrl(`
+    export function clearTrendEditionCache() {
+      globalThis.__ownerHarness.cacheClears += 1
+    }
+  `)
+  state.cacheClears = 0
 
   const apiIndexMod = await import(fakeApiIndexUrl)
   const modUrl = await typeScriptModuleUrl(
@@ -203,6 +209,7 @@ async function setupOwnerHarness(t, initialUser) {
       "'../../api/index'": `'${fakeApiIndexUrl}'`,
       "'../../api/trend'": `'${fakeTrendApiUrl}'`,
       "'../../stores/useUserStore'": `'${fakeUserStoreUrl}'`,
+      "'./useTrendEdition'": `'${fakeTrendEditionUrl}'`,
     },
   )
   const { useTrendOwner } = await import(modUrl)
@@ -1070,6 +1077,68 @@ test('TrendTaskProgress.vue 去除常驻「按需」副文案，按状态对齐�
         assert.ok(metaIndex >= 0 && detailsIndex > metaIndex, '资料与正文覆盖应位于受理时间等固定文本下方')
         assert.ok(timeIndex > detailsIndex, '执行时间应紧跟资料与正文覆盖统一收纳在下方')
       }
+    })
+  }
+})
+
+test('useTrendOwner 发布新日报或生成新简报后主动清空星潮只读缓存，失败与复用不误清', async (t) => {
+  const cases = [
+    {
+      name: '日报任务从运行中发布成功（SUCCEEDED）后清空星潮缓存',
+      finalJobState: 'SUCCEEDED',
+      briefingOutcome: 'REUSED',
+      expectClearsAfterJob: 1,
+      expectClearsAfterBriefing: 1,
+    },
+    {
+      name: '日报任务失败（FAILED）不误清缓存，但生成新简报（GENERATED）后清空缓存',
+      finalJobState: 'FAILED',
+      briefingOutcome: 'GENERATED',
+      expectClearsAfterJob: 0,
+      expectClearsAfterBriefing: 1,
+    },
+  ]
+
+  for (const item of cases) {
+    await t.test(item.name, async (st) => {
+      const { useTrendOwner, state } = await setupOwnerHarness(st)
+      const jobId = 'aaaaaaaa-1111-4222-8333-444444444444'
+      let pollCount = 0
+      state.handlers.submitTrendJob = async () => ({
+        accepted: true,
+        replayed: false,
+        job: makeJob({ jobId, state: 'RUNNING', phase: 'ANALYZE' }),
+      })
+      state.handlers.getTrendJob = async () => {
+        pollCount += 1
+        return makeJob({
+          jobId,
+          state: pollCount === 1 ? item.finalJobState : 'RUNNING',
+          phase: item.finalJobState === 'FAILED' ? 'FETCH' : 'DONE',
+        })
+      }
+      state.handlers.generateTrendBriefing = async () => ({
+        outcome: item.briefingOutcome,
+        briefing: makeBriefing({ status: 'READY' }),
+      })
+
+      const scope = effectScope()
+      st.after(() => scope.stop())
+      const owner = scope.run(() => useTrendOwner())
+      await flushMicrotasks()
+      assert.equal(state.cacheClears, 0)
+
+      await owner.submit()
+      await flushMicrotasks()
+      assert.equal(state.cacheClears, 0)
+
+      await owner.refreshJob()
+      await flushMicrotasks()
+      assert.equal(state.cacheClears, item.expectClearsAfterJob)
+
+      await owner.generateBriefing()
+      await flushMicrotasks()
+      assert.equal(state.cacheClears, item.expectClearsAfterBriefing)
     })
   }
 })

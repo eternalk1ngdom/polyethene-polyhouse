@@ -1,7 +1,10 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError } from '../api/index'
+import type { CoverKey } from '../api/profileCovers'
 import { deleteLocalCover } from '../utils/localProfileCover'
+import { clearCoverHint, writeOfficialCoverHint } from '../utils/profileCoverHint'
+import { clearRememberedUsername, syncRememberedUsername } from '../utils/rememberedAccount'
 import {
   AuthCommandError,
   deregister as deregisterAccount,
@@ -87,6 +90,7 @@ export const useUserStore = defineStore('user', () => {
     status.value = 'authenticated'
     sessionMessage.value = ''
     cacheProfile()
+    if (profile.equippedCover) writeOfficialCoverHint(profile.id, profile.equippedCover)
   }
 
   /** 已提交交易的余额同时作为成长资料暂时不可用时的回退值。 */
@@ -94,6 +98,16 @@ export const useUserStore = defineStore('user', () => {
     if (currentToken !== token.value || user.value?.id !== id) return
     profileRevision++
     user.value = { ...user.value, coins }
+    cacheProfile()
+  }
+
+  /** 卡面目录或佩戴操作确认最新官方卡面后，同步内存资料与按 userId 隔离的本地首帧提示。 */
+  function applyEquippedCover(currentToken: string, id: string, equippedCover: CoverKey): void {
+    if (currentToken !== token.value || user.value?.id !== id) return
+    writeOfficialCoverHint(id, equippedCover)
+    if (user.value.equippedCover === equippedCover) return
+    profileRevision++
+    user.value = { ...user.value, equippedCover }
     cacheProfile()
   }
 
@@ -203,6 +217,9 @@ export const useUserStore = defineStore('user', () => {
         status.value = 'authenticated'
         sessionMessage.value = ''
         cacheProfile()
+        if (profile.equippedCover) writeOfficialCoverHint(profile.id, profile.equippedCover)
+        // 账号改名审核通过后，经 /api/auth/me 自动把新账号同步到本地“记住上次登录账号”。
+        syncRememberedUsername(profile.username)
       } catch (error: unknown) {
         if (
           revision !== submittedRevision ||
@@ -278,11 +295,15 @@ export const useUserStore = defineStore('user', () => {
       }
       throw error
     }
-    // 请求等待期间若已登录另一账号或取得新 Token，旧响应不能清掉新会话。
-    if (token.value === submittedToken && revision === submittedRevision) clearSession()
-    if (cancelAccount && submittedUserId) {
-      // 账号已由服务端注销。浏览器拒绝访问存储时，仍维持注销成功结果。
-      void deleteLocalCover(submittedUserId).catch(() => undefined)
+    // 请求等待期间若已登录另一账号或取得新 Token，旧响应不能清掉新会话或误删新账号的记住名。
+    const sameSession = token.value === submittedToken && revision === submittedRevision
+    if (sameSession) clearSession()
+    if (cancelAccount) {
+      if (sameSession) clearRememberedUsername()
+      if (submittedUserId) {
+        clearCoverHint(submittedUserId)
+        void deleteLocalCover(submittedUserId).catch(() => undefined)
+      }
     }
   }
 
@@ -308,6 +329,7 @@ export const useUserStore = defineStore('user', () => {
     changePassword,
     setSession,
     applyCoverBalance,
+    applyEquippedCover,
     clearSession,
     expireSession,
     login,

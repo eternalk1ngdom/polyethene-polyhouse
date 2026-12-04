@@ -36,9 +36,13 @@ public class TrendConfiguration {
                                                                               ApiLimitProperties limits) {
         var readBudget = new ApiRequestBudget(limits.trendManageRead(), System::nanoTime);
         var writeBudget = new ApiRequestBudget(limits.trendManageWrite(), System::nanoTime);
-        var registration = new FilterRegistrationBean<>(new ApiRequestLimitFilter(json, request ->
-                HttpMethod.GET.matches(request.getMethod()) || HttpMethod.HEAD.matches(request.getMethod())
-                        ? readBudget : writeBudget));
+        var registration = new FilterRegistrationBean<>(new ApiRequestLimitFilter(json, request -> {
+            String method = request.getMethod();
+            if (HttpMethod.OPTIONS.matches(method)) {
+                return null;
+            }
+            return HttpMethod.GET.matches(method) || HttpMethod.HEAD.matches(method) ? readBudget : writeBudget;
+        }));
         registration.setName("trendManagementLimit");
         registration.addUrlPatterns("/api/manage/trend/*");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 14);

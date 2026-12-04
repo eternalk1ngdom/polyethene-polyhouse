@@ -18,9 +18,13 @@ const controllerUrl = await compile('../../src/composables/useRuleShare.ts', {
   vue: import.meta.resolve('vue'),
   '../utils/ruleShare': pureUrl,
 })
-const { encodeRuleShare, parseRuleShare, createRuleShareUrl, RULE_SHARE_MAX_LENGTH } = await import(
-  pureUrl
-)
+const {
+  encodeRuleShare,
+  extractRuleShareHash,
+  parseRuleShare,
+  createRuleShareUrl,
+  RULE_SHARE_MAX_LENGTH,
+} = await import(pureUrl)
 const { useRuleShare } = await import(controllerUrl)
 const rules = [
   { search: '小明😀 ', replace: '小蓝\n ' },
@@ -107,6 +111,34 @@ test('完整网址保留部署子路径但不带查询；8000 边界不截断，
       })),
     ),
   )
+})
+
+test('Hash 路由（GitHub Pages）生成分享链接保留 #/replace 前缀不触发 404，并正确提取与统计规则', () => {
+  const pagesUrl = 'https://eternalk1ngdom.github.io/polyethene-polyhouse/#/replace?tmp=1#old'
+  const link = createRuleShareUrl(pagesUrl, rules)
+  const parsed = new URL(link)
+  assert.equal(parsed.pathname, '/polyethene-polyhouse/')
+  assert.equal(parsed.search, '')
+  assert.ok(parsed.hash.startsWith('#/replace#r='), `实际 hash 为 ${parsed.hash}`)
+  const fragment = extractRuleShareHash(parsed.hash)
+  assert.ok(fragment.startsWith('#r='))
+  assert.deepEqual(parseRuleShare(fragment).rules, rules)
+  assert.equal(extractRuleShareHash('#/replace'), '')
+  assert.equal(extractRuleShareHash('#tools'), '#tools')
+
+  // 通过 useRuleShare 在 Hash 路由地址下生成分享链接也能准确算出规则条数。
+  const hashController = useRuleShare({
+    baseUrl: () => pagesUrl,
+    clearHash: async () => true,
+    copy: async () => {},
+    canChoose: () => true,
+    loadRules: () => true,
+    restoreDraft: () => true,
+    keepCurrent: () => true,
+  })
+  assert.equal(hashController.generate(rules), true)
+  assert.equal(hashController.generatedCount.value, 2)
+  assert.ok(new URL(hashController.generated.value).hash.startsWith('#/replace#r='))
 })
 
 function fixture() {

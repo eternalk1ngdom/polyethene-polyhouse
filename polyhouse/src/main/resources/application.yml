@@ -57,6 +57,7 @@ polyhouse:
     schedule:
       enabled: ${POLYHOUSE_TREND_SCHEDULE_ENABLED:false}
       daily-time: ${POLYHOUSE_TREND_DAILY_TIME:06:30}
+      window-minutes: ${POLYHOUSE_TREND_SCHEDULE_WINDOW_MINUTES:10}
       retry-delay-minutes: 45
       # 过点自动补采当日默认严格关闭，仅建议本机按需显式开启；同日仍绝不重复受理。
       catch-up-today: ${POLYHOUSE_TREND_SCHEDULE_CATCH_UP_TODAY:false}

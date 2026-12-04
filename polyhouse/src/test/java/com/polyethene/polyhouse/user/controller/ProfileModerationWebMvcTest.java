@@ -31,7 +31,7 @@ class ProfileModerationWebMvcTest {
  @MockBean private AuthService auth;
  @MockBean private ProfileModerationService profiles;
  private static final String REQUEST="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
- @BeforeEach void defaults(){identity(UserRoleEnum.OWNER,false);when(profiles.queue(any(),any())).thenReturn(new ProfileReviewPageVO(List.of(),"0",1,20));when(profiles.mine(any())).thenReturn(new ProfileStatusVO(List.of(),5,2));}
+ @BeforeEach void defaults(){identity(UserRoleEnum.OWNER,false);when(profiles.queue(any(),any())).thenReturn(new ProfileReviewPageVO(List.of(),"0",1,20));when(profiles.mine(any())).thenReturn(new ProfileStatusVO(List.of(),5,2,2,null));}
  @AfterEach void contextCleared(){assertThat(UserContext.isAuthenticated()).isFalse();}
  @ParameterizedTest @EnumSource(UserRoleEnum.class)
  void allRolesCanApplyButOnlyOwnerCanReview(UserRoleEnum role)throws Exception{
@@ -57,6 +57,43 @@ class ProfileModerationWebMvcTest {
  @ValueSource(strings = {"{}", "{\"requestId\":\"bad\",\"nickname\":\"合法昵称\"}", "{\"requestId\":\""+REQUEST+"\",\"nickname\":\"含\\n换行\"}"})
  void invalidNicknameSubmissionNeverReachesService(String body)throws Exception{
   mvc.perform(post("/api/auth/nickname/submissions").header("Authorization","Bearer fixture").contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isBadRequest());
+  verifyNoInteractions(profiles);
+ }
+ @ParameterizedTest(name = "拒绝非法登录账号改名请求体")
+ @ValueSource(strings = {
+  "{}",
+  "{\"requestId\":\"bad\",\"username\":\"alice_2026\",\"currentPassword\":\"ValidPass123\"}",
+  "{\"requestId\":\""+REQUEST+"\",\"username\":\"abc\",\"currentPassword\":\"ValidPass123\"}",
+  "{\"requestId\":\""+REQUEST+"\",\"username\":\"bad-name\",\"currentPassword\":\"ValidPass123\"}",
+  "{\"requestId\":\""+REQUEST+"\",\"username\":\"alice 2026\",\"currentPassword\":\"ValidPass123\"}",
+  "{\"requestId\":\""+REQUEST+"\",\"username\":\"alice_2026\",\"currentPassword\":\"short7\"}",
+  "{\"requestId\":\""+REQUEST+"\",\"username\":\"alice_2026\",\"currentPassword\":\"密码超长测试密码超长测试密码超长测试密码超长测试密码超长测试\"}"
+ })
+ void invalidUsernameSubmissionNeverReachesService(String body)throws Exception{
+  mvc.perform(post("/api/auth/username/submissions").header("Authorization","Bearer fixture").contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isBadRequest());
+  verifyNoInteractions(profiles);
+ }
+ @Test void validUsernameSubmissionPassesAndPublishedRejectsUsername()throws Exception{
+  identity(UserRoleEnum.USER,false);
+  when(profiles.submitUsername(any(),eq("fixture"))).thenReturn(new ProfileSubmissionVO(
+   "99","1","ph000008",ProfileField.USERNAME,ProfileReviewStatus.PENDING,"1",REQUEST,"alice_2026",null,null,null,1));
+  mvc.perform(post("/api/auth/username/submissions").header("Authorization","Bearer fixture").contentType(MediaType.APPLICATION_JSON)
+   .content("{\"requestId\":\""+REQUEST+"\",\"username\":\"Alice_2026\",\"currentPassword\":\"ValidPass123\"}"))
+   .andExpect(status().isOk()).andExpect(header().string("Cache-Control","no-store"))
+   .andExpect(jsonPath("$.data.kind").value("USERNAME"));
+  identity(UserRoleEnum.OWNER,false);
+  mvc.perform(get("/api/manage/profile-reviews?kind=USERNAME").header("Authorization","Bearer fixture")).andExpect(status().isOk());
+  mvc.perform(get("/api/manage/profile-published?kind=USERNAME").header("Authorization","Bearer fixture")).andExpect(status().isBadRequest());
+  mvc.perform(post("/api/manage/accounts/42/profile/takedown").header("Authorization","Bearer fixture").contentType(MediaType.APPLICATION_JSON)
+   .content("{\"kind\":\"USERNAME\",\"expectedVersion\":0,\"expectedValue\":\"alice\",\"action\":\"TAKEDOWN\",\"reason\":\"非法下架\"}"))
+   .andExpect(status().isBadRequest());
+ }
+ @Test void usernameSubmissionRequiresAuthAndCompletedInitialPassword()throws Exception{
+  String body="{\"requestId\":\""+REQUEST+"\",\"username\":\"alice_2026\",\"currentPassword\":\"ValidPass123\"}";
+  mvc.perform(post("/api/auth/username/submissions").contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isUnauthorized());
+  identity(UserRoleEnum.USER,true);
+  mvc.perform(post("/api/auth/username/submissions").header("Authorization","Bearer fixture").contentType(MediaType.APPLICATION_JSON).content(body))
+   .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(40301));
   verifyNoInteractions(profiles);
  }
  @Test void invalidPathAndInitialCredentialNeverReachService()throws Exception{

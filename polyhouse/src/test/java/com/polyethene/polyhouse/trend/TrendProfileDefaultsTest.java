@@ -22,6 +22,7 @@ class TrendProfileDefaultsTest {
         assertFlag(environment, "ai.thinking-enabled", false);
         assertThat(environment.getProperty("polyhouse.trend.ai.thinking-effort")).isEqualTo("low");
         assertFlag(environment, "schedule.enabled", false);
+        assertThat(environment.getProperty("polyhouse.trend.schedule.window-minutes", Integer.class)).isEqualTo(10);
         assertFlag(environment, "cache.enabled", false);
     }
 
@@ -34,6 +35,7 @@ class TrendProfileDefaultsTest {
         assertFlag(environment, "ai.enabled", false);
         assertFlag(environment, "ai.thinking-enabled", false);
         assertFlag(environment, "schedule.enabled", false);
+        assertThat(environment.getProperty("polyhouse.trend.schedule.window-minutes", Integer.class)).isEqualTo(90);
     }
 
     @Test

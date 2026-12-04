@@ -34,13 +34,14 @@ const {
   setPasswordChangeRequiredHandler,
 } = await import(apiUrl)
 const authUrl = await compile('../../src/api/auth.ts', { './index': apiUrl })
+const validationUrl = await compile('../../src/utils/authValidation.ts')
 const actualUrl = await compile('../../src/api/profileModeration.ts', { './index': apiUrl })
 const { decodeSubmission } = await import(actualUrl)
 const storeUrl = dataUrl(
   'let store;export const useUserStore=()=>store;export const install=s=>{store=s}',
 )
 const mockUrl = dataUrl(
-  'let a;export const install=v=>{a=v};export const getProfileStatus=(...x)=>a.mine(...x);export const submitNickname=(...x)=>a.submit(...x);export const getReviews=(...x)=>a.reviews(...x);export const getPublished=(...x)=>a.published(...x);export const decideReview=(...x)=>a.decide(...x);export const changePublished=(...x)=>a.change(...x);export const privateImage=(...x)=>a.image(...x)',
+  'let a;export const install=v=>{a=v};export const getProfileStatus=(...x)=>a.mine(...x);export const submitNickname=(...x)=>a.submit(...x);export const submitUsername=(...x)=>a.submitUsername(...x);export const getReviews=(...x)=>a.reviews(...x);export const getPublished=(...x)=>a.published(...x);export const decideReview=(...x)=>a.decide(...x);export const changePublished=(...x)=>a.change(...x);export const privateImage=(...x)=>a.image(...x)',
 )
 const { install: installStore } = await import(storeUrl)
 const { install: installApi } = await import(mockUrl)
@@ -50,6 +51,7 @@ const replacements = {
   '../api/auth': authUrl,
   '../api/profileModeration': mockUrl,
   '../stores/useUserStore': storeUrl,
+  '../utils/authValidation': validationUrl,
 }
 const { useProfileSubmissions } = await import(
   await compile('../../src/composables/useProfileSubmissions.ts', replacements)
@@ -98,7 +100,13 @@ const record = {
   expiresAt: '2026-11-06T13:00:00',
   remainingToday: 1,
 }
-const status = { submissions: [record], avatarRemainingToday: 5, nicknameRemainingToday: 1 }
+const status = {
+  submissions: [record],
+  avatarRemainingToday: 5,
+  nicknameRemainingToday: 1,
+  usernameRemainingToday: 2,
+  usernameCooldownUntil: null,
+}
 const page = { items: [record], total: '1', page: 1, pageSize: 20 }
 
 function deferred() {
@@ -118,12 +126,18 @@ function fixture(t, kind = 'mine', api = {}, role = 'OWNER', initiallyActive = t
     isLoggedIn: true,
     requiresPasswordChange: false,
     token: 'fixture',
-    user: { id: '1', role, nickname: '旧公开昵称' },
+    user: { id: '1', username: 'ph000008', role, nickname: '旧公开昵称' },
   })
   installStore(store)
   installApi({
     mine: async () => status,
     submit: async (id, nickname) => ({ ...record, requestId: id, proposedValue: nickname }),
+    submitUsername: async (id, username) => ({
+      ...record,
+      kind: 'USERNAME',
+      requestId: id,
+      proposedValue: username,
+    }),
     reviews: async () => page,
     published: async () => ({ ...page, items: [] }),
     decide: async () => record,
@@ -660,12 +674,125 @@ test('头像和昵称预览不提交，通过可留空，驳回必须填写并�
   assert.equal(writes.length, 2)
   assert.match(f.c.dialogError.value, /请填写/)
   await f.c.submit(true)
+  const usernameReq = { ...record, kind: 'USERNAME', proposedValue: 'alice_2026' }
+  f.c.openDecision(usernameReq)
+  await f.c.submit(true)
   assert.deepEqual(
     writes.map(({ item, approve, reason }) => [item.kind, approve, reason]),
     [
       ['AVATAR', false, '  头像内容不合适  '],
       ['AVATAR', true, '通过头像审核'],
       ['NICKNAME', true, '通过昵称审核'],
+      ['USERNAME', true, '通过登录账号修改审核'],
     ],
   )
+})
+
+test('登录账号修改申请自动转小写、强制清空当前密码、弱网重试复用 requestId 且屋主禁用', async (t) => {
+  const calls = []
+  let failOnce = true
+  const f = fixture(
+    t,
+    'mine',
+    {
+      submitUsername: async (id, username, pwd) => {
+        calls.push({ id, username, pwd })
+        if (failOnce) {
+          failOnce = false
+          throw new ApiError('network timeout', 0)
+        }
+        return { ...record, kind: 'USERNAME', requestId: id, proposedValue: username }
+      },
+    },
+    'USER',
+  )
+  await nextTick()
+  f.c.desiredUsername.value = 'ph000099'
+  f.c.currentPassword.value = 'Password123!'
+  await f.c.submitUsername()
+  assert.match(f.c.usernameError.value, /系统保留号段/)
+  assert.equal(calls.length, 0)
+
+  f.c.desiredUsername.value = 'Alice_2026'
+  f.c.currentPassword.value = 'Password123!'
+  await f.c.submitUsername()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].username, 'alice_2026')
+  assert.equal(f.c.currentPassword.value, '', '失败后也必须立即清除内存中的当前密码')
+
+  f.c.currentPassword.value = 'Password123!'
+  await f.c.submitUsername()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].id, calls[0].id, '同一目标账号重试应沿用 requestId')
+  assert.equal(f.c.currentPassword.value, '')
+  assert.equal(f.c.desiredUsername.value, '')
+  assert.match(f.c.usernameNotice.value, /alice_2026/)
+
+  const ownerFixture = fixture(t, 'mine', {}, 'OWNER')
+  await nextTick()
+  ownerFixture.c.desiredUsername.value = 'owner_new'
+  ownerFixture.c.currentPassword.value = 'Password123!'
+  await ownerFixture.c.submitUsername()
+  assert.equal(calls.length, 2, '屋主账号不允许走在线改名提交')
+})
+
+test('同页纯只读切分类 30 秒内跳过重复拉取，到期、手动刷新、隐藏态强刷与换号均立即重拉', async (t) => {
+  let now = 1_764_000_000_000
+  t.mock.method(Date, 'now', () => now)
+  let reads = 0
+  const f = fixture(
+    t,
+    'mine',
+    {
+      mine: async () => {
+        reads += 1
+        return status
+      },
+    },
+    'USER',
+    true,
+  )
+  await nextTick()
+  assert.equal(reads, 1)
+
+  // 1. 29_999ms 边界内只读切走再切回：复用新鲜快照，0 次重复拉取
+  f.active.value = false
+  await nextTick()
+  now += 29_999
+  f.active.value = true
+  await nextTick()
+  assert.equal(reads, 1)
+
+  // 2. 满 30_000ms 到期后再切回：自动刷新
+  f.active.value = false
+  await nextTick()
+  now += 1
+  f.active.value = true
+  await nextTick()
+  assert.equal(reads, 2)
+
+  // 3. 窗口内点击手动刷新按钮：强制刷新
+  await f.c.load()
+  assert.equal(reads, 3)
+
+  // 4. 在其他分类提交头像后触发隐藏态 load() 标脏，再切回资料分类立即强刷
+  f.active.value = false
+  await nextTick()
+  await f.c.load()
+  assert.equal(reads, 3)
+  f.active.value = true
+  await nextTick()
+  assert.equal(reads, 4)
+
+  // 5. 换号立即清零并重拉，绝不复用上一账号的新鲜时间戳
+  f.store.user = { ...f.store.user, id: '99' }
+  f.store.token = 'tok-99'
+  await nextTick()
+  assert.equal(reads, 5)
+
+  // 6. 切离资料分类时立即清空内存里的当前密码，避免明文密码滞留父组件内存
+  f.c.currentPassword.value = 'TempPass123!'
+  f.active.value = false
+  await nextTick()
+  assert.equal(f.c.currentPassword.value, '')
 })

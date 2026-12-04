@@ -14,7 +14,11 @@ const growth = useUserGrowthStore()
 </script>
 
 <template>
-  <section class="growth-panel" :class="{ compact }" aria-label="账号成长">
+  <section
+    class="growth-panel"
+    :class="{ compact, 'max-level': growth.summary?.maxLevelReached }"
+    aria-label="账号成长"
+  >
     <template v-if="growth.summary">
       <div class="growth-heading">
         <div>
@@ -43,7 +47,13 @@ const growth = useUserGrowthStore()
         :percentage="growth.summary.progressPercent"
         :show-text="false"
         :stroke-width="compact ? 5 : 8"
-        :color="growth.summary.maxLevelReached ? 'var(--ph-accent-strong)' : 'var(--ph-brand)'"
+        :color="
+          growth.summary.maxLevelReached
+            ? 'var(--ph-accent-strong)'
+            : compact
+              ? 'var(--ph-accent)'
+              : 'var(--ph-brand)'
+        "
         :aria-label="`成长进度 ${growth.summary.progressPercent}%`"
       />
       <p class="next-level">
@@ -84,12 +94,17 @@ const growth = useUserGrowthStore()
       <p v-if="!compact" class="growth-note">
         有效登录后自动结算，每个自然日一次，多端共享。每天零点更新，升级不扣经验，等级不改变账号身份。
       </p>
+      <p v-if="growth.errorMessage" class="growth-refresh-error" role="status">
+        {{ growth.errorMessage }}
+      </p>
       <ElButton
         v-if="!compact || !growth.summary.dailyLoginRewardClaimed"
         text
         class="refresh-growth"
+        :loading="growth.refreshing"
+        :disabled="growth.refreshing"
         @click="growth.refresh()"
-        ><ElIcon><Refresh /></ElIcon>刷新成长状态</ElButton
+        ><ElIcon v-if="!growth.refreshing"><Refresh /></ElIcon>刷新成长状态</ElButton
       >
     </template>
     <div v-else-if="growth.status === 'error'" class="growth-unavailable" role="status">
@@ -218,6 +233,12 @@ h2 .el-icon {
   line-height: 1.9;
   margin: 18px 0 0;
 }
+.growth-refresh-error {
+  color: var(--el-color-danger);
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 10px 0 0;
+}
 .refresh-growth {
   color: var(--ph-brand);
   font-size: 12px;
@@ -235,43 +256,78 @@ h2 .el-icon {
 .growth-unavailable p {
   margin-top: 0;
 }
+/* 浮层紧凑版采用圆角内嵌凹槽 + 微浮奖励牌语义令牌，与独立个人中心完整面板互不干扰。 */
 .compact {
-  border: 0;
-  border-top: 1px solid var(--ph-line);
-  border-radius: 0;
-  margin: 0 10px;
-  padding: 16px 4px;
+  border: 1px solid var(--ph-popover-well-border);
+  border-radius: 12px;
+  background: var(--ph-popover-well-bg);
+  box-shadow: var(--ph-popover-well-shadow);
+  margin: 0 4px 10px;
+  padding: 12px 13px;
 }
 .compact .growth-heading {
-  margin-bottom: 15px;
+  margin-bottom: 9px;
 }
 .compact h2 {
   font-size: 12px;
 }
 .compact .level-badge {
-  padding: 3px 7px;
-  font-size: 10px;
+  background: var(--ph-popover-badge-bg);
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
 }
-.compact .progress-copy,
-.compact .next-level {
-  font-size: 10px;
+.compact .progress-copy {
+  margin-bottom: 6px;
+  font-size: 11px;
+}
+.compact .progress-copy strong {
+  color: var(--ph-popover-progress-ink);
+}
+.compact :deep(.el-progress-bar__outer) {
+  background-color: var(--ph-popover-track-bg);
+}
+.compact:not(.max-level) :deep(.el-progress-bar__inner) {
+  background-image: var(--ph-popover-progress-fill);
 }
 .compact .next-level {
-  margin: 9px 0 0;
+  font-size: 11px;
+  margin: 7px 0 0;
+  line-height: 1.6;
 }
 .compact .daily-reward {
-  margin-top: 12px;
-  padding: 10px;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border-color: var(--ph-popover-reward-border);
+  background: var(--ph-popover-reward-bg);
+}
+.compact .daily-reward.claimed {
+  background: var(--ph-popover-reward-claimed-bg);
+  border-color: var(--ph-popover-reward-claimed-border);
+}
+.compact .daily-reward.claimed .reward-title .el-icon {
+  color: var(--ph-success-ink);
 }
 .compact .reward-title {
-  font-size: 10px;
+  font-size: 11px;
+  gap: 6px;
 }
 .compact .daily-reward p {
   font-size: 11px;
-  margin: 8px 0 0;
+  margin: 5px 0 0;
 }
 .compact .daily-reward p > span {
-  margin-left: 14px;
+  margin-left: 12px;
+}
+.compact .refresh-growth {
+  min-height: 36px;
+  margin: 8px 0 -2px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.compact .refresh-growth:focus-visible {
+  outline-offset: 1px;
 }
 @media (max-width: 640px) {
   .growth-panel:not(.compact) {

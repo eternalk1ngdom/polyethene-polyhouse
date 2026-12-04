@@ -14,7 +14,10 @@ import com.polyethene.polyhouse.model.vo.LoginVO;
 import com.polyethene.polyhouse.model.vo.UserProfileVO;
 import com.polyethene.polyhouse.model.vo.UserGrowthVO;
 import com.polyethene.polyhouse.service.AuthService;
+import com.polyethene.polyhouse.service.ProfileCoverService;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -29,10 +32,22 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final ProfileCoverService profileCoverService;
 
-    /** 注入现有认证服务，Controller 不直接访问数据库或 Redis。 */
+    /** 注入现有认证服务与只读卡面服务，Controller 不直接访问数据库或 Redis。 */
+    @Autowired
+    public AuthController(AuthService authService, ObjectProvider<ProfileCoverService> profileCoverService) {
+        this(authService, profileCoverService.getIfAvailable());
+    }
+
+    /** 兼容仅注入 AuthService 的切片测试构造入口。 */
     public AuthController(AuthService authService) {
+        this(authService, (ProfileCoverService) null);
+    }
+
+    private AuthController(AuthService authService, ProfileCoverService profileCoverService) {
         this.authService = authService;
+        this.profileCoverService = profileCoverService;
     }
 
     /** 保留旧路径的明确关闭响应，旧页面或直接 HTTP 均不能绕过屋主受控开户。 */
@@ -49,11 +64,15 @@ public class AuthController {
         return Result.success(authService.login(request, client.clientIp()));
     }
 
-    /** 返回本次拦截器已核验的本人资料，省去同一请求第二次完整认证，不跨请求缓存身份。 */
+    /** 返回本次拦截器已核验的本人资料并无锁附带官方卡面提示，省去第二次完整认证且不抢用户行锁。 */
     @GetMapping("/me")
     @AllowInitialPassword
     public Result<UserProfileVO> me(@Valid CurrentUserDTO current) {
-        return Result.success(current.profile());
+        UserProfileVO profile = current.profile();
+        if (profileCoverService != null) {
+            profile = profileCoverService.attachEquippedCoverHint(profile);
+        }
+        return Result.success(profile);
     }
 
     /** 身份只来自唯一 Bearer 头的 DTO，统一认证仍按既定规则结算每日登录；展示查询不提供发奖入参。 */

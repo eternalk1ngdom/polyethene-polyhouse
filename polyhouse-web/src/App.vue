@@ -1,12 +1,41 @@
 <script setup lang="ts">
+import { watch } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
 import TopNavBar from './components/TopNavBar.vue'
 import BrandLogo from './components/BrandLogo.vue'
+import { useUserStore } from './stores/useUserStore'
+import { readCoverHint } from './utils/profileCoverHint'
+import { preloadOfficialCover } from './utils/profileCoverAssets'
+import { prefetchRoute } from './utils/routePrefetch'
+
+const userStore = useUserStore()
+
+// 登录或 /api/auth/me 捎带官方卡面后，按当前视口断点静默预热解码，进入个人空间时直接命中缓存秒出。
+watch(
+  [
+    () => userStore.user?.id,
+    () => userStore.user?.equippedCover,
+    () => userStore.requiresPasswordChange,
+  ],
+  ([userId, equippedCover, requiresPasswordChange]) => {
+    if (!userId || !equippedCover || requiresPasswordChange) return
+    if (readCoverHint(userId)?.localCoverEnabled === true) return
+    void preloadOfficialCover(equippedCover)
+  },
+  { immediate: true },
+)
+
+/** Hash 路由下避免原生 #main-content 改写路由触发 404，直接将键盘焦点与视口移至主内容区。 */
+function skipToMain(): void {
+  const main = document.getElementById('main-content')
+  main?.focus()
+  main?.scrollIntoView({ behavior: 'auto', block: 'start' })
+}
 </script>
 
 <template>
   <div class="app-shell">
-    <a class="skip-link" href="#main-content">跳到主要内容</a>
+    <a class="skip-link" href="#main-content" @click.prevent="skipToMain">跳到主要内容</a>
     <TopNavBar />
     <main id="main-content" class="main-content" tabindex="-1">
       <RouterView />
@@ -14,7 +43,13 @@ import BrandLogo from './components/BrandLogo.vue'
     <footer class="site-footer">
       <RouterLink class="footer-brand" to="/" aria-label="聚妙屋首页"><BrandLogo /></RouterLink>
       <p>给日常一点灵感，给繁琐一个解法。</p>
-      <RouterLink class="footer-link" to="/account">个人空间</RouterLink>
+      <RouterLink
+        class="footer-link"
+        to="/account"
+        @pointerenter="prefetchRoute('/account')"
+        @focus="prefetchRoute('/account')"
+        >个人空间</RouterLink
+      >
       <span class="version-note">Small tools. More possibilities.</span>
     </footer>
   </div>
@@ -52,11 +87,19 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-hit-active: #fbd680;
   --ph-del-bg: #f3e8ef;
   --ph-success-ink: #1f7a45;
+  --ph-danger-ink: #b42335;
   --ph-trend-cover: #deebf2;
   --ph-trend-cover-fade: none;
   --ph-trend-icon-bg: #deebf2;
   --ph-lilac-cover: #e7e1f7;
   --ph-peach-cover: #f5dfce;
+  --ph-cover-placeholder-base: linear-gradient(118deg, #f3f1ee 0%, #ebe9f2 52%, #f5efe9 100%);
+  --ph-cover-placeholder-shimmer: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.52) 50%,
+    transparent 80%
+  );
   --ph-cta-hover-bg: #b52b62;
   --ph-art-filter: none;
   --ph-trend-art-filter: none;
@@ -64,6 +107,28 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-theme-system: #154e78;
   --ph-theme-light: #d98218;
   --ph-theme-dark: #4b5fa8;
+  /* 右上角个人浮层卡语义色（浅色默认值）：淡紫柔粉氛围卡头 + 温润内嵌凹槽 + 微浮奖励牌。 */
+  --ph-popover-bg: #ffffff;
+  --ph-popover-border: #e5e5ec;
+  --ph-popover-cover-bg:
+    radial-gradient(ellipse 80% 110% at 88% 12%, rgba(234, 76, 137, 0.14) 0%, transparent 70%),
+    linear-gradient(135deg, #f3effb 0%, #fbf5f8 100%);
+  --ph-popover-cover-ring: rgba(234, 76, 137, 0.18);
+  --ph-popover-avatar-ring: #ffffff;
+  --ph-popover-badge-bg: #eceaf4;
+  --ph-popover-well-bg: #f5f4f8;
+  --ph-popover-well-border: #e8e7ef;
+  --ph-popover-well-shadow: inset 0 1px 2px rgba(13, 12, 34, 0.04);
+  --ph-popover-track-bg: #e4e3ec;
+  --ph-popover-progress-fill: linear-gradient(90deg, #ea4c89 0%, #c8356f 100%);
+  --ph-popover-progress-ink: #b52b62;
+  --ph-popover-reward-bg: #ffffff;
+  --ph-popover-reward-border: #e8e7ef;
+  --ph-popover-reward-claimed-bg: #ffffff;
+  --ph-popover-reward-claimed-border: #cce8d7;
+  --ph-popover-divider: #ececf1;
+  --ph-popover-item-hover: #f5f5f8;
+  --ph-popover-logout-hover: #fef2f3;
   /* 星潮阅读模块与主站共享白底，同时用海蓝语义色维持独立报刊气质。 */
   --st-surface: #ffffff;
   --st-card: #ffffff;
@@ -167,6 +232,7 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-hit-active: rgba(245, 194, 76, 0.52);
   --ph-del-bg: rgba(236, 122, 166, 0.24);
   --ph-success-ink: #6ee7a8;
+  --ph-danger-ink: #f87171;
   --ph-trend-cover: linear-gradient(
     180deg,
     #131f30 0%,
@@ -185,6 +251,13 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-trend-icon-bg: #1d3044;
   --ph-lilac-cover: linear-gradient(160deg, #211d36 0%, #161529 100%);
   --ph-peach-cover: linear-gradient(160deg, #1b2338 0%, #141a2b 100%);
+  --ph-cover-placeholder-base: linear-gradient(118deg, #1d2130 0%, #242a3d 52%, #1f2435 100%);
+  --ph-cover-placeholder-shimmer: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.06) 50%,
+    transparent 80%
+  );
   --ph-cta-hover-bg: #d85a8f;
   --ph-art-filter: brightness(0.92) drop-shadow(0 10px 14px rgba(10, 8, 22, 0.4));
   --ph-trend-art-filter: brightness(0.86) saturate(0.86) contrast(1.04);
@@ -193,6 +266,27 @@ import BrandLogo from './components/BrandLogo.vue'
   --ph-theme-system: #7ec2eb;
   --ph-theme-light: #f5b942;
   --ph-theme-dark: #9ec5ff;
+  --ph-popover-bg: #1d2130;
+  --ph-popover-border: #32384d;
+  --ph-popover-cover-bg:
+    radial-gradient(ellipse 80% 110% at 88% 12%, rgba(244, 114, 166, 0.16) 0%, transparent 70%),
+    linear-gradient(135deg, #2a243d 0%, #222638 100%);
+  --ph-popover-cover-ring: rgba(244, 114, 166, 0.22);
+  --ph-popover-avatar-ring: #1d2130;
+  --ph-popover-badge-bg: #262b3d;
+  --ph-popover-well-bg: #161924;
+  --ph-popover-well-border: rgba(238, 240, 246, 0.06);
+  --ph-popover-well-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.28);
+  --ph-popover-track-bg: #272c3e;
+  --ph-popover-progress-fill: linear-gradient(90deg, #f472a6 0%, #ff8fbe 100%);
+  --ph-popover-progress-ink: #f472a6;
+  --ph-popover-reward-bg: #202536;
+  --ph-popover-reward-border: #2e344a;
+  --ph-popover-reward-claimed-bg: #1e2733;
+  --ph-popover-reward-claimed-border: rgba(110, 231, 168, 0.22);
+  --ph-popover-divider: rgba(238, 240, 246, 0.08);
+  --ph-popover-item-hover: rgba(238, 240, 246, 0.065);
+  --ph-popover-logout-hover: rgba(248, 113, 113, 0.11);
   --st-surface: #101924;
   --st-card: #152231;
   --st-card-soft: #1a2a3c;
@@ -354,6 +448,15 @@ import BrandLogo from './components/BrandLogo.vue'
   border-radius: 18px;
   border-color: var(--ph-line);
   box-shadow: var(--ph-shadow-pop);
+}
+:global(.el-popover.el-popper.account-popover) {
+  padding: 10px;
+  background: var(--ph-popover-bg);
+  border-color: var(--ph-popover-border);
+}
+:global(.el-popover.el-popper.account-popover .el-popper__arrow::before) {
+  background: var(--ph-popover-bg);
+  border-color: var(--ph-popover-border);
 }
 :global(.el-input__wrapper) {
   transition: box-shadow 0.18s;

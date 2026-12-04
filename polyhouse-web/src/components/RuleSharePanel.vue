@@ -6,6 +6,7 @@ import type { ReplaceRule } from '../core/acReplacer'
 import type { StoredReplaceDraft } from '../utils/replaceDraft'
 import { isEmptyReplaceDraft } from '../utils/replaceDraft'
 import { useRuleShare } from '../composables/useRuleShare'
+import { extractRuleShareHash } from '../utils/ruleShare'
 
 interface Props {
   /** 生成时复制，接收链接不会自动更改它。 */
@@ -36,9 +37,10 @@ const router = useRouter()
 const share = useRuleShare({
   baseUrl: () => window.location.href,
   clearHash: async (expected) => {
-    if (route.name !== 'poly-replace' || window.location.hash !== expected) return true
+    if (route.name !== 'poly-replace' || extractRuleShareHash(window.location.hash) !== expected)
+      return true
     await router.replace({ path: route.path, query: route.query, hash: '' })
-    return window.location.hash !== expected
+    return extractRuleShareHash(window.location.hash) !== expected
   },
   copy: async (text) => {
     if (!navigator.clipboard) throw new Error('剪贴板不可用')
@@ -69,8 +71,8 @@ const hasEditing = computed(() => !isEmptyReplaceDraft(props.rules))
 watch(
   () => route.fullPath,
   () => {
-    // 使用原始片段校验，不让路由自动解码将非规范输入变成另一条有效规则链接。
-    void share.receive(window.location.hash)
+    // 使用原始片段校验，兼容 Hash 路由（#/replace#r=...）且不让路由自动解码篡改非规范编码。
+    void share.receive(extractRuleShareHash(window.location.hash))
   },
   { immediate: true },
 )

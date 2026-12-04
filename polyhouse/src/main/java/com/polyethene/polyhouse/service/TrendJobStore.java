@@ -10,6 +10,7 @@ import com.polyethene.polyhouse.model.vo.*;
 import com.polyethene.polyhouse.service.trend.*;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -95,40 +96,29 @@ public class TrendJobStore {
             var local = now.toInstant(ZoneOffset.UTC).atZone(ZoneId.of("Asia/Shanghai"));
             int delta = local.getHour() * 60 + local.getMinute() - schedule.startMinute();
             boolean catchUp = schedule.catchUpToday();
-            int initialAttempt = resolveAttemptWindow(delta, catchUp);
-            if (initialAttempt < 0) return null;
+            if (!inFirstWindow(delta, catchUp) && !inRetryWindow(delta)) return null;
             var slot = slot();
             var checkedNow = mapper.now();
             var checkedLocal = checkedNow.toInstant(ZoneOffset.UTC).atZone(ZoneId.of("Asia/Shanghai"));
             int checkedDelta = checkedLocal.getHour() * 60 + checkedLocal.getMinute() - schedule.startMinute();
             if (!local.toLocalDate().equals(checkedLocal.toLocalDate())) return null;
-            if (!catchUp) {
-                int expectedStart = initialAttempt == 0 ? 0 : schedule.retryDelayMinutes();
-                if (checkedDelta < expectedStart || checkedDelta >= expectedStart + 10) return null;
-            } else if (checkedDelta < 0) {
-                return null;
-            }
+            if (!inFirstWindow(checkedDelta, catchUp) && !inRetryWindow(checkedDelta)) return null;
             now = checkedNow;
             // 单槽所有读取与后续写入使用同一事务，等待超时会安全拒绝而不排外部请求。
             if (isSchedulePausedSafe()) return null;
             var day = local.toLocalDate();
             if (recover(slot, now) != null || scheduled.published(day)) return null;
             if (slot.lastAcceptedAt() != null && now.isBefore(slot.lastAcceptedAt().plusSeconds(60))) return null;
+            // 优先检查首次尝试：在宽窗口（如 90 分钟）或补采模式下，即便唤醒时间恰好落在原补偿时段，也先受理首次采集而不误拒。
+            var first = scheduled.lockAttempt(day, 0);
             int attempt;
-            if (!catchUp) {
-                attempt = initialAttempt;
-                if (scheduled.lockAttempt(day, attempt) != null) return null;
-                if (attempt == 1 && !canCompensate(scheduled.lockAttempt(day, 0))) return null;
+            if (first == null) {
+                if (!inFirstWindow(checkedDelta, catchUp)) return null;
+                attempt = 0;
+            } else if (inRetryWindow(checkedDelta) && scheduled.lockAttempt(day, 1) == null && canCompensate(first)) {
+                attempt = 1;
             } else {
-                // 过点补采开启时先查首次尝试，避免开机时间刚好落在原补偿窗口时被误判成补偿而拒采。
-                var first = scheduled.lockAttempt(day, 0);
-                if (first == null) {
-                    attempt = 0;
-                } else if (inRetryWindow(checkedDelta) && scheduled.lockAttempt(day, 1) == null && canCompensate(first)) {
-                    attempt = 1;
-                } else {
-                    return null;
-                }
+                return null;
             }
             var job = admit(java.util.UUID.randomUUID().toString(), null, null, slot, now);
             if (scheduled.insert(new TrendScheduleRecord(day, attempt, job.id(), now)) != 1) throw conflict();
@@ -136,13 +126,8 @@ public class TrendJobStore {
         });
     }
 
-    private int resolveAttemptWindow(int delta, boolean catchUp) {
-        if (catchUp) {
-            return delta >= 0 ? 0 : -1;
-        }
-        if (delta >= 0 && delta < 10) return 0;
-        if (inRetryWindow(delta)) return 1;
-        return -1;
+    private boolean inFirstWindow(int delta, boolean catchUp) {
+        return catchUp ? delta >= 0 : (delta >= 0 && delta < schedule.windowMinutes());
     }
 
     private boolean inRetryWindow(int delta) {
@@ -232,6 +217,20 @@ public class TrendJobStore {
         });
     }
 
+    /**
+     * 供自动日报发布后顺路触发 7 日简报前核对屋主急停状态；
+     * 未迁移急停列时向后兼容视为未暂停，数据库连接异常时保守视为已暂停以防误触发付费。
+     */
+    public boolean isSchedulePaused() {
+        try {
+            return Boolean.TRUE.equals(mapper.isSchedulePaused());
+        } catch (BadSqlGrammarException unmigrated) {
+            return false;
+        } catch (DataAccessException unavailable) {
+            return true;
+        }
+    }
+
     /** 未迁移 018 时安全回退为未暂停，保证仅迁移 010～014 的环境零报错兼容。 */
     private boolean isSchedulePausedSafe() {
         try {
@@ -275,7 +274,7 @@ public class TrendJobStore {
         if (!todayScheduledJobs.isEmpty()) {
             return "FAILED";
         }
-        if (nowMinute < startMinute + 10) {
+        if (nowMinute < startMinute + schedule.windowMinutes()) {
             return "WAITING_WINDOW";
         }
         return schedule.catchUpToday() ? "CATCH_UP_PENDING" : "MISSED_WINDOW";

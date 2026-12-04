@@ -6,6 +6,10 @@
 
 卡面版本表与星潮全套增量表已统一整合至 [002_schema_upgrade.sql](../../polyhouse/sql/002_schema_upgrade.sql)（含原 `016_profile_covers.sql`），适用于已有 `001` 账号库的一次性升级；若仅需单独追加卡面表，可截取其中 `sys_profile_cover_purchase` 与 `sys_profile_cover_preference` 建表段。先核对目标库名，执行后用 SHOW CREATE TABLE 分别核对 sys_profile_cover_purchase 的联合主键、正支出约束与外键，及 sys_profile_cover_preference 的账号主键与外键。应用回退时保留两表与用户余额，避免丢失真实支出的凭证。旧版前端会显示默认窗景。迁移不发币、不购买，也无需为旧账号补行。
 
+## 自定义登录账号先审后发增量迁移
+
+已有 `001+002` 库上线自定义登录账号改名审核前，先备份目标库并确认 `tidb_enable_check_constraint` 开启，再按序执行 [003_username_moderation.sql](../../polyhouse/sql/003_username_moderation.sql)：采用 TiDB 兼容的“先加新 `CHECK` 约束再删旧 `CHECK` 约束”顺序，将 `sys_profile_field.kind` 与 `sys_profile_submission.kind` 放开至 `('NICKNAME','AVATAR','USERNAME')`，并补充抢注查询索引 `idx_profile_kind_value`。回退前须停写并确认两表无 `kind='USERNAME'` 行，再按脚本注释中的“先加旧约束再删新约束与索引”顺序恢复。
+
 ## 建库与核对
 
 1. 本机停写并备份后，在 MySQL 客户端执行 `CREATE DATABASE polyhouse_db CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;`。使用 `USE polyhouse_db;` 选中目标。TiDB Cloud 使用控制台给出的 TLS 参数连接并明确选中目标空库。

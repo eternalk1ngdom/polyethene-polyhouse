@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElIcon } from 'element-plus'
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
+  CopyDocument,
   Crop,
   Document,
   Lock,
@@ -27,6 +29,15 @@ import { useUserStore } from '../stores/useUserStore'
 import { useUserGrowthStore } from '../stores/useUserGrowthStore'
 import { formatAccountNumber, userDisplayName, userRoleLabel } from '../utils/userPresentation'
 import { accountSections, resolveAccountSection } from '../utils/accountSections'
+import {
+  isCoverUrlDecoded,
+  isMobileCoverViewport,
+  officialCoverAssets,
+  preloadCoverUrl,
+  preloadOfficialCover,
+  resolveCoverImageUrl,
+} from '../utils/profileCoverAssets'
+import { readCoverHint, writeOfficialCoverHint } from '../utils/profileCoverHint'
 import { useProfileSubmissions } from '../composables/useProfileSubmissions'
 
 const userStore = useUserStore()
@@ -34,10 +45,36 @@ const accountUi = useAccountUiStore()
 const growth = useUserGrowthStore()
 const stats = computed(() => growth.summary ?? userStore.user)
 const refreshing = ref(false)
-const equippedCover = ref<CoverKey>('window')
-const localCoverImages = ref<{ desktop: string; mobile: string } | null>(null)
+// 目标官方卡面初始为 null，绝不写死 'window' 抢跑下载默认图。
+const targetOfficialCover = ref<CoverKey | null>(null)
+// 已解码就绪的官方卡面；未就绪前停留在柔和中性过渡底板。
+const renderedOfficialCover = ref<CoverKey | null>(null)
+const officialCoverReady = ref(false)
+const officialCoverInstant = ref(false)
+const coverLoadFailed = ref(false)
+// 仅当本机 localStorage 提示当前账号开启了本地图时，首帧暂缓显示底层官方图，等 IndexedDB 确认后再展示。
+const awaitingLocalCover = ref(false)
+const localCoverImages = shallowRef<{ desktop: string; mobile: string } | null>(null)
+const localCoverReady = ref(false)
 const avatarVisible = ref(false)
 const avatarNotice = ref('')
+const usernameCopied = ref(false)
+const copyFallbackMessage = ref('')
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+let coverLoadSequence = 0
+let localLoadSequence = 0
+let fadeFrame: number | undefined
+const activeCoverAttr = computed<string | undefined>(() => {
+  if (localCoverImages.value) return 'local'
+  if (awaitingLocalCover.value) return undefined
+  return renderedOfficialCover.value ?? undefined
+})
+const coverLoading = computed(() => {
+  if (localCoverImages.value) return !localCoverReady.value
+  if (awaitingLocalCover.value) return true
+  if (coverLoadFailed.value) return false
+  return !officialCoverReady.value
+})
 const route = useRoute()
 const router = useRouter()
 const sectionContainer = ref<HTMLElement>()
@@ -80,6 +117,138 @@ const toolShortcuts = [
 ]
 let refreshSequence = 0
 
+function cancelFadeFrame(): void {
+  if (fadeFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(fadeFrame)
+  }
+  fadeFrame = undefined
+}
+
+function revealOfficialCover(key: CoverKey, instant: boolean): void {
+  cancelFadeFrame()
+  coverLoadFailed.value = false
+  if (instant || renderedOfficialCover.value !== null) {
+    // 命中已解码缓存或跨卡面纠正时直接无缝切换，不退回空白底板。
+    renderedOfficialCover.value = key
+    officialCoverInstant.value = instant
+    officialCoverReady.value = true
+    return
+  }
+  // 从过渡底板首次呈现：先挂载 opacity:0，再在下一帧平滑淡入。
+  renderedOfficialCover.value = key
+  officialCoverInstant.value = false
+  officialCoverReady.value = false
+  if (typeof requestAnimationFrame === 'function') {
+    fadeFrame = requestAnimationFrame(() => {
+      fadeFrame = undefined
+      if (renderedOfficialCover.value === key) officialCoverReady.value = true
+    })
+  } else {
+    officialCoverReady.value = true
+  }
+}
+
+function activateOfficialCover(key: CoverKey): void {
+  const sequence = ++coverLoadSequence
+  coverLoadFailed.value = false
+  const targetUrl = resolveCoverImageUrl(key)
+  if (isCoverUrlDecoded(targetUrl)) {
+    revealOfficialCover(key, true)
+    return
+  }
+  void preloadOfficialCover(key).then((ok) => {
+    if (sequence !== coverLoadSequence || awaitingLocalCover.value || localCoverImages.value) return
+    if (ok) {
+      revealOfficialCover(key, false)
+    } else {
+      coverLoadFailed.value = true
+    }
+  })
+}
+
+function applyOfficialCoverTarget(key: CoverKey): void {
+  targetOfficialCover.value = key
+  if (userStore.user?.id) writeOfficialCoverHint(userStore.user.id, key)
+  if (awaitingLocalCover.value || localCoverImages.value) return
+  if (renderedOfficialCover.value === key && officialCoverReady.value) return
+  activateOfficialCover(key)
+}
+
+function handleLocalCoverChange(images: { desktop: string; mobile: string } | null): void {
+  awaitingLocalCover.value = false
+  const sequence = ++localLoadSequence
+  if (!images) {
+    localCoverImages.value = null
+    localCoverReady.value = false
+    if (
+      targetOfficialCover.value &&
+      (renderedOfficialCover.value !== targetOfficialCover.value || !officialCoverReady.value)
+    ) {
+      activateOfficialCover(targetOfficialCover.value)
+    }
+    return
+  }
+  // 已有本地自定义卡面，立即中止官方卡面加载，防止底层官方图闪烁。
+  coverLoadSequence++
+  localCoverImages.value = images
+  const targetUrl = isMobileCoverViewport() ? images.mobile : images.desktop
+  if (isCoverUrlDecoded(targetUrl)) {
+    localCoverReady.value = true
+    return
+  }
+  localCoverReady.value = false
+  void preloadCoverUrl(targetUrl).then((ok) => {
+    if (sequence !== localLoadSequence || localCoverImages.value !== images) return
+    if (ok) {
+      localCoverReady.value = true
+    } else {
+      handleLocalCoverError()
+    }
+  })
+}
+
+function handleLocalCoverError(): void {
+  localLoadSequence++
+  localCoverImages.value = null
+  localCoverReady.value = false
+  if (targetOfficialCover.value) {
+    activateOfficialCover(targetOfficialCover.value)
+  }
+}
+
+function resetAndHydrateCoverForSession(): void {
+  coverLoadSequence++
+  localLoadSequence++
+  cancelFadeFrame()
+  localCoverImages.value = null
+  localCoverReady.value = false
+  renderedOfficialCover.value = null
+  officialCoverReady.value = false
+  officialCoverInstant.value = false
+  coverLoadFailed.value = false
+  targetOfficialCover.value = null
+  awaitingLocalCover.value = false
+
+  if (!userStore.isLoggedIn || !userStore.user) return
+  if (userStore.requiresPasswordChange) {
+    // 首次改密会话不挂载卡面选择器，直接展示默认官图，避免停留在加载态。
+    targetOfficialCover.value = 'window'
+    activateOfficialCover('window')
+    return
+  }
+  const hint = readCoverHint(userStore.user.id)
+  const initialOfficial = userStore.user.equippedCover ?? hint?.officialCover ?? null
+  targetOfficialCover.value = initialOfficial
+  if (hint?.localCoverEnabled === true) {
+    // 本机最近启用了本地自定义卡面，先停留在柔和过渡底板等待 IndexedDB，不先闪官方图。
+    awaitingLocalCover.value = true
+    return
+  }
+  if (initialOfficial) {
+    activateOfficialCover(initialOfficial)
+  }
+}
+
 watch(
   [
     () => userStore.token,
@@ -90,12 +259,22 @@ watch(
   () => {
     refreshSequence++
     refreshing.value = false
-    equippedCover.value = 'window'
-    localCoverImages.value = null
     avatarVisible.value = false
     avatarNotice.value = ''
+    usernameCopied.value = false
+    copyFallbackMessage.value = ''
+    clearTimeout(copyTimer)
+    resetAndHydrateCoverForSession()
   },
-  { flush: 'sync' },
+  { immediate: true, flush: 'sync' },
+)
+
+watch(
+  () => userStore.user?.equippedCover,
+  (nextCover) => {
+    if (!nextCover || !userStore.isLoggedIn || userStore.requiresPasswordChange) return
+    applyOfficialCoverTarget(nextCover)
+  },
 )
 watch(
   [() => userStore.requiresPasswordChange, () => route.query.section],
@@ -108,7 +287,29 @@ watch(
 )
 onBeforeUnmount(() => {
   refreshSequence++
+  coverLoadSequence++
+  localLoadSequence++
+  cancelFadeFrame()
+  clearTimeout(copyTimer)
 })
+
+async function copyUsername(): Promise<void> {
+  const account = userStore.user?.username
+  if (!account) return
+  copyFallbackMessage.value = ''
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
+    await navigator.clipboard.writeText(account)
+    usernameCopied.value = true
+    clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => {
+      usernameCopied.value = false
+    }, 2000)
+  } catch {
+    usernameCopied.value = false
+    copyFallbackMessage.value = '浏览器暂不支持自动复制，请手动选中上方账号复制'
+  }
+}
 
 function openAvatar(): void {
   avatarVisible.value = true
@@ -120,10 +321,20 @@ async function refreshProfile(refreshSection = true): Promise<void> {
   const sequence = ++refreshSequence
   refreshing.value = true
   try {
-    await userStore.restoreSession()
+    // 已确认身份的普通会话并发核对 /me 与成长状态，缩短往返等待；未确认或首次改密态仍先等 /me。
+    const canConcurrentGrowth = userStore.isLoggedIn && !userStore.requiresPasswordChange
+    const sessionTask = userStore.restoreSession()
+    const growthTask = canConcurrentGrowth ? growth.refresh() : null
+    const submissionsTask =
+      refreshSection && canConcurrentGrowth ? submissions.load() : null
+    await sessionTask
     if (sequence === refreshSequence && userStore.isLoggedIn) {
-      await growth.refresh()
-      if (refreshSection && sequence === refreshSequence) await submissions.load()
+      await (growthTask ?? growth.refresh())
+      if (refreshSection && sequence === refreshSequence) {
+        await (submissionsTask ?? submissions.load())
+      }
+    } else {
+      await Promise.allSettled([growthTask, submissionsTask])
     }
   } finally {
     if (sequence === refreshSequence) refreshing.value = false
@@ -144,10 +355,41 @@ onMounted(() => {
     >
     <template v-if="userStore.isLoggedIn && userStore.user">
       <section class="profile-hero" aria-labelledby="profile-name">
-        <div class="profile-cover" :data-cover="equippedCover" aria-hidden="true">
-          <picture v-if="localCoverImages" class="local-cover-image">
+        <div
+          class="profile-cover"
+          :class="{ 'is-loading': coverLoading }"
+          :data-cover="activeCoverAttr"
+          aria-hidden="true"
+        >
+          <picture
+            v-if="renderedOfficialCover && !localCoverImages && !awaitingLocalCover"
+            class="official-cover-image"
+            :class="{ 'is-ready': officialCoverReady, 'is-instant': officialCoverInstant }"
+            :data-cover="renderedOfficialCover"
+          >
+            <source
+              media="(max-width: 560px)"
+              :srcset="officialCoverAssets[renderedOfficialCover].mobile"
+            />
+            <img
+              :src="officialCoverAssets[renderedOfficialCover].desktop"
+              alt=""
+              decoding="async"
+            />
+          </picture>
+          <picture
+            v-if="localCoverImages"
+            class="local-cover-image"
+            :class="{ 'is-ready': localCoverReady }"
+          >
             <source media="(max-width: 560px)" :srcset="localCoverImages.mobile" />
-            <img :src="localCoverImages.desktop" alt="" @error="localCoverImages = null" />
+            <img
+              :src="localCoverImages.desktop"
+              alt=""
+              decoding="async"
+              @load="localCoverReady = true"
+              @error="handleLocalCoverError"
+            />
           </picture>
         </div>
         <div class="profile-overview">
@@ -171,15 +413,28 @@ onMounted(() => {
               {{ userDisplayName(userStore.user)
               }}<span class="role-badge">{{ userRoleLabel(userStore.user.role) }}</span>
             </h1>
-            <p class="profile-account">@{{ userStore.user.username }}</p>
+            <p class="profile-account">
+              <span>@{{ userStore.user.username }}</span>
+              <ElButton
+                class="copy-account-button"
+                size="small"
+                :aria-label="usernameCopied ? '已复制登录账号' : '复制登录账号'"
+                @click="copyUsername"
+                ><ElIcon><Check v-if="usernameCopied" /><CopyDocument v-else /></ElIcon
+                >{{ usernameCopied ? '已复制' : '复制账号' }}</ElButton
+              >
+            </p>
+            <p v-if="copyFallbackMessage" class="copy-fallback" role="status">
+              {{ copyFallbackMessage }}
+            </p>
           </div>
           <div class="profile-actions">
             <ProfileCoverPicker
               v-if="!userStore.requiresPasswordChange"
               :key="userStore.token + ':' + userStore.user.id"
               :account-id="userStore.user.id"
-              @applied="equippedCover = $event"
-              @local="localCoverImages = $event"
+              @applied="applyOfficialCoverTarget($event)"
+              @local="handleLocalCoverChange($event)"
             >
               <template #avatar>
                 <UserAvatar
@@ -190,6 +445,13 @@ onMounted(() => {
               </template>
               <template #preview="{ cover }">
                 <div class="profile-cover cover-preview" :data-cover="cover">
+                  <picture
+                    class="official-cover-image is-ready is-instant"
+                    :data-cover="cover"
+                  >
+                    <source media="(max-width: 560px)" :srcset="officialCoverAssets[cover].mobile" />
+                    <img :src="officialCoverAssets[cover].desktop" alt="" decoding="async" />
+                  </picture>
                   <div class="preview-avatar">
                     <UserAvatar
                       :name="userDisplayName(userStore.user)"
@@ -296,7 +558,17 @@ onMounted(() => {
             </div>
             <div>
               <dt>登录账号</dt>
-              <dd>{{ userStore.user.username }}</dd>
+              <dd class="account-value-row">
+                <span>{{ userStore.user.username }}</span>
+                <ElButton
+                  class="copy-account-button"
+                  size="small"
+                  :aria-label="usernameCopied ? '已复制登录账号' : '复制登录账号'"
+                  @click="copyUsername"
+                  ><ElIcon><Check v-if="usernameCopied" /><CopyDocument v-else /></ElIcon
+                  >{{ usernameCopied ? '已复制' : '复制' }}</ElButton
+                >
+              </dd>
             </div>
             <div>
               <dt>用户编号</dt>
@@ -455,47 +727,86 @@ onMounted(() => {
 }
 .profile-cover {
   position: relative;
-  --cover-art: url('../assets/profile-window-panorama.webp');
+  isolation: isolate;
   height: 180px;
   padding: 25px 34px;
-  background: #f8dfc0 var(--cover-art) 92% center / cover no-repeat;
+  background: var(--ph-cover-placeholder-base);
   color: var(--ph-ink);
   font-size: 13px;
   letter-spacing: 0.08em;
+  overflow: hidden;
 }
+.profile-cover.is-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--ph-cover-placeholder-shimmer);
+  transform: translateX(-100%);
+  animation: cover-shimmer 1.8s ease-in-out infinite;
+}
+@keyframes cover-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+.official-cover-image,
+.official-cover-image img,
 .local-cover-image,
 .local-cover-image img {
   display: block;
   width: 100%;
   height: 100%;
 }
+.official-cover-image,
 .local-cover-image {
   position: absolute;
   inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms ease-out;
 }
+.official-cover-image {
+  z-index: 2;
+}
+.local-cover-image {
+  z-index: 3;
+}
+.official-cover-image.is-ready,
+.local-cover-image.is-ready {
+  opacity: 1;
+}
+.official-cover-image.is-instant {
+  transition: none;
+}
+.official-cover-image img,
 .local-cover-image img {
   object-fit: cover;
 }
+.official-cover-image[data-cover='window'] img {
+  object-position: 92% center;
+}
+.official-cover-image[data-cover='koi'] img,
+.official-cover-image[data-cover='astrolabe'] img {
+  object-position: 76% center;
+}
 .cover-preview {
   border-radius: 12px;
+  overflow: visible;
+}
+.cover-preview .official-cover-image {
+  border-radius: 12px;
+  overflow: hidden;
 }
 .preview-avatar {
   position: absolute;
+  z-index: 4;
   bottom: -14px;
   left: 15px;
   border: 3px solid var(--ph-elevated);
   border-radius: 50%;
   background: var(--ph-elevated);
-}
-.profile-cover[data-cover='koi'],
-.profile-cover[data-cover='astrolabe'] {
-  background: var(--cover-art) 76% center / cover no-repeat #17192e;
-}
-.profile-cover[data-cover='koi'] {
-  --cover-art: url('../assets/profile-koi-panorama.webp');
-}
-.profile-cover[data-cover='astrolabe'] {
-  --cover-art: url('../assets/profile-astrolabe-panorama.webp');
 }
 
 .profile-overview {
@@ -505,6 +816,7 @@ onMounted(() => {
   padding: 0 34px;
   margin-top: -36px;
   position: relative;
+  z-index: 1;
 }
 .avatar-edit {
   position: relative;
@@ -567,10 +879,33 @@ h1 {
   vertical-align: middle;
 }
 .profile-account {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 6px 0 0;
   font-size: 13px;
   color: var(--ph-muted);
   overflow-wrap: anywhere;
+}
+.account-value-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.copy-account-button {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.copy-account-button .el-icon {
+  margin-right: 4px;
+}
+.copy-fallback {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ph-muted);
 }
 .profile-actions {
   display: flex;
@@ -774,7 +1109,7 @@ h1 {
   border-top: 1px solid var(--ph-line);
 }
 .cancellation-row h3 {
-  color: #b42335;
+  color: var(--ph-danger-ink);
 }
 .action-error {
   margin-bottom: 12px;
@@ -881,15 +1216,8 @@ h1 {
   }
 }
 @media (max-width: 560px) {
-  .profile-cover {
-    --cover-art: url('../assets/profile-window-closeup.webp');
-    background-position: 67% center;
-  }
-  .profile-cover[data-cover='koi'] {
-    --cover-art: url('../assets/profile-koi-closeup.webp');
-  }
-  .profile-cover[data-cover='astrolabe'] {
-    --cover-art: url('../assets/profile-astrolabe-closeup.webp');
+  .official-cover-image img {
+    object-position: 67% center;
   }
 }
 @media (max-width: 480px) {

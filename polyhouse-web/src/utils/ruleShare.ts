@@ -43,6 +43,21 @@ export function encodeRuleShare(rules: unknown): string {
   return hash
 }
 
+/**
+ * 从浏览器原始 location.hash 中提取规则分享片段：
+ * - 兼容 Hash 路由（如 #/replace#r=...），取第二个 # 起的内容；
+ * - 兼容 History 路由（如 #r=...），原样返回；
+ * - 不含规则分享片段时返回空字符串。
+ */
+export function extractRuleShareHash(locationHash: string): string {
+  if (!locationHash) return ''
+  if (locationHash.startsWith('#/')) {
+    const nestedIndex = locationHash.indexOf('#', 1)
+    return nestedIndex === -1 ? '' : locationHash.slice(nestedIndex)
+  }
+  return locationHash
+}
+
 /** 外部数据只按固定 JSON 结构校验；普通锚点与分享链接分开处理。 */
 export function parseRuleShare(hash: string): SharedRules | null {
   if (!hash.startsWith('#r=')) return null
@@ -70,13 +85,20 @@ export function parseRuleShare(hash: string): SharedRules | null {
   })
 }
 
-/** 保留部署子路径，移除当前查询和片段，避免把无关网址数据一起分享。 */
+/** 保留部署子路径与 Hash 路由路径（如 #/replace），移除当前查询与旧片段，避免把无关网址数据一起分享。 */
 export function createRuleShareUrl(baseUrl: string, rules: unknown): string {
   const target = new URL(baseUrl)
   if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password)
     throw new Error('当前网址不支持生成分享链接')
+  const shareFragment = encodeRuleShare(rules)
   target.search = ''
-  target.hash = encodeRuleShare(rules)
+  if (target.hash.startsWith('#/')) {
+    // Hash 路由下必须保留 #/replace 路由前缀，否则会覆盖路由导致对方打开直接 404。
+    const routePath = target.hash.slice(1).split(/[?#]/u, 1)[0] ?? ''
+    target.hash = `${routePath}${shareFragment}`
+  } else {
+    target.hash = shareFragment
+  }
   const result = target.href
   if (result.length > RULE_SHARE_MAX_LENGTH)
     throw new Error('规则过长，无法生成分享链接；可先保存到本机词库，再导出 JSON 备份。')

@@ -1,6 +1,8 @@
 import { ApiError, apiRequest, apiImage, isRecord } from './index'
-/** 两种资料的版本互不影响。 */
-export type ProfileField = 'AVATAR' | 'NICKNAME'
+/** 各类资料审核的版本互不影响；登录账号仅支持先审后发，不进入公开下架列表。 */
+export type ProfileField = 'AVATAR' | 'NICKNAME' | 'USERNAME'
+/** 仅头像与昵称支持屋主已公开历史清点与下架。 */
+export type PublishableProfileField = 'AVATAR' | 'NICKNAME'
 /** 终态不能再次审核；历史已批准不代表仍公开。 */
 export type ReviewStatus =
   'PENDING' | 'APPROVED' | 'REJECTED' | 'SUPERSEDED' | 'EXPIRED' | 'INVALIDATED'
@@ -13,17 +15,21 @@ export interface ProfileSubmission {
   /** 当前申请状态。 */ status: ReviewStatus
   /** 审核必须匹配的版本。 */ version: string
   /** 提交防重编号。 */ requestId: string
-  /** 昵称纯文本，头像为 null。 */ proposedValue: string | null
+  /** 昵称或登录账号申请纯文本，头像为 null。 */ proposedValue: string | null
   /** 必要处理说明。 */ reason: string | null
   /** 上海提交时间。 */ createdAt: string
   /** 七天有效期。 */ expiresAt: string
   /** 本人提交响应的当日额度。 */ remainingToday: number
 }
-/** 本人只读历史和额度。 */
+/** 本人只读历史、当日额度与改名冷却截止时间。 */
 export interface ProfileStatus {
   /** 最近十条。 */ submissions: ProfileSubmission[]
   /** 头像剩余。 */ avatarRemainingToday: number
   /** 昵称剩余。 */ nicknameRemainingToday: number
+  /** 登录账号修改剩余。 */ usernameRemainingToday: number
+  /** 最近一次改名通过后的 30 天冷却截止时间（上海时区），未冷却时为 null。 */ usernameCooldownUntil:
+    | string
+    | null
 }
 /** 分页共用固定壳。 */
 export interface ReviewPage<T> {
@@ -36,7 +42,7 @@ export interface ReviewPage<T> {
 export interface PublishedProfile {
   /** 用户编号。 */ userId: string
   /** 账号。 */ username: string
-  /** 字段。 */ kind: ProfileField
+  /** 字段（仅头像/昵称）。 */ kind: PublishableProfileField
   /** 当前值。 */ value: string | null
   /** 并发版本。 */ version: string
   /** 是否经审核。 */ verified: boolean
@@ -45,7 +51,10 @@ export interface PublishedProfile {
 }
 const positive = (v: unknown): v is string => typeof v === 'string' && /^[1-9]\d*$/.test(v)
 const integer = (v: unknown): v is string => typeof v === 'string' && /^(0|[1-9]\d*)$/.test(v)
-const field = (v: unknown): v is ProfileField => v === 'AVATAR' || v === 'NICKNAME'
+const field = (v: unknown): v is ProfileField =>
+  v === 'AVATAR' || v === 'NICKNAME' || v === 'USERNAME'
+const publishableField = (v: unknown): v is PublishableProfileField =>
+  v === 'AVATAR' || v === 'NICKNAME'
 const states = ['PENDING', 'APPROVED', 'REJECTED', 'SUPERSEDED', 'EXPIRED', 'INVALIDATED']
 /** 不接收任意字段更新，只投影已验证契约。 */
 export function decodeSubmission(v: unknown): ProfileSubmission {
@@ -109,6 +118,10 @@ export function getProfileStatus(token: string): Promise<ProfileStatus> {
   return apiRequest(
     { method: 'GET', url: '/auth/profile-submissions' },
     (v) => {
+      // 向后兼容尚未升级 v1.1 的旧后端响应：缺省 usernameRemainingToday / usernameCooldownUntil 时安全回退，
+      // 但若字段存在且类型或范围非法仍严格按 502 拒绝。
+      const hasUsernameQuota = isRecord(v) && v.usernameRemainingToday !== undefined
+      const hasUsernameCooldown = isRecord(v) && v.usernameCooldownUntil !== undefined
       if (
         !isRecord(v) ||
         !Array.isArray(v.submissions) ||
@@ -118,13 +131,23 @@ export function getProfileStatus(token: string): Promise<ProfileStatus> {
         Number(v.avatarRemainingToday) > 5 ||
         !Number.isInteger(v.nicknameRemainingToday) ||
         Number(v.nicknameRemainingToday) < 0 ||
-        Number(v.nicknameRemainingToday) > 2
+        Number(v.nicknameRemainingToday) > 2 ||
+        (hasUsernameQuota &&
+          (!Number.isInteger(v.usernameRemainingToday) ||
+            Number(v.usernameRemainingToday) < 0 ||
+            Number(v.usernameRemainingToday) > 2)) ||
+        (hasUsernameCooldown &&
+          !(v.usernameCooldownUntil === null || typeof v.usernameCooldownUntil === 'string'))
       )
         throw new ApiError('资料申请状态不完整', 502)
       return {
         submissions: v.submissions.map(decodeSubmission),
         avatarRemainingToday: Number(v.avatarRemainingToday),
         nicknameRemainingToday: Number(v.nicknameRemainingToday),
+        usernameRemainingToday: hasUsernameQuota ? Number(v.usernameRemainingToday) : 0,
+        usernameCooldownUntil: hasUsernameCooldown
+          ? (v.usernameCooldownUntil as string | null)
+          : null,
       }
     },
     token,
@@ -138,6 +161,23 @@ export function submitNickname(
 ): Promise<ProfileSubmission> {
   return apiRequest(
     { method: 'POST', url: '/auth/nickname/submissions', data: { requestId, nickname } },
+    decodeSubmission,
+    token,
+  )
+}
+/** 自定义登录账号先审后发；附带本人当前密码由服务端核验，不落盘不回显。 */
+export function submitUsername(
+  requestId: string,
+  username: string,
+  currentPassword: string,
+  token: string,
+): Promise<ProfileSubmission> {
+  return apiRequest(
+    {
+      method: 'POST',
+      url: '/auth/username/submissions',
+      data: { requestId, username, currentPassword },
+    },
     decodeSubmission,
     token,
   )
@@ -184,7 +224,7 @@ function decodePublished(v: unknown): PublishedProfile {
     !isRecord(v) ||
     !positive(v.userId) ||
     typeof v.username !== 'string' ||
-    !field(v.kind) ||
+    !publishableField(v.kind) ||
     !(typeof v.value === 'string' || v.value === null) ||
     !integer(v.version) ||
     typeof v.verified !== 'boolean' ||
@@ -206,7 +246,7 @@ function decodePublished(v: unknown): PublishedProfile {
 /** 默认先清点旧内容，也可查看已批准资料进行下架。 */
 export function getPublished(
   page: number,
-  kind: ProfileField,
+  kind: PublishableProfileField,
   unverifiedOnly: boolean,
   token: string,
 ): Promise<ReviewPage<PublishedProfile>> {

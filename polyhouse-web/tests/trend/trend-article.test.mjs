@@ -183,10 +183,25 @@ test('TrendProjectDetail 渲染分段正文、新标题与可选的技术风向�
     )[0]
     assert.ok(originalSection)
     const rawDesc = findAll(originalSection, (n) => n.tag === 'p' && n.props.class === 'original-raw')[0]
-    const zhDesc = findAll(originalSection, (n) => n.tag === 'p' && n.props.class === 'original-zh')[0]
+    const zhBlock = findAll(originalSection, (n) => n.props.class === 'original-zh')[0]
+    const zhLabel = findAll(zhBlock, (n) => n.props.class === 'original-zh-label')[0]
+    const zhText = findAll(zhBlock, (n) => n.props.class === 'original-zh-text')[0]
     assert.equal(collectText(rawDesc).trim(), 'Developers can package tools for Cursor as plugins.')
-    assert.ok(collectText(zhDesc).includes('参考译文'))
-    assert.ok(collectText(zhDesc).includes('开发者可将工具打包为 Cursor 插件的示例与目录仓库。'))
+    assert.equal(collectText(zhLabel).trim(), '参考译文')
+    assert.equal(
+      collectText(zhText).trim(),
+      '开发者可将工具打包为 Cursor 插件的示例与目录仓库。',
+    )
+
+    // 不再在正文区渲染「解读依据」下拉框，模型名自然归入右侧快照列表且底部仅留单一采集时间
+    assert.equal(findAll(root, (n) => n.tag === 'details').length, 0)
+    const aside = findAll(root, (n) => n.tag === 'aside')[0]
+    assert.ok(aside)
+    const asideText = collectText(aside)
+    assert.ok(asideText.includes('解读模型'))
+    assert.ok(asideText.includes('deepseek-flash'))
+    assert.ok(asideText.includes('采集于'))
+    assert.ok(!asideText.includes('生成于'))
   })
 
   // 2. 历史规则（trendSignal 与 descriptionZh 均为 null）：不渲染风向与译文，单段正文正常渲染
@@ -206,7 +221,7 @@ test('TrendProjectDetail 渲染分段正文、新标题与可选的技术风向�
       findAll(usageV1, (n) => n.tag === 'p').map((n) => collectText(n).trim()),
       ['单段历史正文。'],
     )
-    assert.equal(findAll(root, (n) => n.tag === 'p' && n.props.class === 'original-zh').length, 0)
+    assert.equal(findAll(root, (n) => n.props.class === 'original-zh').length, 0)
   })
 
   // 3. 原简介为空或原简介与译文相同时，不重复展示译文
@@ -220,24 +235,44 @@ test('TrendProjectDetail 渲染分段正文、新标题与可选的技术风向�
       report: reportSame,
       project: reportSame.items[0],
     })
-    assert.equal(
-      findAll(sameRoot, (n) => n.tag === 'p' && n.props.class === 'original-zh').length,
-      0,
-    )
+    assert.equal(findAll(sameRoot, (n) => n.props.class === 'original-zh').length, 0)
 
     const reportNoDesc = makeReportPayload({}, false, { description: null })
     const { root: noDescRoot } = mountHeadless(st, DetailComp, {
       report: reportNoDesc,
       project: reportNoDesc.items[0],
     })
-    assert.equal(
-      findAll(noDescRoot, (n) => n.tag === 'p' && n.props.class === 'original-zh').length,
-      0,
-    )
+    assert.equal(findAll(noDescRoot, (n) => n.props.class === 'original-zh').length, 0)
     const origNoDesc = findAll(
       noDescRoot,
       (n) => n.tag === 'section' && n.props.class === 'original',
     )[0]
     assert.ok(collectText(origNoDesc).includes('仓库未提供简介。'))
+  })
+
+  // 4. 无 AI 解读时：右侧快照不显示解读模型，正文保留原始简介与缺稿提示
+  await t.test('无 AI 解读时右侧快照省略解读模型且保留原始简介与缺稿提示', (st) => {
+    const reportMissing = makeReportPayload({}, false, {
+      insight: null,
+      insightStatus: 'FAILED',
+      insightReason: 'INVALID_OUTPUT',
+    })
+    const { root } = mountHeadless(st, DetailComp, {
+      report: reportMissing,
+      project: reportMissing.items[0],
+    })
+    assert.equal(findAll(root, (n) => n.tag === 'details').length, 0)
+    const aside = findAll(root, (n) => n.tag === 'aside')[0]
+    assert.ok(aside)
+    assert.ok(!collectText(aside).includes('解读模型'))
+    const originalSection = findAll(
+      root,
+      (n) => n.tag === 'section' && n.props.class === 'original',
+    )[0]
+    assert.ok(originalSection)
+    assert.equal(findAll(root, (n) => n.props.class === 'original-zh').length, 0)
+    const copyNote = findAll(root, (n) => n.tag === 'p' && n.props.class === 'note')[0]
+    assert.ok(copyNote)
+    assert.ok(collectText(copyNote).includes('本次生成的解读未通过校验'))
   })
 })
