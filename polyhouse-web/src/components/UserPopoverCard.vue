@@ -8,6 +8,7 @@ import { formatAccountNumber, userDisplayName, userRoleLabel } from '../utils/us
 import UserAvatar from './UserAvatar.vue'
 import UserGrowthPanel from './UserGrowthPanel.vue'
 import { useUserGrowthStore } from '../stores/useUserGrowthStore'
+import { prefetchRoute } from '../utils/routePrefetch'
 
 /** 卡片只展示已验证资料，账号请求由外部共享操作层负责。 */
 interface Props {
@@ -53,7 +54,12 @@ const stats = computed(() => growth.summary ?? props.profile)
       </div>
     </dl>
     <UserGrowthPanel compact />
-    <RouterLink class="profile-link" to="/account" @click="emit('navigate')"
+    <RouterLink
+      class="profile-link"
+      to="/account"
+      @pointerenter="prefetchRoute('/account')"
+      @focus="prefetchRoute('/account')"
+      @click="emit('navigate')"
       ><span
         ><ElIcon><User /></ElIcon>个人中心</span
       ><ElIcon><ArrowRight /></ElIcon

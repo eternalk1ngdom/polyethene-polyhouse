@@ -6,6 +6,7 @@ import BrandLogo from './components/BrandLogo.vue'
 import { useUserStore } from './stores/useUserStore'
 import { readCoverHint } from './utils/profileCoverHint'
 import { preloadOfficialCover } from './utils/profileCoverAssets'
+import { prefetchRoute } from './utils/routePrefetch'
 
 const userStore = useUserStore()
 
@@ -35,7 +36,13 @@ watch(
     <footer class="site-footer">
       <RouterLink class="footer-brand" to="/" aria-label="聚妙屋首页"><BrandLogo /></RouterLink>
       <p>给日常一点灵感，给繁琐一个解法。</p>
-      <RouterLink class="footer-link" to="/account">个人空间</RouterLink>
+      <RouterLink
+        class="footer-link"
+        to="/account"
+        @pointerenter="prefetchRoute('/account')"
+        @focus="prefetchRoute('/account')"
+        >个人空间</RouterLink
+      >
       <span class="version-note">Small tools. More possibilities.</span>
     </footer>
   </div>

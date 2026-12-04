@@ -38,7 +38,14 @@ window.addEventListener('storage', (event: StorageEvent) => {
 document.addEventListener('visibilitychange', async () => {
   // 回到页面时核对最新身份，也让有效 Token 的跨日活跃奖励在服务端正常结算。
   if (document.visibilityState === 'visible') {
-    await userStore.restoreSession()
-    if (userStore.isLoggedIn) await growthStore.refresh()
+    const canConcurrentGrowth = userStore.isLoggedIn && !userStore.requiresPasswordChange
+    const sessionTask = userStore.restoreSession()
+    const growthTask = canConcurrentGrowth ? growthStore.refresh() : null
+    await sessionTask
+    if (userStore.isLoggedIn && !userStore.requiresPasswordChange) {
+      await (growthTask ?? growthStore.refresh())
+    } else if (growthTask) {
+      await Promise.allSettled([growthTask])
+    }
   }
 })

@@ -321,10 +321,20 @@ async function refreshProfile(refreshSection = true): Promise<void> {
   const sequence = ++refreshSequence
   refreshing.value = true
   try {
-    await userStore.restoreSession()
+    // 已确认身份的普通会话并发核对 /me 与成长状态，缩短往返等待；未确认或首次改密态仍先等 /me。
+    const canConcurrentGrowth = userStore.isLoggedIn && !userStore.requiresPasswordChange
+    const sessionTask = userStore.restoreSession()
+    const growthTask = canConcurrentGrowth ? growth.refresh() : null
+    const submissionsTask =
+      refreshSection && canConcurrentGrowth ? submissions.load() : null
+    await sessionTask
     if (sequence === refreshSequence && userStore.isLoggedIn) {
-      await growth.refresh()
-      if (refreshSection && sequence === refreshSequence) await submissions.load()
+      await (growthTask ?? growth.refresh())
+      if (refreshSection && sequence === refreshSequence) {
+        await (submissionsTask ?? submissions.load())
+      }
+    } else {
+      await Promise.allSettled([growthTask, submissionsTask])
     }
   } finally {
     if (sequence === refreshSequence) refreshing.value = false
