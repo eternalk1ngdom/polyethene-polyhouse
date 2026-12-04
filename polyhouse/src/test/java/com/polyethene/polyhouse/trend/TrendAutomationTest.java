@@ -379,6 +379,77 @@ class TrendAutomationTest {
         );
     }
 
+    @ParameterizedTest(name = "90 分钟晨间宽窗口契约（06:30~07:59）：{0}")
+    @MethodSource("wideMorningWindowCases")
+    void admitsFirstAndRetryWithinNinetyMinuteMorningWindowAndClosesAtEight(
+            String scenario,
+            LocalDateTime utcNow,
+            TrendScheduleRecord firstAttempt,
+            TrendJobRecord firstJob,
+            Integer expectedAttempt,
+            String expectedBeforeStatus) {
+        var jobMapper = mock(TrendJobMapper.class);
+        var scheduleMapper = mock(TrendScheduleMapper.class);
+        var txManager = mock(PlatformTransactionManager.class);
+        when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        when(jobMapper.now()).thenReturn(utcNow);
+        when(jobMapper.lockSlot()).thenReturn(new TrendJobSlot(null, 5L, utcNow.minusMinutes(5)));
+        when(jobMapper.isSchedulePaused()).thenReturn(false);
+        when(jobMapper.hasPendingFees()).thenReturn(false);
+        when(jobMapper.count()).thenReturn(10L);
+        when(jobMapper.insert(any())).thenReturn(1);
+        when(jobMapper.occupy(any(), eq(6L), eq(utcNow))).thenReturn(1);
+        when(jobMapper.recent(5)).thenReturn(firstJob == null ? List.of() : List.of(firstJob));
+
+        when(scheduleMapper.published(ANCHOR)).thenReturn(false);
+        when(scheduleMapper.byDay(ANCHOR)).thenReturn(firstAttempt == null ? List.of() : List.of(firstAttempt));
+        when(scheduleMapper.lockAttempt(ANCHOR, 0)).thenReturn(firstAttempt);
+        when(scheduleMapper.lockAttempt(ANCHOR, 1)).thenReturn(null);
+        if (firstAttempt != null && firstJob != null) {
+            when(jobMapper.lockJob(firstAttempt.jobId())).thenReturn(firstJob);
+        }
+        when(scheduleMapper.insert(any())).thenReturn(1);
+
+        var store = new TrendJobStore(
+                jobMapper, mock(TrendOwnerAuthorization.class), mock(TrendArchiveService.class),
+                new TrendProperties(true, null), new TrendJobProperties(true),
+                new TrendAiProperties(false, "", "deepseek-flash", BigDecimal.valueOf(2), BigDecimal.valueOf(8), 10_000_000L, false, "low"),
+                txManager,
+                new TrendScheduleProperties(true, "06:30", 45, false, 90),
+                scheduleMapper, new TrendBriefingProperties(true));
+
+        assertThat(store.scheduleStatus().todayStatus()).isEqualTo(expectedBeforeStatus);
+        var admitted = store.scheduleDue();
+        if (expectedAttempt == null) {
+            assertThat(admitted).isNull();
+            verify(scheduleMapper, never()).insert(any());
+        } else {
+            assertThat(admitted).isNotNull();
+            var captor = ArgumentCaptor.forClass(TrendScheduleRecord.class);
+            verify(scheduleMapper).insert(captor.capture());
+            assertThat(captor.getValue().attempt()).isEqualTo(expectedAttempt);
+        }
+    }
+
+    static Stream<Arguments> wideMorningWindowCases() {
+        var bj0629 = LocalDateTime.of(2026, 11, 25, 22, 29);
+        var bj0645 = LocalDateTime.of(2026, 11, 25, 22, 45);
+        var bj0718 = LocalDateTime.of(2026, 11, 25, 23, 18);
+        var bj0759 = LocalDateTime.of(2026, 11, 25, 23, 59);
+        var bj0800 = LocalDateTime.of(2026, 11, 26, 0, 0);
+        var attempt0 = new TrendScheduleRecord(ANCHOR, 0, JOB_ID, LocalDateTime.of(2026, 11, 25, 22, 30));
+        var failedCollecting = jobRecord(null, "FAILED", "COLLECTING", null);
+        return Stream.of(
+                Arguments.of("06:29 窗口前等待且不提前受理", bj0629, null, null, null, "WAITING_WINDOW"),
+                Arguments.of("06:45 抵御 GitHub Cron 延迟仍受理首次 attempt=0", bj0645, null, null, 0, "WAITING_WINDOW"),
+                Arguments.of("07:18 落入补偿时段但无首次尝试，仍优先受理首次 attempt=0", bj0718, null, null, 0, "WAITING_WINDOW"),
+                Arguments.of("07:18 已有首次抓取失败尝试，正常受理唯一补偿 attempt=1", bj0718, attempt0, failedCollecting, 1, "RETRY_PENDING"),
+                Arguments.of("07:59 晨间窗口最后一分钟仍受理首次 attempt=0", bj0759, null, null, 0, "WAITING_WINDOW"),
+                Arguments.of("07:59 已有首次失败尝试且已过补偿窗口，不再无限重试", bj0759, attempt0, failedCollecting, null, "FAILED"),
+                Arguments.of("08:00 满 90 分钟立即收口拒采并转为 MISSED_WINDOW", bj0800, null, null, null, "MISSED_WINDOW")
+        );
+    }
+
     @Test
     void catchUpRejectsAdmissionWhenClockCrossesMidnightWhileWaitingForSlot() {
         var jobMapper = mock(TrendJobMapper.class);

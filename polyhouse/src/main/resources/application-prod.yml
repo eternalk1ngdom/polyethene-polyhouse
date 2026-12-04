@@ -45,6 +45,10 @@ spring:
       timeout: 3s
 
 polyhouse:
+  trend:
+    schedule:
+      # 生产晨间首次受理窗口凑整为 90 分钟（北京 06:30～07:59），与外部唤醒窗口 06:20～08:00 严密对齐，抵御 GitHub Cron 延迟。
+      window-minutes: ${POLYHOUSE_TREND_SCHEDULE_WINDOW_MINUTES:90}
   # 生产环境统一 L1～L4 单实例分级预算（总并发严格封顶 6，守住 Render 512MB 与 TiDB 3 连接底线）。
   api-limits:
     api:
