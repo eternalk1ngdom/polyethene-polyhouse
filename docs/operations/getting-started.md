@@ -6,7 +6,7 @@
 
 | 范围 | 需要准备 |
 | --- | --- |
-| 在线体验 | 浏览器，访问[聚妙屋在线站](https://eternalk1ngdom.github.io/polyethene-polyhouse/)（星潮、妙替、妙压免登录可用；账号向屋主申请；另有按需同步的[独立根站](https://eternalk1ngdom.github.io/)） |
+| 在线体验 | 浏览器，访问[聚妙屋在线站](https://eternalk1ngdom.github.io/polyethene-polyhouse/)（星潮、妙替、妙压免登录可用；账号向屋主申请） |
 | 本地工具 | Git、Node.js/npm，先按[前端快速开始](../../README.md#前端快速开始)启动页面 |
 | 完整本地栈 | 上述环境、JDK 21、Maven、MySQL 8.0、Redis，按下文顺序操作 |
 

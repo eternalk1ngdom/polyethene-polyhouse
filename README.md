@@ -2,7 +2,7 @@
 
 聚妙屋是一个面向日常效率的轻量工具箱与开源阅读站：**星潮**聚合每日 GitHub 热门项目与中文风向解读，**妙替**在浏览器中批量替换文本，**妙压**按目标体积处理图片。文本与图片处理均在本机浏览器完成，全站支持跟随系统 / 浅色 / 深色三态主题（含星潮深海夜读），账号系统提供登录、成长、个人卡面、资料先审后发与受控账号管理。
 
-> **当前状态**：公网全链路已上线运行（TiDB Cloud + Render + GitHub Pages 自动发布，首期星潮 AI 开源日刊已实跑发布），目前处于 **v1.1 门面升级与稳定性打磨**阶段（按 `v1.1.0 → v1.1.1 → v1.1.2` 演进）。详细实施进度与验收证据见 [DEV_LOG.md](DEV_LOG.md)，开发阶段号与正式版本标签分别管理。
+> **当前状态**：公网全链路已上线运行（TiDB Cloud + Render + GitHub Pages 自动发布），当前线上版本为 **v1.1**（已集成星潮稳定性与 90 分钟晨间窗口、自定义登录账号先审后发、个人卡面首帧秒出、切页提速与个人浮层深浅色重构）。详细实施进度与验收证据见 [DEV_LOG.md](DEV_LOG.md)，开发阶段号与正式版本标签分别管理。
 
 ## 界面预览
 
@@ -18,7 +18,7 @@
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
-| 直接在线使用（推荐） | [打开聚妙屋在线站](https://eternalk1ngdom.github.io/polyethene-polyhouse/)（最新主推公网入口；另有按需同步的[独立根站](https://eternalk1ngdom.github.io/)） |
+| 直接在线使用（推荐） | [打开聚妙屋在线站](https://eternalk1ngdom.github.io/polyethene-polyhouse/)（唯一主推公网入口，随 `main` 自动发布） |
 | 本机使用妙替、妙压 | 按下面的[前端快速开始](#前端快速开始)操作 |
 | 本机运行星潮、账号与审核 | [完整首次运行指南](docs/operations/getting-started.md) |
 | 参与开发、提交修复 | [贡献指南](CONTRIBUTING.md) |
@@ -32,7 +32,7 @@
 | 星潮 | 每日 GitHub Trending 开源日刊、AI 中文结构化解读、近 7 日确定性热度统计与风口简报、归档日历（支持手动输入、月视图与 7 日高亮）、语言/分类/新面孔筛选及屋主发布台（含预算熔断、自动调度急停与四层缓存限流）。 |
 | 妙替 | 文件或文件夹勾选、字面替换、全文计数、有界预览与定位、ZIP、本机词库、整库备份、规则链接、可选草稿。最多 500 个候选，实际处理 20 文件、单个 2 MiB、合计 5 MiB，输入手选 UTF-8/GBK/GB18030，输出 UTF-8。 |
 | 妙压 | 单图或批量目标体积、JPEG DPI、成功项 ZIP、取消和重试。最多 20 张、合计 60 MiB，单张 20 MiB/4000 万像素。换底、PDF 与云预设不在已实现范围。 |
-| 账号与外观 | JWT 与 Redis 会话，电脑/移动端独立登录、资料和成长、官方/本地自定义卡面、退出和软注销、首次改密；全站支持跟随系统/浅色/深色三态主题与星潮深海夜读。屋主可创建普通用户、管理员、内部用户，初始密码一次交付；昵称和头像先审后发。 |
+| 账号与外观 | JWT 与 Redis 会话，电脑/移动端独立登录、资料和成长、官方/本地自定义卡面、退出和软注销、首次改密；全站支持跟随系统/浅色/深色三态主题与星潮深海夜读。屋主可创建普通用户、管理员、内部用户，初始密码一次交付；昵称、头像与自定义登录账号均支持先审后发。 |
 
 完整规则及失败、恢复、隐私边界请查[使用指南](docs/guides/features.md)。例如词库、草稿和分享链接包含明文规则，浏览器本地数据属于站点来源，退出账号不会清除。
 
@@ -82,4 +82,11 @@ npm run dev
 - MySQL/TiDB 建库、迁移、屋主初始化和回退见[数据库说明](docs/operations/database-bootstrap.md)及[已有账号屋主初始化](docs/operations/owner-bootstrap.md)。
 - 接口和运维见[账号安全](docs/operations/account-security.md)、[开户](docs/operations/account-provisioning.md)、[管理](docs/operations/account-management.md)、[资料审核](docs/operations/profile-moderation.md)和[头像存储](docs/operations/avatar-storage.md)。
 - 实现原理见[后端基础](docs/learning/backend-basics.md)，当前决策与任务见[计划索引](docs/plans/README.md)，线上专项状态见[上线清单](docs/dev-log/launch-preparation.md)。
-- 反馈问题或参与贡献见 [CONTRIBUTING.md](CONTRIBUTING.md)。当前仓库没有项目许可证文件，使用和分发授权需与维护者确认。
+- 反馈问题或参与贡献见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 致谢与声明
+
+- **开发辅助技能**：本项目开发期参考了基于 MIT 协议的 [ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)（固定存放于 `.agents/skills/ui-ux-pro-max/`，保留上游原版 `LICENSE`，仅作本地设计参考、非网站运行时依赖，详见[安装与使用记录](docs/operations/ui-ux-skill.md)）。
+- **开源生态**：感谢 Spring Boot、MyBatis-Plus、Hutool、Jsoup、Vue 3、Vite、Pinia、Element Plus、fflate 等开源项目及社区。
+- **星潮内容归属**：星潮收录的项目元数据来自 GitHub 公开页面，原项目权利归各开源作者所有；中文解读由 AI 辅助生成，仅供参考。
+- **素材与许可**：站内定制插画与官方卡面素材仅用于本项目展示，未经许可请勿单独提取商用。当前仓库暂未附带开源许可证文件，保留所有权利，使用和分发授权需与维护者确认。
