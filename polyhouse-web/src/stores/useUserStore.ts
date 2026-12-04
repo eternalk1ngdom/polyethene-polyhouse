@@ -295,11 +295,11 @@ export const useUserStore = defineStore('user', () => {
       }
       throw error
     }
-    // 请求等待期间若已登录另一账号或取得新 Token，旧响应不能清掉新会话。
-    if (token.value === submittedToken && revision === submittedRevision) clearSession()
+    // 请求等待期间若已登录另一账号或取得新 Token，旧响应不能清掉新会话或误删新账号的记住名。
+    const sameSession = token.value === submittedToken && revision === submittedRevision
+    if (sameSession) clearSession()
     if (cancelAccount) {
-      // 注销账号后立即清除本地记住的失效账号名；本地卡面与首帧视觉提示一并清理。
-      clearRememberedUsername()
+      if (sameSession) clearRememberedUsername()
       if (submittedUserId) {
         clearCoverHint(submittedUserId)
         void deleteLocalCover(submittedUserId).catch(() => undefined)

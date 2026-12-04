@@ -789,4 +789,10 @@ test('同页纯只读切分类 30 秒内跳过重复拉取，到期、手动刷�
   f.store.token = 'tok-99'
   await nextTick()
   assert.equal(reads, 5)
+
+  // 6. 切离资料分类时立即清空内存里的当前密码，避免明文密码滞留父组件内存
+  f.c.currentPassword.value = 'TempPass123!'
+  f.active.value = false
+  await nextTick()
+  assert.equal(f.c.currentPassword.value, '')
 })

@@ -24,9 +24,15 @@ const fixturesUrl = codeUrl(`
     addEventListener(type, fn) { listeners.set(type, fn) },
     removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type) },
   }
+  export const objectUrlStats = { created: 0, revoked: 0 }
   export const URL = {
-    createObjectURL: () => 'blob:cover',
-    revokeObjectURL: () => {},
+    createObjectURL: () => {
+      objectUrlStats.created += 1
+      return 'blob:cover-' + objectUrlStats.created
+    },
+    revokeObjectURL: () => {
+      objectUrlStats.revoked += 1
+    },
   }
   export class BroadcastChannel {
     constructor(name) { this.name = name; this.closed = false }
@@ -86,7 +92,7 @@ const { default: component } = await import(
     '../utils/profileCoverHint': fixturesUrl,
   })
 )
-const { clearHintWrites, handlers, hintWrites, installStores, listeners, resetFixtures } =
+const { clearHintWrites, handlers, hintWrites, installStores, listeners, objectUrlStats, resetFixtures } =
   await import(fixturesUrl)
 
 const renderer = createRenderer({
@@ -361,4 +367,43 @@ test('新后端捎带 equippedCover 时首入与回焦免发目录请求，打�
   assert.equal(f.exposed.picked.value, 'koi')
   assert.deepEqual(appliedToStore, [['u-1', 'koi']])
   assert.ok(hintWrites.some(([kind, id, value]) => kind === 'official' && id === 'u-1' && value === 'koi'))
+})
+
+test('本地自定义卡面在窗口回焦重读且内容未变时复用既有 ObjectURL，不重复吊销重建', async (t) => {
+  t.after(() => {
+    resetFixtures()
+    clearHintWrites()
+  })
+  objectUrlStats.created = 0
+  objectUrlStats.revoked = 0
+  const savedCover = {
+    desktop: new Blob(['desktop-webp'], { type: 'image/webp' }),
+    mobile: new Blob(['mobile-webp'], { type: 'image/webp' }),
+    enabled: true,
+    updatedAt: 1700000000000,
+  }
+  handlers.readLocalCover = async () => savedCover
+
+  const f = mountPicker({
+    user: {
+      user: { id: 'u-1', role: 'USER', level: 3, coins: '20', equippedCover: 'window' },
+    },
+  })
+  t.after(f.unmount)
+  await flushMicrotasks()
+  assert.equal(objectUrlStats.created, 2)
+  assert.equal(objectUrlStats.revoked, 0)
+
+  // 窗口回焦重读到同一份本地卡面，绝不能 revoke 并重建 blob URL 导致界面闪白。
+  listeners.get('focus')?.()
+  await flushMicrotasks()
+  assert.equal(objectUrlStats.created, 2)
+  assert.equal(objectUrlStats.revoked, 0)
+
+  // 其他标签页替换为新本地图后（updatedAt 变化），回焦才会吊销旧 URL 并创建新 URL。
+  handlers.readLocalCover = async () => ({ ...savedCover, updatedAt: 1700000005000 })
+  listeners.get('focus')?.()
+  await flushMicrotasks()
+  assert.equal(objectUrlStats.created, 4)
+  assert.equal(objectUrlStats.revoked, 2)
 })

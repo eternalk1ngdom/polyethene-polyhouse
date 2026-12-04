@@ -132,8 +132,9 @@ public class TrendReportService {
 
     private TrendReportVO loadPublishedReport(LocalDate date) {
         try {
-            if (cache != null && cache.enabled()) {
-                var header = date == null ? mapper.latestHeader() : mapper.publishedHeader(date);
+            // Redis 仅维护单槽最新期视图，指定历史期直接单次查库，避免多跑一次头部查询和必未命中的 Redis Lua 往返。
+            if (date == null && cache != null && cache.enabled()) {
+                var header = mapper.latestHeader();
                 if (header == null) throw new BusinessException(ErrorCode.NOT_FOUND);
                 String cached = cache.read(header);
                 if (cached != null) {

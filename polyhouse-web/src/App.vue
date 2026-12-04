@@ -24,11 +24,18 @@ watch(
   },
   { immediate: true },
 )
+
+/** Hash 路由下避免原生 #main-content 改写路由触发 404，直接将键盘焦点与视口移至主内容区。 */
+function skipToMain(): void {
+  const main = document.getElementById('main-content')
+  main?.focus()
+  main?.scrollIntoView({ behavior: 'auto', block: 'start' })
+}
 </script>
 
 <template>
   <div class="app-shell">
-    <a class="skip-link" href="#main-content">跳到主要内容</a>
+    <a class="skip-link" href="#main-content" @click.prevent="skipToMain">跳到主要内容</a>
     <TopNavBar />
     <main id="main-content" class="main-content" tabindex="-1">
       <RouterView />

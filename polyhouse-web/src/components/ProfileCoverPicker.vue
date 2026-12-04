@@ -94,6 +94,13 @@ function isCurrentAccount() {
   )
 }
 
+let lastLocalSignature: string | null = null
+
+function localCoverSignature(saved: LocalProfileCover | null): string {
+  if (!saved) return 'none'
+  return `${saved.enabled ? '1' : '0'}:${saved.updatedAt ?? 0}:${saved.desktop.size}:${saved.mobile.size}`
+}
+
 function clearImageUrls() {
   if (!imageUrls) return
   URL.revokeObjectURL(imageUrls.desktop)
@@ -110,10 +117,18 @@ async function loadLocal() {
   try {
     const saved = await readLocalCover(accountId)
     if (!isCurrentAccount() || request !== localSequence) return
-    clearImageUrls()
-    localCover.value = saved
+    const nextSignature = localCoverSignature(saved)
     const enabled = saved?.enabled === true
     writeLocalCoverHint(accountId, enabled)
+    // 窗口回焦重读 IndexedDB 时若本地图内容与开关均未变化，复用既有 ObjectURL，避免卡面淡出闪白。
+    if (lastLocalSignature === nextSignature && (!enabled || imageUrls !== null)) {
+      localCover.value = saved
+      localError.value = ''
+      return
+    }
+    clearImageUrls()
+    lastLocalSignature = nextSignature
+    localCover.value = saved
     if (enabled && saved)
       imageUrls = {
         desktop: URL.createObjectURL(saved.desktop),
@@ -124,6 +139,7 @@ async function loadLocal() {
   } catch (reason) {
     if (!isCurrentAccount() || request !== localSequence) return
     clearImageUrls()
+    lastLocalSignature = null
     localCover.value = null
     emit('local', null)
     localError.value =

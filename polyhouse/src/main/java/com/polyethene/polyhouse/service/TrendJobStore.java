@@ -10,6 +10,7 @@ import com.polyethene.polyhouse.model.vo.*;
 import com.polyethene.polyhouse.service.trend.*;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -214,6 +215,20 @@ public class TrendJobStore {
             }
             return scheduleStatus();
         });
+    }
+
+    /**
+     * 供自动日报发布后顺路触发 7 日简报前核对屋主急停状态；
+     * 未迁移急停列时向后兼容视为未暂停，数据库连接异常时保守视为已暂停以防误触发付费。
+     */
+    public boolean isSchedulePaused() {
+        try {
+            return Boolean.TRUE.equals(mapper.isSchedulePaused());
+        } catch (BadSqlGrammarException unmigrated) {
+            return false;
+        } catch (DataAccessException unavailable) {
+            return true;
+        }
     }
 
     /** 未迁移 018 时安全回退为未暂停，保证仅迁移 010～014 的环境零报错兼容。 */

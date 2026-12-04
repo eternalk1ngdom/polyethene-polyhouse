@@ -197,11 +197,15 @@ export function useProfileSubmissions(enabled: () => boolean = () => true) {
     { immediate: true, flush: 'sync' },
   )
   // 状态由个人页持有以保留非敏感草稿/原请求号，只有资料分类可见时才主动读取。
-  // 分类切换不取消已发送的写请求，也不把结果未知的操作当作新申请重发。
+  // 分类切换不取消已发送的写请求，但未在提交中离开资料区时立刻清空内存里的当前密码。
   watch(
     [() => store.token, () => store.user?.id, () => allowed.value, enabled],
     () => {
-      if (allowed.value && enabled()) void load({ ifStale: true })
+      if (allowed.value && enabled()) {
+        void load({ ifStale: true })
+      } else if (!usernameSaving.value) {
+        currentPassword.value = ''
+      }
     },
     { immediate: true },
   )

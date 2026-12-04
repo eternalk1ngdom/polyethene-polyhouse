@@ -50,7 +50,8 @@ export function isCoverUrlDecoded(url: string): boolean {
 }
 
 function rememberDecodedUrl(url: string): void {
-  if (decodedUrls.has(url)) return
+  // 一次性本地 blob: URL 随时可能被 revoke，不写入全局静态图缓存以免挤出官方卡面。
+  if (url.startsWith('blob:') || decodedUrls.has(url)) return
   if (decodedUrls.size >= MAX_DECODED_CACHE) {
     const oldest = decodedUrls.values().next().value
     if (oldest !== undefined) decodedUrls.delete(oldest)

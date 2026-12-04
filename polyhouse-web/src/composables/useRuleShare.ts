@@ -1,6 +1,11 @@
 import { computed, ref, shallowRef } from 'vue'
 import type { ReplaceRule } from '../core/acReplacer'
-import { createRuleShareUrl, parseRuleShare, type SharedRules } from '../utils/ruleShare'
+import {
+  createRuleShareUrl,
+  extractRuleShareHash,
+  parseRuleShare,
+  type SharedRules,
+} from '../utils/ruleShare'
 
 /** 副作用和来源决定均注入，测试不接触真实剪贴板、网址或本机草稿。 */
 export interface RuleShareServices {
@@ -123,7 +128,9 @@ export function useRuleShare(services: RuleShareServices) {
     generationIssue.value = ''
     try {
       generated.value = createRuleShareUrl(services.baseUrl(), rules)
-      generatedCount.value = parseRuleShare(new URL(generated.value).hash)!.rules.length
+      generatedCount.value = parseRuleShare(
+        extractRuleShareHash(new URL(generated.value).hash),
+      )!.rules.length
       return true
     } catch (error: unknown) {
       generationIssue.value =

@@ -1,8 +1,9 @@
-/** 同一事务保存两种图，刷新后也能恢复本机开关。 */
+/** 同一事务保存两种图，刷新后也能恢复本机开关；updatedAt 用于识别内容变更避免回焦重复创建 ObjectURL。 */
 export interface LocalProfileCover {
   desktop: Blob
   mobile: Blob
   enabled: boolean
+  updatedAt?: number
 }
 
 const storeName = 'covers'
@@ -89,7 +90,13 @@ async function writeCover(operation: (store: IDBObjectStore) => void): Promise<v
 
 /** 保留完整成图，失败时 IndexedDB 会保留上一次已提交的版本。 */
 export function saveLocalCover(id: string, cover: LocalProfileCover): Promise<void> {
-  return writeCover((store) => store.put(cover, id))
+  const stamped: LocalProfileCover = {
+    desktop: cover.desktop,
+    mobile: cover.mobile,
+    enabled: cover.enabled,
+    updatedAt: cover.updatedAt ?? Date.now(),
+  }
+  return writeCover((store) => store.put(stamped, id))
 }
 
 /** 在同一写事务里读取最新版本，其他标签页删除或替换时也不会还原已删除的图片。 */
