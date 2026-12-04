@@ -34,7 +34,11 @@ public class TrendDailyScheduler {
     public void tick() {
         if (!enabled || timer.isShutdown()) return;
         try { if (store.scheduleDue() != null) runner.wake(); }
-        catch (RuntimeException failure) { LOGGER.warn("Trend daily admission unavailable; no external work started by scheduler"); }
+        catch (RuntimeException failure) {
+            // 仅记录脱敏异常类名，不输出 SQL、凭据或原始异常正文，兼顾隐私边界与线上排障。
+            LOGGER.warn("Trend daily admission unavailable; no external work started by scheduler (type={})",
+                    failure.getClass().getSimpleName());
+        }
     }
 
     /** 停止检测不把已发出的外部请求当成未计费，任务由原执行器/账本管理。 */
