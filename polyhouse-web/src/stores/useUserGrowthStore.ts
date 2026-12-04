@@ -33,6 +33,21 @@ export const useUserGrowthStore = defineStore('user-growth', () => {
     timer = undefined
   }
 
+  /** 按服务端跨零点边界安排自动清空并刷新；隐藏标签页等待重新可见时由主入口核验。 */
+  function scheduleExpiryTimer(delayMs: number, isCurrent: () => boolean): void {
+    clearTimer()
+    timer = setTimeout(() => {
+      if (!isCurrent()) return
+      data.value = null
+      loadedToken.value = ''
+      snapshotExpiresAt = 0
+      status.value = 'idle'
+      errorMessage.value = ''
+      // 隐藏页面不主动制造活跃访问；重新可见时由主入口核验身份并刷新。
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') void refresh()
+    }, delayMs)
+  }
+
   function reset(): void {
     generation += 1
     clearTimer()
@@ -91,28 +106,23 @@ export const useUserGrowthStore = defineStore('user-growth', () => {
         loadedToken.value = token
         snapshotExpiresAt = Date.now() + delay
         status.value = 'ready'
-        timer = setTimeout(() => {
-          if (!current()) return
-          data.value = null
-          loadedToken.value = ''
-          snapshotExpiresAt = 0
-          status.value = 'idle'
-          errorMessage.value = ''
-          // 隐藏页面不主动制造活跃访问；重新可见时由主入口核验身份并刷新。
-          if (typeof document === 'undefined' || document.visibilityState === 'visible')
-            void refresh()
-        }, delay)
+        scheduleExpiryTimer(delay, current)
       } catch (error: unknown) {
         if (!current()) return
         // 权限拒绝（403）或身份不匹配（502）绝不保留旧快照；普通网络抖动且已有同日快照时保留内容并仅给轻提示。
+        const remaining = snapshotExpiresAt - Date.now()
         const mustClearSnapshot =
           !keepSnapshot ||
+          remaining <= 0 ||
           (error instanceof ApiError && (error.status === 403 || error.status === 502))
         if (mustClearSnapshot) {
           data.value = null
           loadedToken.value = ''
           snapshotExpiresAt = 0
           status.value = 'error'
+        } else {
+          // 保留旧快照时重建跨零点定时器，避免单次网络抖动后停留过零点永远停在昨日状态。
+          scheduleExpiryTimer(Math.max(1000, remaining), current)
         }
         errorMessage.value =
           error instanceof ApiError ? error.message : '暂时无法读取成长数据，请稍后重试'

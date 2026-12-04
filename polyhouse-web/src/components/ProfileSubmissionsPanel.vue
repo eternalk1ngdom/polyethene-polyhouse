@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput } from 'element-plus'
 import PrivateProfileImage from './PrivateProfileImage.vue'
 import type { ProfileSubmissionsState } from '../composables/useProfileSubmissions'
@@ -51,9 +51,40 @@ const pendingUsername = computed(() =>
 const latestUsernameSubmission = computed(() =>
   status.value?.submissions.find((s) => s.kind === 'USERNAME'),
 )
+const nowMs = ref(Date.now())
+let cooldownTimer: ReturnType<typeof setInterval> | undefined
+
+function stopCooldownTimer(): void {
+  if (cooldownTimer !== undefined) {
+    clearInterval(cooldownTimer)
+    cooldownTimer = undefined
+  }
+}
+
 const usernameCooldownText = computed(() =>
-  formatCooldownCountdown(status.value?.usernameCooldownUntil ?? null),
+  formatCooldownCountdown(status.value?.usernameCooldownUntil ?? null, nowMs.value),
 )
+
+// 处于冷却期时按 30 秒轻量推进倒计时，期满后自动停表并解锁按钮，无需用户手动刷新。
+watch(
+  () => status.value?.usernameCooldownUntil ?? null,
+  (cooldownUntil) => {
+    stopCooldownTimer()
+    nowMs.value = Date.now()
+    if (!cooldownUntil || !formatCooldownCountdown(cooldownUntil, nowMs.value)) return
+    cooldownTimer = setInterval(() => {
+      nowMs.value = Date.now()
+      if (!formatCooldownCountdown(status.value?.usernameCooldownUntil ?? null, nowMs.value)) {
+        stopCooldownTimer()
+      }
+    }, 30_000)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  stopCooldownTimer()
+})
 const normalizedPreview = computed(() => {
   const raw = desiredUsername.value
   return raw && raw !== raw.toLowerCase() ? raw.toLowerCase() : ''

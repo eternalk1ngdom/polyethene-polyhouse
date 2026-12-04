@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 7 日风口简报服务：匿名只读与屋主同步有界生成分离；
@@ -61,6 +62,8 @@ public class TrendBriefingService {
     private final Clock clock;
     private final TransactionTemplate authTransaction;
     private final TrendMemoryCache<String, TrendBriefingVO> briefingHotCache;
+    // 简报自身写操作版本号，与日报 cacheEpoch 组合校验，避免并发旧读在简报刚生成后把 ABSENT/旧稿写回热缓存。
+    private final AtomicLong briefingEpoch = new AtomicLong();
     private final Semaphore active = new Semaphore(1);
     private final Object cooldownLock = new Object();
     private Instant lastPaidAttemptAt;
@@ -82,28 +85,35 @@ public class TrendBriefingService {
         this.briefingHotCache = new TrendMemoryCache<>(BRIEFING_CACHE_LIMIT, clock);
     }
 
-    /** 主动清空全部简报进程内热点缓存。 */
+    /** 主动清空全部简报进程内热点缓存，并递增简报代数阻断并发旧读回填。 */
     public void evictHotCache() {
+        briefingEpoch.incrementAndGet();
         briefingHotCache.clear();
     }
 
-    /** 简报落库后精准失效指定锚点日及最新槽位，确保发布台与阅读页立刻读到新简报。 */
+    /** 简报落库后精准失效指定锚点日及最新槽位，并递增简报代数确保并发旧读无法回填过期状态。 */
     private void evictHotCache(LocalDate anchorDate) {
+        briefingEpoch.incrementAndGet();
         briefingHotCache.remove(LATEST_KEY);
         if (anchorDate != null) {
             briefingHotCache.remove(anchorDate.toString());
         }
     }
 
+    /** 合并日报发布代数（高 32 位）与简报失效代数（低 32 位），任一侧变更均使在途旧读跳过回填。 */
+    private long currentCacheEpoch() {
+        return (reports.cacheEpoch() << 32) ^ (briefingEpoch.get() & 0xFFFF_FFFFL);
+    }
+
     /**
      * 匿名只读查询指定锚点日（默认最新已发布日）的 7 日风口简报；
-     * 优先命中进程内有界热点缓存（绑定日报发布代数），锚点日无已发布日报返回 404，
+     * 优先命中进程内有界热点缓存（绑定日报发布代数与简报写代数），锚点日无已发布日报返回 404，
      * 有日报但无有效简报返回 HTTP 200 且 status=ABSENT，绝不触发生成。
      */
     public TrendBriefingVO query(TrendBriefingQueryDTO request) {
         String periodKey = request == null ? null : request.periodKey();
         String cacheKey = periodKey == null ? LATEST_KEY : periodKey;
-        long epoch = reports.cacheEpoch();
+        long epoch = currentCacheEpoch();
         TrendBriefingVO cached = briefingHotCache.get(cacheKey, epoch);
         if (cached != null) {
             return cached;
@@ -112,7 +122,7 @@ public class TrendBriefingService {
         var input = TrendBriefingInputBuilder.build(snapshot.anchorDate(), snapshot.reports());
         TrendBriefingRecord saved = readBriefing(snapshot.anchorDate());
         TrendBriefingVO view = toView(input, saved);
-        if (epoch == reports.cacheEpoch()) {
+        if (epoch == currentCacheEpoch()) {
             boolean ready = "READY".equals(view.status());
             Duration ttl = ready
                     ? (periodKey == null ? LATEST_READY_TTL : SPECIFIC_READY_TTL)

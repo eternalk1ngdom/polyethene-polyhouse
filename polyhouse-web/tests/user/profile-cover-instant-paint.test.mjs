@@ -128,6 +128,7 @@ const assetsUrl = await compileTs('../../src/utils/profileCoverAssets.ts', asset
 const {
   clearDecodedCoverCache,
   isCoverUrlDecoded,
+  preloadCoverUrl,
   preloadOfficialCover,
   resolveCoverImageUrl,
 } = await import(assetsUrl)
@@ -588,5 +589,15 @@ test('AccountView 首帧与切换状态机：无默认图抢跑、回访秒出�
     nextAstrolabe.resolve(true)
     await flushMicrotasks()
     assert.equal(m.exposed.renderedOfficialCover.value, 'astrolabe')
+  })
+
+  await t.test('本地 blob: URL 预热不写入全局静态图 decodedUrls 缓存，不挤出官方卡面', async (sub) => {
+    installFakeImage(sub)
+    clearDecodedCoverCache()
+    sub.after(clearDecodedCoverCache)
+    assert.equal(await preloadCoverUrl('/assets/koi-panorama.webp'), true)
+    assert.equal(isCoverUrlDecoded('/assets/koi-panorama.webp'), true)
+    assert.equal(await preloadCoverUrl('blob:https://example.test/local-1'), true)
+    assert.equal(isCoverUrlDecoded('blob:https://example.test/local-1'), false)
   })
 })

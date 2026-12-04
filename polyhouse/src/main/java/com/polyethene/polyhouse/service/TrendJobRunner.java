@@ -70,6 +70,10 @@ public class TrendJobRunner {
         if (!enabled || closed.get()) return;
         var execution = active.get();
         if (execution != null) {
+            if (execution.published.get()) {
+                // 日报已成功发布并释放持久单槽，仅剩同线程的自动简报善后，不再续租以免误杀在途简报。
+                return;
+            }
             try { store.heartbeat(execution.job); }
             catch (RuntimeException failure) { execution.cancel(); }
             return;
@@ -110,6 +114,8 @@ public class TrendJobRunner {
             }
             store.advance(execution.job, "PUBLISHING");
             var publishedReport = store.publish(execution.job, collection);
+            // 单槽已随 publish 释放，立刻关闭心跳续租，避免后续同步自动简报被 30 秒心跳线程误杀为 UNKNOWN。
+            execution.published.set(true);
             for (var project : collection.projects()) {
                 if (project.sourceIssue() == null) continue;
                 var item = project.snapshot();
@@ -138,6 +144,10 @@ public class TrendJobRunner {
         if (job.actorId() != null || !briefingAutoEnabled || briefings == null || periodKey == null) {
             return;
         }
+        if (store.isSchedulePaused()) {
+            LOGGER.info("星潮自动简报已跳过（已开启急停或存储不可用）：任务={}，期号={}", job.id(), periodKey);
+            return;
+        }
         try {
             String outcome = briefings.generateForScheduled(periodKey);
             LOGGER.info("星潮自动简报串联完成：任务={}，期号={}，结果={}", job.id(), periodKey, outcome);
@@ -158,6 +168,7 @@ public class TrendJobRunner {
     private static final class Execution {
         private final TrendJobRecord job;
         private final AtomicBoolean cancelled = new AtomicBoolean();
+        private final AtomicBoolean published = new AtomicBoolean();
         private volatile Thread thread;
         private Execution(TrendJobRecord job) { this.job = job; }
         private void cancel() { cancelled.set(true); var running = thread; if (running != null) running.interrupt(); }

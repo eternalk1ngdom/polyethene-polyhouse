@@ -1111,6 +1111,9 @@ h1 {
 .cancellation-row h3 {
   color: #b42335;
 }
+:global(html.dark) .cancellation-row h3 {
+  color: #f87171;
+}
 .action-error {
   margin-bottom: 12px;
 }

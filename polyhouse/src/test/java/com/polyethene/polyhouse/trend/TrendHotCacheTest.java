@@ -262,6 +262,16 @@ class TrendHotCacheTest {
         var secondRead = briefingService.query(new TrendBriefingQueryDTO(anchor.toString()));
         assertThat(secondRead.status()).isEqualTo("READY");
         verify(ledger, times(6)).briefing(anchor);
+
+        // 4. 并发读竞态保护：旧读在落库期间读到 ABSENT，写操作递增 briefingEpoch 后旧读不得把 ABSENT 回填进热缓存。
+        briefingService.evictHotCache();
+        when(ledger.briefing(anchor)).thenAnswer(invocation -> {
+            // 模拟读取期间有另一次写操作完成了简报失效，日报 epoch 未变但简报代数已推进。
+            briefingService.evictHotCache();
+            return null;
+        }).thenReturn(saved);
+        assertThat(briefingService.query(new TrendBriefingQueryDTO(null)).status()).isEqualTo("ABSENT");
+        assertThat(briefingService.query(new TrendBriefingQueryDTO(null)).status()).isEqualTo("READY");
     }
 
     private TrendReportRecord toRecord(TrendReportVO view) {

@@ -52,7 +52,7 @@ class TrendContentCacheTest {
         now.set(now.get().plusSeconds(31)); assertThat(cache.read(record())).isEqualTo(record().payload());
     }
 
-    @Test void cacheHitAvoidsLargeDatabasePayloadAndHistoricalReadsAlsoCheckPointer() {
+    @Test void cacheHitAvoidsLargeDatabasePayloadAndHistoricalReadsAlsoCheckPointer() throws Exception {
         var mapper = mock(TrendMapper.class); var cache = mock(TrendReportCache.class); var record = record();
         when(cache.enabled()).thenReturn(true); when(mapper.latestHeader()).thenReturn(header(record));
         when(mapper.publishedHeader(record.periodDate())).thenReturn(header(record)); when(cache.read(any())).thenReturn(record.payload());
@@ -60,6 +60,22 @@ class TrendContentCacheTest {
         assertThat(service.report(new TrendReportQueryDTO(null, null)).reportId()).isEqualTo(record.id());
         assertThat(service.report(new TrendReportQueryDTO(null, record.periodDate().toString())).reportId()).isEqualTo(record.id());
         verify(mapper, never()).findVersion(anyString()); verify(mapper, never()).latest();
+
+        // 指定未预热的旧历史日期时跳过单槽最新 Redis 缓存，直接单次查库，避免多余头部查询和必 miss 的 Redis 往返。
+        LocalDate older = record.periodDate().minusDays(2);
+        var olderView = new com.polyethene.polyhouse.model.vo.TrendReportVO(
+                "22222222-3333-4444-8555-666666666666", "DAILY", older,
+                TrendAiFixture.NOW.minusSeconds(172800), TrendAiFixture.NOW.minusSeconds(172800),
+                com.polyethene.polyhouse.service.trend.GithubTrendingParser.SOURCE, true, TrendFixture.report().items());
+        var olderRecord = new TrendReportRecord(olderView.reportId(), older,
+                LocalDateTime.ofInstant(olderView.capturedAt(), ZoneOffset.UTC),
+                TrendFixture.json().writeValueAsString(olderView));
+        when(mapper.published(older)).thenReturn(olderRecord);
+        assertThat(service.report(new TrendReportQueryDTO(null, older.toString())).reportId()).isEqualTo(olderView.reportId());
+        verify(mapper, times(1)).published(older);
+        verify(mapper, never()).publishedHeader(older);
+        verify(cache, times(1)).read(any());
+        verify(cache, never()).write(olderRecord);
     }
 
     @ParameterizedTest(name = "损坏或身份错配缓存载荷回源修复：{0}")

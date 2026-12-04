@@ -176,6 +176,32 @@ test('/api/auth/me 同步改名后新账号，退出保留记住账号，注销�
   store.setSession('tok-2', renamedProfile)
   await store.deregister()
   assert.equal(readRememberedUsername(), '', '账号注销必须自动清除记住的账号名')
+
+  // 并发换号保护：注销请求在途期间切到新账号后，旧注销响应返回不得误删新账号的记住名。
+  saveRememberedUsername('alice_2026')
+  store.setSession('tok-old', renamedProfile)
+  let resolveOldDeregister
+  apiClient.defaults.adapter = (config) => {
+    if (config.url === '/auth/deregister') {
+      return new Promise((resolve) => {
+        resolveOldDeregister = () =>
+          resolve({ config, status: 200, statusText: 'OK', headers: {}, data: { code: 0, message: 'ok', data: null } })
+      })
+    }
+    return Promise.resolve({
+      config,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      data: { code: 0, message: 'ok', data: renamedProfile },
+    })
+  }
+  const deregistering = store.deregister()
+  store.setSession('tok-new', { ...renamedProfile, id: '99', username: 'bob_new' })
+  saveRememberedUsername('bob_new')
+  resolveOldDeregister()
+  await deregistering
+  assert.equal(readRememberedUsername(), 'bob_new', '注销请求返回时若已换号，不得误清当前新账号的记住名')
 })
 
 test('资料申请状态解码支持改名额度与冷却截止时间，且公开清点列表拒绝 USERNAME', async (t) => {

@@ -582,6 +582,73 @@ test('同账号同日刷新保留快照静默更新，异常分类处理且跨�
     assert.equal(store.summary?.rewardDate, '2026-10-28')
     assert.equal(store.status, 'ready')
   })
+
+  await t.test('同日静默刷新遇网络抖动保留快照后，仍重建跨零点定时器并在到期后自动清零刷新', async (st) => {
+    let now = Date.parse('2026-10-27T15:59:55Z')
+    st.mock.method(Date, 'now', () => now)
+    let scheduledFn = null
+    let scheduledDelay = -1
+    const origSetTimeout = globalThis.setTimeout
+    const origClearTimeout = globalThis.clearTimeout
+    st.after(() => {
+      globalThis.setTimeout = origSetTimeout
+      globalThis.clearTimeout = origClearTimeout
+    })
+    globalThis.setTimeout = (fn, delay) => {
+      scheduledFn = fn
+      scheduledDelay = delay
+      return 999
+    }
+    globalThis.clearTimeout = () => {
+      scheduledFn = null
+    }
+
+    setActivePinia(createPinia())
+    storage.clear()
+    const user = useUserStore()
+    user.setSession('fixture-credential', profile)
+    let calls = 0
+    apiClient.defaults.adapter = async (config) => {
+      calls += 1
+      if (calls === 1) {
+        return response(config, {
+          ...summary,
+          observedAt: '2026-10-27T15:59:55Z',
+          nextRewardAt: '2026-10-27T16:00:00Z',
+        })
+      }
+      if (calls === 2) {
+        throw new AxiosError('transient-down', 'ERR_NETWORK', config)
+      }
+      return response(config, {
+        ...summary,
+        rewardDate: '2026-10-28',
+        observedAt: '2026-10-27T16:00:01Z',
+        nextRewardAt: '2026-10-28T16:00:00Z',
+      })
+    }
+    const store = growthStore()
+    await store.refresh()
+    assert.equal(store.summary?.rewardDate, '2026-10-27')
+    assert.equal(scheduledDelay, 5000)
+
+    // 2 秒后发生一次网络抖动，保留同日旧快照的同时必须重建剩余 3000ms 的跨零点定时器。
+    now += 2000
+    await store.refresh()
+    assert.equal(store.summary?.rewardDate, '2026-10-27')
+    assert.ok(typeof scheduledFn === 'function', '网络失败保留旧快照时不得丢失跨零点定时器')
+    assert.equal(scheduledDelay, 3000)
+
+    // 跨过零点触发定时器后，旧快照被清零并自动拉取次日状态。
+    now += 3000
+    const trigger = scheduledFn
+    scheduledFn = null
+    trigger()
+    // 复用定时器已发起的在途 refresh() Promise，避免靠微任务计数赌时序。
+    await store.refresh()
+    assert.equal(calls, 3)
+    assert.equal(store.summary?.rewardDate, '2026-10-28')
+  })
 })
 
 test('UserGrowthPanel 在后台刷新期间零闪烁保持完整卡片并展示刷新按钮 loading，异常时显示轻提示', async (t) => {

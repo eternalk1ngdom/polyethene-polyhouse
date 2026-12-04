@@ -28,10 +28,13 @@ class ProductionConfig {
     private static final int CORS_ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
     private static final PathPatternParser PATHS = PathPatternParser.defaultInstance;
     private static final PathPattern LOGIN = PATHS.parse("/api/auth/login");
+    // 星潮管理接口由 TrendConfiguration 独立分级限流，不再重复占用全站敏感写槽（避免长耗时简报阻塞他人改密/提交资料）。
+    private static final PathPattern TREND_MANAGE = PATHS.parse("/api/manage/trend/**");
     private static final List<PathPattern> SENSITIVE_WRITES = List.of(
             PATHS.parse("/api/auth/password/change"), PATHS.parse("/api/auth/deregister"),
             PATHS.parse("/api/auth/avatar/submissions"), PATHS.parse("/api/auth/nickname/submissions"),
-            PATHS.parse("/api/auth/username/submissions"), PATHS.parse("/api/manage/**"));
+            PATHS.parse("/api/auth/username/submissions"), PATHS.parse("/api/profile/covers/purchase"),
+            PATHS.parse("/api/profile/covers/equip"), PATHS.parse("/api/manage/**"));
 
     @Bean
     InitializingBean productionSettings(Environment environment, JwtProperties jwtProperties) {
@@ -86,6 +89,9 @@ class ProductionConfig {
         var path = ServletRequestPathUtils.parseAndCache(request).pathWithinApplication();
         if (HttpMethod.POST.matches(method) && LOGIN.matches(path)) {
             return login;
+        }
+        if (TREND_MANAGE.matches(path)) {
+            return null;
         }
         return SENSITIVE_WRITES.stream().anyMatch(pattern -> pattern.matches(path)) ? writes : null;
     }
