@@ -735,3 +735,58 @@ test('登录账号修改申请自动转小写、强制清空当前密码、弱�
   await ownerFixture.c.submitUsername()
   assert.equal(calls.length, 2, '屋主账号不允许走在线改名提交')
 })
+
+test('同页纯只读切分类 30 秒内跳过重复拉取，到期、手动刷新、隐藏态强刷与换号均立即重拉', async (t) => {
+  let now = 1_764_000_000_000
+  t.mock.method(Date, 'now', () => now)
+  let reads = 0
+  const f = fixture(
+    t,
+    'mine',
+    {
+      mine: async () => {
+        reads += 1
+        return status
+      },
+    },
+    'USER',
+    true,
+  )
+  await nextTick()
+  assert.equal(reads, 1)
+
+  // 1. 29_999ms 边界内只读切走再切回：复用新鲜快照，0 次重复拉取
+  f.active.value = false
+  await nextTick()
+  now += 29_999
+  f.active.value = true
+  await nextTick()
+  assert.equal(reads, 1)
+
+  // 2. 满 30_000ms 到期后再切回：自动刷新
+  f.active.value = false
+  await nextTick()
+  now += 1
+  f.active.value = true
+  await nextTick()
+  assert.equal(reads, 2)
+
+  // 3. 窗口内点击手动刷新按钮：强制刷新
+  await f.c.load()
+  assert.equal(reads, 3)
+
+  // 4. 在其他分类提交头像后触发隐藏态 load() 标脏，再切回资料分类立即强刷
+  f.active.value = false
+  await nextTick()
+  await f.c.load()
+  assert.equal(reads, 3)
+  f.active.value = true
+  await nextTick()
+  assert.equal(reads, 4)
+
+  // 5. 换号立即清零并重拉，绝不复用上一账号的新鲜时间戳
+  f.store.user = { ...f.store.user, id: '99' }
+  f.store.token = 'tok-99'
+  await nextTick()
+  assert.equal(reads, 5)
+})

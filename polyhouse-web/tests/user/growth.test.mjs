@@ -2,8 +2,15 @@ import assert from 'node:assert/strict'
 import test, { after, afterEach, beforeEach } from 'node:test'
 import { AxiosError } from 'axios'
 import { createPinia, setActivePinia } from 'pinia'
-import { nextTick } from 'vue'
-import { typeScriptModuleUrl } from '../helpers/test-runtime.mjs'
+import { nextTick, reactive } from 'vue'
+import {
+  collectText,
+  compileSfcComponent,
+  dataUrl,
+  findAll,
+  mountHeadless,
+  typeScriptModuleUrl,
+} from '../helpers/test-runtime.mjs'
 
 // 沿用共享内存编译夹具，只替换导入地址，测试执行真实请求和状态模块。
 async function moduleUrl(path, replacements = {}) {
@@ -403,4 +410,433 @@ test('退出后清理成长快照与跨日定时任务', async (context) => {
   context.mock.timers.tick(1000)
   assert.equal(calls, 1)
   assert.equal(store.status, 'idle')
+})
+
+test('同账号同日刷新保留快照静默更新，异常分类处理且跨零点滞后唤醒仍严格清零', async (t) => {
+  await t.test('同账号同日再次刷新在途保留 summary、refreshing 为 true，完成后无缝替换', async () => {
+    setActivePinia(createPinia())
+    storage.clear()
+    const user = useUserStore()
+    user.setSession('fixture-credential', profile)
+    let calls = 0
+    let resolveSecond
+    apiClient.defaults.adapter = (config) => {
+      calls += 1
+      if (calls === 1) return Promise.resolve(response(config, { ...summary, experience: '10' }))
+      return new Promise((resolve) => {
+        resolveSecond = () =>
+          resolve(
+            response(config, {
+              ...summary,
+              experience: '20',
+              experienceToNextLevel: '10',
+              progressPercent: 66,
+            }),
+          )
+      })
+    }
+    const store = growthStore()
+    await store.refresh()
+    assert.equal(store.summary?.experience, '10')
+    assert.equal(store.refreshing, false)
+
+    const second = store.refresh()
+    assert.equal(calls, 2)
+    assert.equal(store.refreshing, true)
+    assert.equal(store.status, 'ready')
+    assert.equal(store.summary?.experience, '10', '同账号同日刷新在途绝不能清空现有快照')
+
+    resolveSecond()
+    await second
+    assert.equal(store.refreshing, false)
+    assert.equal(store.summary?.experience, '20')
+    assert.equal(store.summary?.progressPercent, 66)
+  })
+
+  await t.test('已有同日快照时后台刷新：网络抖动保留快照给轻提示，403/502/401 严格清零', async (st) => {
+    const cases = [
+      {
+        name: '临时网络故障保留同日快照并提示，重试成功后清除错误',
+        fail: (config) => new AxiosError('transient-down', 'ERR_NETWORK', config),
+        expectKeepSnapshot: true,
+        expectLoggedIn: true,
+      },
+      {
+        name: '403 拒绝访问立即清零旧快照并置 error',
+        fail: (config) =>
+          new AxiosError('forbidden', 'ERR_BAD_REQUEST', config, null, {
+            ...response(config),
+            status: 403,
+          }),
+        expectKeepSnapshot: false,
+        expectLoggedIn: true,
+      },
+      {
+        name: '502 身份不匹配立即清零旧快照并置 error',
+        fail: null,
+        mismatchResponse: true,
+        expectKeepSnapshot: false,
+        expectLoggedIn: true,
+      },
+      {
+        name: '401 会话失效立即退出并清零快照',
+        fail: (config) =>
+          new AxiosError('expired', 'ERR_BAD_REQUEST', config, null, {
+            ...response(config),
+            status: 401,
+          }),
+        expectKeepSnapshot: false,
+        expectLoggedIn: false,
+      },
+    ]
+
+    for (const item of cases) {
+      await st.test(item.name, async () => {
+        setActivePinia(createPinia())
+        storage.clear()
+        const user = useUserStore()
+        user.setSession('fixture-credential', profile)
+        let phase = 1
+        apiClient.defaults.adapter = async (config) => {
+          if (phase === 1) return response(config)
+          if (phase === 2) {
+            if (item.mismatchResponse) return response(config, { ...summary, userId: '999' })
+            throw item.fail(config)
+          }
+          return response(config, {
+            ...summary,
+            experience: '25',
+            experienceToNextLevel: '5',
+            progressPercent: 83,
+          })
+        }
+        const store = growthStore()
+        await store.refresh()
+        assert.equal(store.summary?.experience, '10')
+
+        phase = 2
+        await store.refresh()
+        await nextTick()
+        assert.equal(store.refreshing, false)
+        assert.equal(user.isLoggedIn, item.expectLoggedIn)
+        if (item.expectKeepSnapshot) {
+          assert.equal(store.summary?.experience, '10')
+          assert.equal(store.status, 'ready')
+          assert.ok(store.errorMessage.length > 0)
+          phase = 3
+          await store.refresh()
+          assert.equal(store.errorMessage, '')
+          assert.equal(store.summary?.experience, '25')
+        } else {
+          assert.equal(store.summary, null)
+          if (item.expectLoggedIn) assert.equal(store.status, 'error')
+        }
+      })
+    }
+  })
+
+  await t.test('跨零点休眠唤醒（定时器未先触发）直接刷新仍严格清零昨日快照', async (st) => {
+    let now = 1_764_000_000_000
+    st.mock.method(Date, 'now', () => now)
+    setActivePinia(createPinia())
+    storage.clear()
+    const user = useUserStore()
+    user.setSession('fixture-credential', profile)
+    let calls = 0
+    let resolveNextDay
+    apiClient.defaults.adapter = (config) => {
+      calls += 1
+      if (calls === 1) {
+        return Promise.resolve(
+          response(config, {
+            ...summary,
+            observedAt: '2026-10-27T15:59:59Z',
+            nextRewardAt: '2026-10-27T16:00:00Z',
+          }),
+        )
+      }
+      return new Promise((resolve) => {
+        resolveNextDay = () =>
+          resolve(
+            response(config, {
+              ...summary,
+              rewardDate: '2026-10-28',
+              observedAt: '2026-10-27T16:00:01Z',
+              nextRewardAt: '2026-10-28T16:00:00Z',
+            }),
+          )
+      })
+    }
+    const store = growthStore()
+    await store.refresh()
+    assert.equal(store.summary?.rewardDate, '2026-10-27')
+
+    // 模拟设备休眠跨越服务端 1000ms 零点边界，setTimeout 尚未回调前触发 refresh。
+    now += 1000
+    const nextRefresh = store.refresh()
+    assert.equal(store.summary, null, '跨过服务端零点边界后绝不可继续显示昨日快照')
+    assert.equal(store.status, 'loading')
+
+    resolveNextDay()
+    await nextRefresh
+    assert.equal(store.summary?.rewardDate, '2026-10-28')
+    assert.equal(store.status, 'ready')
+  })
+})
+
+test('UserGrowthPanel 在后台刷新期间零闪烁保持完整卡片并展示刷新按钮 loading，异常时显示轻提示', async (t) => {
+  const uiStubUrl = dataUrl(`
+    import { h } from '${import.meta.resolve('vue')}'
+    export const ElButton = {
+      name: 'ElButton',
+      props: ['loading', 'disabled', 'text', 'size'],
+      setup(props, { slots, attrs }) {
+        return () =>
+          h('button', {
+            ...attrs,
+            'data-loading': String(Boolean(props.loading)),
+            disabled: Boolean(props.disabled),
+          }, slots.default?.())
+      },
+    }
+    export const ElIcon = {
+      name: 'ElIcon',
+      setup(_props, { slots }) {
+        return () => h('i', { class: 'el-icon' }, slots.default?.())
+      },
+    }
+    export const ElProgress = {
+      name: 'ElProgress',
+      props: ['percentage'],
+      setup(props) {
+        return () => h('div', { class: 'el-progress', 'data-pct': String(props.percentage) })
+      },
+    }
+    export const Check = { setup: () => () => h('span', 'check') }
+    export const Refresh = { setup: () => () => h('span', { class: 'refresh-icon' }, 'refresh') }
+    export const Trophy = { setup: () => () => h('span', 'trophy') }
+  `)
+  const presentationUrl = await moduleUrl('../../src/utils/userPresentation.ts')
+  const panelComp = await compileSfcComponent(
+    new URL('../../src/components/UserGrowthPanel.vue', import.meta.url),
+    'user-growth-panel-swr-test',
+    {
+      "from 'element-plus'": `from '${uiStubUrl}'`,
+      "from '@element-plus/icons-vue'": `from '${uiStubUrl}'`,
+      "from '../stores/useUserGrowthStore'": `from '${growthStoreUrl}'`,
+      "from '../utils/userPresentation'": `from '${presentationUrl}'`,
+    },
+  )
+
+  setActivePinia(createPinia())
+  storage.clear()
+  const user = useUserStore()
+  user.setSession('fixture-credential', profile)
+  let calls = 0
+  let resolveSecond
+  let failThird = false
+  apiClient.defaults.adapter = (config) => {
+    calls += 1
+    if (calls === 1) return Promise.resolve(response(config))
+    if (calls === 2) {
+      return new Promise((resolve) => {
+        resolveSecond = () =>
+          resolve(
+            response(config, {
+              ...summary,
+              experience: '20',
+              experienceToNextLevel: '10',
+              progressPercent: 66,
+            }),
+          )
+      })
+    }
+    if (failThird) return Promise.reject(new AxiosError('network blip', 'ERR_NETWORK', config))
+    return Promise.resolve(
+      response(config, {
+        ...summary,
+        experience: '20',
+        experienceToNextLevel: '10',
+        progressPercent: 66,
+      }),
+    )
+  }
+
+  const store = growthStore()
+  const { root } = mountHeadless(t, panelComp, {})
+  await store.refresh()
+  await nextTick()
+  assert.ok(collectText(root).includes('每一天，都有一点新成长'))
+  assert.ok(!collectText(root).includes('正在确认成长与奖励状态'))
+
+  // 触发后台静默刷新：在途期间不回退到加载占位文案，刷新按钮显示 loading 且隐藏静态刷新图标避免双图标。
+  const refreshPromise = store.refresh()
+  await nextTick()
+  const loadingText = collectText(root)
+  assert.ok(loadingText.includes('每一天，都有一点新成长'))
+  assert.ok(!loadingText.includes('正在确认成长与奖励状态'))
+  const refreshButtons = findAll(
+    root,
+    (node) => node.tag === 'button' && String(node.props.class ?? '').includes('refresh-growth'),
+  )
+  assert.equal(refreshButtons.length, 1)
+  assert.equal(refreshButtons[0].props['data-loading'], 'true')
+  assert.equal(
+    findAll(refreshButtons[0], (node) => String(node.props.class ?? '').includes('refresh-icon')).length,
+    0,
+  )
+
+  resolveSecond()
+  await refreshPromise
+  await nextTick()
+  assert.equal(refreshButtons[0].props['data-loading'], 'false')
+
+  // 后台刷新偶发网络失败：保留成长卡片同时展示轻提示，不坍塌为错误空态。
+  failThird = true
+  await store.refresh()
+  await nextTick()
+  const errorText = collectText(root)
+  assert.ok(errorText.includes('每一天，都有一点新成长'))
+  assert.ok(errorText.includes('暂时无法连接服务'))
+})
+
+test('AccountView 已确认身份进页并发核对 /me 与成长刷新，未确认态不提前拉成长', async (t) => {
+  const fixturesUrl = dataUrl(`
+    let userStore
+    let accountUiStore
+    let growthStore
+    let submissionsApi
+    export const installStores = (u, ui, g, s) => {
+      userStore = u
+      accountUiStore = ui
+      growthStore = g
+      submissionsApi = s
+    }
+    export const useUserStore = () => userStore
+    export const useAccountUiStore = () => accountUiStore
+    export const useUserGrowthStore = () => growthStore
+    export const useRoute = () => ({ query: {}, hash: '' })
+    export const useRouter = () => ({ replace: async () => {} })
+    const stub = { render: () => null }
+    export const RouterLink = stub
+    export const ElAlert = stub, ElButton = stub, ElIcon = stub
+    export const ArrowLeft = stub, ArrowRight = stub, Check = stub, CopyDocument = stub, Crop = stub
+    export const Document = stub, Lock = stub, Switch = stub, Refresh = stub, SwitchButton = stub
+    export const TrendCharts = stub, User = stub
+    export const starTide = { name: 'starTide', route: '/trend', title: '星潮', tag: '阅读' }
+    export const toolRegistry = []
+    export const formatAccountNumber = (v) => String(v ?? '0')
+    export const userDisplayName = (u) => u?.nickname ?? u?.username ?? ''
+    export const userRoleLabel = (r) => r
+    export const accountSections = [{ key: 'growth', label: '成长' }]
+    export const resolveAccountSection = () => 'growth'
+    export const useProfileSubmissions = () => submissionsApi
+    export const isCoverUrlDecoded = () => false
+    export const isMobileCoverViewport = () => false
+    export const officialCoverAssets = { window: { desktop: '', mobile: '' } }
+    export const preloadCoverUrl = async () => true
+    export const preloadOfficialCover = async () => true
+    export const resolveCoverImageUrl = () => ''
+    export const readCoverHint = () => null
+    export const writeOfficialCoverHint = () => {}
+    export default stub
+  `)
+  const accountComp = await compileSfcComponent(
+    new URL('../../src/views/AccountView.vue', import.meta.url),
+    'account-view-concurrent-test',
+    {
+      "from 'vue-router'": `from '${fixturesUrl}'`,
+      "from 'element-plus'": `from '${fixturesUrl}'`,
+      "from '@element-plus/icons-vue'": `from '${fixturesUrl}'`,
+      "from '../components/ProfileCoverPicker.vue'": `from '${fixturesUrl}'`,
+      "from '../components/UserAvatar.vue'": `from '${fixturesUrl}'`,
+      "from '../components/AvatarUploadDialog.vue'": `from '${fixturesUrl}'`,
+      "from '../components/ProfileSubmissionsPanel.vue'": `from '${fixturesUrl}'`,
+      "from '../components/UserGrowthPanel.vue'": `from '${fixturesUrl}'`,
+      "from '../config/starTide'": `from '${fixturesUrl}'`,
+      "from '../config/toolRegistry'": `from '${fixturesUrl}'`,
+      "from '../stores/useAccountUiStore'": `from '${fixturesUrl}'`,
+      "from '../stores/useUserStore'": `from '${fixturesUrl}'`,
+      "from '../stores/useUserGrowthStore'": `from '${fixturesUrl}'`,
+      "from '../utils/userPresentation'": `from '${fixturesUrl}'`,
+      "from '../utils/accountSections'": `from '${fixturesUrl}'`,
+      "from '../utils/profileCoverAssets'": `from '${fixturesUrl}'`,
+      "from '../utils/profileCoverHint'": `from '${fixturesUrl}'`,
+      "from '../composables/useProfileSubmissions'": `from '${fixturesUrl}'`,
+    },
+  )
+  const { installStores } = await import(fixturesUrl)
+
+  await t.test('已登录普通会话进页时 /me 尚未返回即并发触发 growth.refresh()', async (st) => {
+    let resolveMe
+    let meCalls = 0
+    let growthCalls = 0
+    const userStore = reactive({
+      token: 'tok-1',
+      isLoggedIn: true,
+      requiresPasswordChange: false,
+      status: 'authenticated',
+      user: { ...profile },
+      restoreSession() {
+        meCalls += 1
+        return new Promise((resolve) => {
+          resolveMe = resolve
+        })
+      },
+    })
+    const accountUi = reactive({ pending: '', openLogin() {}, logout() {}, openCancellation() {} })
+    const growth = reactive({
+      summary: { ...summary },
+      refreshing: false,
+      refresh: async () => {
+        growthCalls += 1
+      },
+    })
+    installStores(userStore, accountUi, growth, { load: async () => {} })
+    mountHeadless(st, accountComp, {})
+    await nextTick()
+    assert.equal(meCalls, 1)
+    assert.equal(growthCalls, 1, '已登录进页应与 /me 并发触发成长刷新，而非串行等待 /me 返回')
+    resolveMe()
+    await nextTick()
+  })
+
+  await t.test('尚未确认身份（checking）进页时不提前发成长请求，会话恢复交由成长 store 自动接管', async (st) => {
+    let resolveMe
+    let growthCalls = 0
+    const userStore = reactive({
+      token: 'tok-1',
+      isLoggedIn: false,
+      requiresPasswordChange: false,
+      status: 'checking',
+      user: null,
+      restoreSession() {
+        return new Promise((resolve) => {
+          resolveMe = () => {
+            userStore.user = { ...profile }
+            userStore.status = 'authenticated'
+            userStore.isLoggedIn = true
+            resolve()
+          }
+        })
+      },
+    })
+    const accountUi = reactive({ pending: '', openLogin() {}, logout() {}, openCancellation() {} })
+    const growth = reactive({
+      summary: null,
+      refreshing: false,
+      refresh: async () => {
+        growthCalls += 1
+      },
+    })
+    installStores(userStore, accountUi, growth, { load: async () => {} })
+    mountHeadless(st, accountComp, {})
+    await nextTick()
+    assert.equal(growthCalls, 0, '身份未确认前绝不可提前发成长请求')
+    resolveMe()
+    await nextTick()
+    await Promise.resolve()
+    // checking -> authenticated 会推进 refreshSequence，避免与 useUserGrowthStore 自身 watch 重复发两次请求。
+    assert.equal(growthCalls, 0)
+  })
 })

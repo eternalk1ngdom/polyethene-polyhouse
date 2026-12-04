@@ -190,7 +190,7 @@ const usernameSubmitDisabled = computed(
             :loading="saving"
             :disabled="status?.nicknameRemainingToday === 0"
             >提交昵称审核</ElButton
-          ><ElButton :loading="loading" :disabled="saving || usernameSaving" @click="load"
+          ><ElButton :loading="loading" :disabled="saving || usernameSaving" @click="load()"
             >刷新申请状态</ElButton
           >
         </div></ElForm

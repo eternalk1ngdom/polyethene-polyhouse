@@ -24,6 +24,8 @@ const { beginRouteProgress, endRouteProgress, isRouteProgressVisible } = await i
 
 test('路由预取键解析仅放行已知白名单并剥离查询参数与哈希', async (t) => {
   const cases = [
+    { name: '个人空间主路由', input: '/account', expected: '/account' },
+    { name: '个人空间带分类参数', input: '/account?section=profile', expected: '/account' },
     { name: '星潮主路由', input: '/trend', expected: '/trend' },
     { name: '星潮带查询参数', input: '/trend?date=2026-11-29&view=window', expected: '/trend' },
     { name: '妙替带哈希', input: '/replace#rules', expected: '/replace' },

@@ -8,6 +8,7 @@ import {
   getTrendWindow,
   isTrendDate,
   type TrendBriefing,
+  type TrendPeriods,
   type TrendReport,
   type TrendWindowStats,
 } from '../../api/trend'
@@ -79,13 +80,35 @@ function createBoundedCache<T>(maxEntries: number) {
   }
 }
 
+/** 最新一期指针与首屏目录分页共用的单键常量。 */
+const LATEST_EDITION_KEY = '__latest__'
+
+/**
+ * 同标签页模块级共享有界只读缓存：全站公开只读数据，离开星潮再返回 5 分钟内秒开；
+ * 严格受 16 条 LRU 上限与 TTL 约束，且由屋主发布台发布新日报/新简报后主动失效。
+ */
+const sharedReportCache = createBoundedCache<TrendReport>(EDITION_CACHE_LIMIT)
+const sharedWindowStatsCache = createBoundedCache<TrendWindowStats>(EDITION_CACHE_LIMIT)
+const sharedWindowBriefingCache = createBoundedCache<TrendBriefing | null>(EDITION_CACHE_LIMIT)
+const sharedLatestKeyCache = createBoundedCache<string>(1)
+const sharedInitialPeriodsCache = createBoundedCache<TrendPeriods>(1)
+
+/** 主动清空星潮模块级只读缓存（屋主发布新日报/简报后与单测隔离重置调用）。 */
+export function clearTrendEditionCache(): void {
+  sharedReportCache.clear()
+  sharedWindowStatsCache.clear()
+  sharedWindowBriefingCache.clear()
+  sharedLatestKeyCache.clear()
+  sharedInitialPeriodsCache.clear()
+}
+
 /** 手动输入日期异步核验结果（与 ArchiveDatePicker 解耦，供离散归档按月核验） */
 export type TrendDateResolveResult =
   | { status: 'available'; date: string }
   | { status: 'missing'; date: string; nearestDate: string | null }
   | { status: 'error'; message: string }
 
-/** 目录和详情共用当前期的快照。切期取消旧请求、复用有界内存缓存与轻量防抖，离开星潮即释放。 */
+/** 目录和详情共用当前期的快照。切期取消旧请求、复用同标签页共享有界缓存与轻量防抖，离开星潮仅中止在途请求。 */
 export function useTrendEdition(
   edition: ComputedRef<unknown>,
   inDirectory: ComputedRef<boolean>,
@@ -110,10 +133,11 @@ export function useTrendEdition(
   const loadingWindow = ref(false)
   const loadedMonths = ref<ReadonlySet<string>>(new Set())
   const inFlightMonths = new Map<string, { controller: AbortController; promise: Promise<string[]> }>()
-  const reportCache = createBoundedCache<TrendReport>(EDITION_CACHE_LIMIT)
-  const windowStatsCache = createBoundedCache<TrendWindowStats>(EDITION_CACHE_LIMIT)
-  const windowBriefingCache = createBoundedCache<TrendBriefing | null>(EDITION_CACHE_LIMIT)
+  const reportCache = sharedReportCache
+  const windowStatsCache = sharedWindowStatsCache
+  const windowBriefingCache = sharedWindowBriefingCache
   let initialDatesPromise: Promise<void> | null = null
+  let datesInitialized = false
   let reportBlockedUntil = 0
   let windowBlockedUntil = 0
   let lastFailedDateAppend = false
@@ -327,17 +351,27 @@ export function useTrendEdition(
       reportError.value = '日期格式无效，请重新选择日报期次。'
       return
     }
-    if (useCache && typeof day === 'string') {
-      const cached = reportCache.get(day)
-      if (cached.hit) {
-        lastReportFromCache = true
-        if (report.value?.periodKey !== cached.value.periodKey) {
-          windowStats.value = null
-          windowBriefing.value = null
+    if (useCache) {
+      const targetKey =
+        typeof day === 'string'
+          ? day
+          : (() => {
+              const latestHit = sharedLatestKeyCache.get(LATEST_EDITION_KEY)
+              return latestHit.hit ? latestHit.value : null
+            })()
+      if (targetKey) {
+        const cached = reportCache.get(targetKey)
+        if (cached.hit) {
+          lastReportFromCache = true
+          if (report.value?.periodKey !== cached.value.periodKey) {
+            windowStats.value = null
+            windowBriefing.value = null
+          }
+          report.value = cached.value
+          mergeDates([cached.value.periodKey])
+          if (!day) latestDate.value = cached.value.periodKey
+          return
         }
-        report.value = cached.value
-        mergeDates([cached.value.periodKey])
-        return
       }
     }
     lastReportFromCache = false
@@ -357,7 +391,15 @@ export function useTrendEdition(
         report.value = result
         reportCache.set(result.periodKey, result, EDITION_CACHE_TTL_MS)
         mergeDates([result.periodKey])
-        if (!day) latestDate.value = result.periodKey
+        if (!day) {
+          const previousLatest = sharedLatestKeyCache.get(LATEST_EDITION_KEY)
+          sharedLatestKeyCache.set(LATEST_EDITION_KEY, result.periodKey, EDITION_CACHE_TTL_MS)
+          latestDate.value = result.periodKey
+          // 手动强刷发现最新一期已更新时顺带作废旧首屏目录缓存，确保新日期可立即进入日历。
+          if (previousLatest.hit && previousLatest.value !== result.periodKey) {
+            sharedInitialPeriodsCache.clear()
+          }
+        }
       }
     } catch (failure: unknown) {
       if (request.signal.aborted) return
@@ -371,13 +413,18 @@ export function useTrendEdition(
     }
   }
 
+  function hasFreshReport(day: unknown): boolean {
+    if (typeof day === 'string') return reportCache.hasFresh(day)
+    if (day === undefined) {
+      const latestHit = sharedLatestKeyCache.get(LATEST_EDITION_KEY)
+      return latestHit.hit && reportCache.hasFresh(latestHit.value)
+    }
+    return false
+  }
+
   function scheduleReportLoad(debounce: boolean) {
     const day = edition.value
-    if (
-      !debounce ||
-      (day !== undefined && !isTrendDate(day)) ||
-      (typeof day === 'string' && reportCache.hasFresh(day))
-    ) {
+    if (!debounce || (day !== undefined && !isTrendDate(day)) || hasFreshReport(day)) {
       void fetchReport(true)
       return
     }
@@ -410,6 +457,24 @@ export function useTrendEdition(
     if (loadingDates.value || Date.now() < dateBlockedUntil.value) return
     const before = append ? cursor.value : null
     if (append && !before) return
+    if (!append) {
+      const cached = sharedInitialPeriodsCache.get(LATEST_EDITION_KEY)
+      if (cached.hit) {
+        dateError.value = false
+        dates.value = [...new Set([...dates.value, ...cached.value.items])].sort().reverse()
+        cursor.value = cached.value.nextBefore
+        applyBounds(cached.value.earliestDate, cached.value.latestDate)
+        markCoveredMonthsFromInitialPage(
+          cached.value.items,
+          cached.value.nextBefore,
+          cached.value.earliestDate,
+          cached.value.latestDate,
+        )
+        datesInitialized = true
+        lastFailedDateAppend = false
+        return
+      }
+    }
     const request = new AbortController()
     datesRequest = request
     loadingDates.value = true
@@ -422,6 +487,8 @@ export function useTrendEdition(
         cursor.value = result.nextBefore
         applyBounds(result.earliestDate, result.latestDate)
         if (!append) {
+          datesInitialized = true
+          sharedInitialPeriodsCache.set(LATEST_EDITION_KEY, result, EDITION_CACHE_TTL_MS)
           markCoveredMonthsFromInitialPage(
             result.items,
             result.nextBefore,
@@ -582,7 +649,7 @@ export function useTrendEdition(
   watch(
     inDirectory,
     (visible) => {
-      if (visible && !dates.value.length) void loadDates()
+      if (visible && !datesInitialized) void loadDates()
     },
     { immediate: true },
   )
@@ -623,9 +690,6 @@ export function useTrendEdition(
     inFlightMonths.clear()
     windowRequest?.abort()
     briefingRequest?.abort()
-    reportCache.clear()
-    windowStatsCache.clear()
-    windowBriefingCache.clear()
   })
   return {
     report,

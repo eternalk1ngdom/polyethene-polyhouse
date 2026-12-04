@@ -106,6 +106,8 @@ watch(
               type="button"
               aria-label="打开账号菜单"
               :aria-expanded="accountVisible"
+              @pointerenter="prefetchRoute('/account')"
+              @focus="prefetchRoute('/account')"
             >
               <UserAvatar
                 v-if="userStore.user"

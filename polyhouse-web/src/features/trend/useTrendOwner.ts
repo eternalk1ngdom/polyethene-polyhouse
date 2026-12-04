@@ -14,6 +14,7 @@ import {
   type TrendScheduleStatus,
 } from '../../api/trend'
 import { useUserStore } from '../../stores/useUserStore'
+import { clearTrendEditionCache } from './useTrendEdition'
 
 interface OwnerSession {
   token: string
@@ -307,6 +308,10 @@ export function useTrendOwner() {
     current: OwnerSession,
     finishedJob: TrendJob,
   ): Promise<void> {
+    if (isJobPublished(finishedJob.state)) {
+      // 日报发布成功后主动清空同标签页星潮只读缓存，避免屋主切回阅读页仍看到旧缓存。
+      clearTrendEditionCache()
+    }
     const briefingPromise = refreshBriefing()
     if (session !== current) return
     await refreshScheduleStatus({ syncLatest: false })
@@ -555,6 +560,9 @@ export function useTrendOwner() {
       )
       if (!result || session !== current || seq !== briefingRequestSeq) return
       briefing.value = result.briefing
+      if (result.outcome === 'GENERATED') {
+        clearTrendEditionCache()
+      }
       briefingNote.value = briefingOutcomeNote(result.outcome)
     } catch (failure: unknown) {
       if (session !== current || seq !== briefingRequestSeq) return

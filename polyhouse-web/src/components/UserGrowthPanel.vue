@@ -84,12 +84,17 @@ const growth = useUserGrowthStore()
       <p v-if="!compact" class="growth-note">
         有效登录后自动结算，每个自然日一次，多端共享。每天零点更新，升级不扣经验，等级不改变账号身份。
       </p>
+      <p v-if="growth.errorMessage" class="growth-refresh-error" role="status">
+        {{ growth.errorMessage }}
+      </p>
       <ElButton
         v-if="!compact || !growth.summary.dailyLoginRewardClaimed"
         text
         class="refresh-growth"
+        :loading="growth.refreshing"
+        :disabled="growth.refreshing"
         @click="growth.refresh()"
-        ><ElIcon><Refresh /></ElIcon>刷新成长状态</ElButton
+        ><ElIcon v-if="!growth.refreshing"><Refresh /></ElIcon>刷新成长状态</ElButton
       >
     </template>
     <div v-else-if="growth.status === 'error'" class="growth-unavailable" role="status">
@@ -217,6 +222,12 @@ h2 .el-icon {
   font-size: 11px;
   line-height: 1.9;
   margin: 18px 0 0;
+}
+.growth-refresh-error {
+  color: var(--el-color-danger);
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 10px 0 0;
 }
 .refresh-growth {
   color: var(--ph-brand);

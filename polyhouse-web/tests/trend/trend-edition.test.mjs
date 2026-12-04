@@ -65,7 +65,7 @@ const calendarUrl = compile(
   await readFile(new URL('../../src/core/calendar.ts', import.meta.url), 'utf8'),
 )
 
-const { useTrendEdition } = await import(
+const { useTrendEdition, clearTrendEditionCache } = await import(
   compile(await readFile(new URL('../../src/features/trend/useTrendEdition.ts', import.meta.url), 'utf8'), {
     vue: import.meta.resolve('vue'),
     '../../api/index': apiIndexUrl,
@@ -74,7 +74,12 @@ const { useTrendEdition } = await import(
   })
 )
 const { ApiError } = await import(apiIndexUrl)
-const { handlers, resetHandlers } = await import(trendStubUrl)
+const { handlers, resetHandlers: resetStubHandlers } = await import(trendStubUrl)
+
+function resetHandlers() {
+  resetStubHandlers()
+  clearTrendEditionCache()
+}
 
 // 用微任务冲刷代替真实 setTimeout(0)，确保异步 watch 与 Promise 链确定性收敛。
 async function flushMicrotasks() {
@@ -940,4 +945,111 @@ test('切日期轻量防抖合并快速连点、命中缓存零延迟，且卸�
     assert.deepEqual(reportCalls, ['2026-11-30', '2026-11-29', '2026-11-28'])
     assert.deepEqual(windowCalls, ['2026-11-28', '2026-11-30'])
   })
+})
+
+test('同标签页离开星潮再返回共享 5 分钟有界只读缓存，仅中止在途请求，主动清理后立即重拉', async (t) => {
+  t.after(resetHandlers)
+  const clock = installVirtualClock(t)
+  const reportCalls = []
+  const periodsCalls = []
+  const windowCalls = []
+  const briefingCalls = []
+  let abortedSignals = 0
+
+  handlers.getTrendReport = async (day, signal) => {
+    const key = day ?? '2026-12-04'
+    reportCalls.push(key)
+    if (day === '2026-12-01') {
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          abortedSignals += 1
+          reject(new Error('aborted'))
+        })
+      })
+    }
+    return makeReport(key)
+  }
+  handlers.getTrendPeriods = async () => {
+    periodsCalls.push('periods')
+    return {
+      periodType: 'DAILY',
+      items: ['2026-12-04', '2026-12-03'],
+      nextBefore: null,
+      earliestDate: '2026-12-03',
+      latestDate: '2026-12-04',
+    }
+  }
+  handlers.getTrendWindow = async (day) => {
+    windowCalls.push(day)
+    return makeWindowStats(day)
+  }
+  handlers.getTrendBriefing = async (day) => {
+    briefingCalls.push(day)
+    return makeBriefing(day, 'READY')
+  }
+
+  // 1. 首次进入星潮（默认最新一期 + 7 日风向）：加载并写入模块级共享缓存
+  const firstScope = effectScope()
+  const firstEdition = ref(undefined)
+  const firstState = firstScope.run(() =>
+    useTrendEdition(
+      computed(() => firstEdition.value),
+      computed(() => true),
+      computed(() => true),
+    ),
+  )
+  await flushMicrotasks()
+  assert.equal(firstState.report.value?.periodKey, '2026-12-04')
+  assert.deepEqual(firstState.dates.value, ['2026-12-04', '2026-12-03'])
+  assert.equal(firstState.windowStats.value?.anchorDate, '2026-12-04')
+  assert.equal(firstState.windowBriefing.value?.headline, '2026-12-04 简报')
+  assert.deepEqual(reportCalls, ['2026-12-04'])
+  assert.equal(periodsCalls.length, 1)
+
+  // 触发一个尚未返回的在途请求后立即离开星潮：在途请求被 abort，已写入的共享缓存完好保留
+  firstEdition.value = '2026-12-01'
+  await flushMicrotasks()
+  clock.advance(150)
+  await flushMicrotasks()
+  firstScope.stop()
+  assert.equal(abortedSignals, 1, '离开星潮时必须中止尚未返回的在途请求')
+
+  // 2. 60 秒后再次进入星潮（新组件实例）：最新日报、期次目录、7 日统计与简报全部命中模块级缓存，0 网络请求
+  clock.advance(60_000)
+  const secondScope = effectScope()
+  t.after(() => secondScope.stop())
+  const secondState = secondScope.run(() =>
+    useTrendEdition(
+      computed(() => undefined),
+      computed(() => true),
+      computed(() => true),
+    ),
+  )
+  await flushMicrotasks()
+  assert.equal(secondState.report.value?.periodKey, '2026-12-04')
+  assert.deepEqual(secondState.dates.value, ['2026-12-04', '2026-12-03'])
+  assert.equal(secondState.windowStats.value?.anchorDate, '2026-12-04')
+  assert.equal(secondState.windowBriefing.value?.headline, '2026-12-04 简报')
+  assert.deepEqual(reportCalls, ['2026-12-04', '2026-12-01'])
+  assert.equal(periodsCalls.length, 1)
+  assert.deepEqual(windowCalls, ['2026-12-04'])
+  assert.deepEqual(briefingCalls, ['2026-12-04'])
+  secondScope.stop()
+
+  // 3. 屋主发布新日报主动调用 clearTrendEditionCache() 后再进星潮：所有模块级缓存失效并立即重拉
+  clearTrendEditionCache()
+  const thirdScope = effectScope()
+  t.after(() => thirdScope.stop())
+  thirdScope.run(() =>
+    useTrendEdition(
+      computed(() => undefined),
+      computed(() => true),
+      computed(() => true),
+    ),
+  )
+  await flushMicrotasks()
+  assert.deepEqual(reportCalls, ['2026-12-04', '2026-12-01', '2026-12-04'])
+  assert.equal(periodsCalls.length, 2)
+  assert.deepEqual(windowCalls, ['2026-12-04', '2026-12-04'])
+  assert.deepEqual(briefingCalls, ['2026-12-04', '2026-12-04'])
 })

@@ -9,6 +9,7 @@ export type RouteModuleLoader = () => Promise<unknown>
 
 /** 可由路由表与页面入口共用的预加载键集合。 */
 export type PrefetchKey =
+  | '/account'
   | '/trend'
   | '/trend-detail'
   | '/trend-window'
@@ -29,6 +30,7 @@ export const loadTrendWindowOverview = () => import('../features/trend/TrendWind
 
 /** 共享单实例模块加载表：路由表与意向预取复用同一份动态导入，避免重复触发。 */
 export const routeLoaders: Readonly<Record<PrefetchKey, RouteModuleLoader>> = {
+  '/account': () => import('../views/AccountView.vue'),
   '/trend': () => import('../views/TrendView.vue'),
   '/trend-detail': () => import('../features/trend/TrendProjectDetail.vue'),
   '/trend-window': loadTrendWindowOverview,

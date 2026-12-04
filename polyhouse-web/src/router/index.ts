@@ -39,7 +39,7 @@ const router = createRouter({
     {
       path: '/account',
       name: 'account',
-      component: () => import('../views/AccountView.vue'),
+      component: routeLoaders['/account'],
       meta: { title: '个人中心' },
     },
     {

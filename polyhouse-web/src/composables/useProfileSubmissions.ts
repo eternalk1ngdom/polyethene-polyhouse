@@ -9,6 +9,16 @@ import {
 } from '../api/profileModeration'
 import { useUserStore } from '../stores/useUserStore'
 import { customUsernameError, passwordError } from '../utils/authValidation'
+
+/** 同页只读切分类时复用刚拉取申请状态的时间窗口（30 秒）；手动刷新与提交后始终强刷。 */
+const PROFILE_STATUS_FRESH_MS = 30_000
+
+/** 申请状态读取选项；默认强制刷新，仅自动切换分类回显时传入 ifStale 避免重复请求。 */
+export interface ProfileStatusLoadOptions {
+  /** 为 true 时若已有同会话新鲜快照则跳过重复拉取。 */
+  ifStale?: boolean
+}
+
 /** 本人申请状态与公开资料分离；旧响应、换号和卸载不能回填内容。 */
 export function useProfileSubmissions(enabled: () => boolean = () => true) {
   const store = useUserStore(),
@@ -27,22 +37,37 @@ export function useProfileSubmissions(enabled: () => boolean = () => true) {
   const isOwner = computed(() => store.user?.role === 'OWNER')
   let generation = 0,
     readId = 0,
+    lastLoadedAt = 0,
     requestId = '',
     submittedText = '',
     usernameRequestId = '',
     submittedUsername = ''
-  async function load(): Promise<void> {
+  async function load(options?: ProfileStatusLoadOptions): Promise<void> {
+    const ifStale = options?.ifStale === true
+    // 显式强刷（含头像提交后、手动刷新按钮）先标脏，即便此时不在资料分类，切回也会立刻重拉。
+    if (!ifStale) lastLoadedAt = 0
     if (!allowed.value || !enabled()) return
+    if (
+      ifStale &&
+      (loading.value ||
+        (status.value !== null && !error.value && Date.now() - lastLoadedAt < PROFILE_STATUS_FRESH_MS))
+    ) {
+      return
+    }
     const current = generation,
       request = ++readId
     loading.value = true
     error.value = ''
     try {
       const response = await getProfileStatus(store.token)
-      if (current === generation && request === readId) status.value = response
+      if (current === generation && request === readId) {
+        status.value = response
+        lastLoadedAt = Date.now()
+      }
     } catch (e: unknown) {
       if (current === generation && request === readId) {
         status.value = null
+        lastLoadedAt = 0
         error.value = e instanceof ApiError ? e.message : '申请状态加载失败'
       }
     } finally {
@@ -65,6 +90,8 @@ export function useProfileSubmissions(enabled: () => boolean = () => true) {
     }
     const current = generation,
       expected = requestId
+    // 只要发起提交即标脏，无论成功还是网络超时切走，切回资料分类都必须重新向服务端核对。
+    lastLoadedAt = 0
     saving.value = true
     error.value = ''
     notice.value = ''
@@ -110,6 +137,8 @@ export function useProfileSubmissions(enabled: () => boolean = () => true) {
     const current = generation,
       expected = usernameRequestId,
       passwordToVerify = currentPassword.value
+    // 只要发起账号申请即标脏，确保成功或异常切回分类后强刷核对。
+    lastLoadedAt = 0
     usernameSaving.value = true
     usernameError.value = ''
     usernameNotice.value = ''
@@ -148,6 +177,7 @@ export function useProfileSubmissions(enabled: () => boolean = () => true) {
     () => {
       generation++
       readId++
+      lastLoadedAt = 0
       status.value = null
       nickname.value = ''
       desiredUsername.value = ''
@@ -171,13 +201,14 @@ export function useProfileSubmissions(enabled: () => boolean = () => true) {
   watch(
     [() => store.token, () => store.user?.id, () => allowed.value, enabled],
     () => {
-      if (allowed.value && enabled()) void load()
+      if (allowed.value && enabled()) void load({ ifStale: true })
     },
     { immediate: true },
   )
   onBeforeUnmount(() => {
     generation++
     readId++
+    lastLoadedAt = 0
     status.value = null
     nickname.value = ''
     desiredUsername.value = ''
