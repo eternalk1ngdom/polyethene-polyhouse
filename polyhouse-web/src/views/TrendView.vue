@@ -426,15 +426,16 @@ watch(
             </select>
           </label>
           <button
-            v-if="!isWindowView && (presenceSummary || onlyNew)"
+            v-if="!isWindowView && (report?.items.length || onlyNew)"
             type="button"
             class="fresh-toggle"
             :class="{ active: onlyNew }"
             :aria-pressed="onlyNew"
-            :disabled="!onlyNew && newFaceCount === 0"
+            :disabled="!onlyNew && (!presenceSummary || newFaceCount === 0)"
+            :title="!presenceSummary && !onlyNew ? '暂无上期榜单可供对比' : undefined"
             @click="toggleOnlyNew"
           >
-            只看新面孔 ({{ newFaceCount }})
+            {{ presenceSummary || onlyNew ? `只看新面孔 (${newFaceCount})` : '只看新面孔' }}
           </button>
           <RouterLink v-if="owner" :to="starTide.ownerRoute" class="utility owner-link"
             >星潮发布台</RouterLink
@@ -468,7 +469,16 @@ watch(
         />
         <template v-else>
           <div class="section-head">
-            <h2 ref="listHeading" tabindex="-1">开源日刊</h2>
+            <div class="head-title">
+              <h2 ref="listHeading" tabindex="-1">开源日刊</h2>
+              <span
+                v-if="!report.insightComplete"
+                class="status-tag"
+                role="status"
+                title="部分解读暂缺或沿用旧版，榜单资料仍可阅读。"
+                >部分解读暂缺</span
+              >
+            </div>
             <p class="meta">
               <time :datetime="report.periodKey">{{ report.periodKey }}</time>
               <span>本期 {{ report.items.length }} 个项目</span>
@@ -479,9 +489,6 @@ watch(
               >GitHub 日榜 <ElIcon aria-hidden="true"><TopRight /></ElIcon
             ></a>
           </div>
-          <p v-if="!report.insightComplete" class="notice">
-            部分解读暂缺或沿用旧版，榜单资料仍可阅读。
-          </p>
           <div class="columns">
             <span role="status">{{
               hasFilter
@@ -826,13 +833,29 @@ select:focus-visible {
   column-gap: 12px;
   margin: 22px 0 9px;
 }
+.head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
 .section-head h2 {
   margin: 0;
   font-size: 25px;
   letter-spacing: -0.04em;
 }
+/* 与七日风向状态标签保持同一报刊语汇，同行展示缺稿状态以消除切日时的纵向版面跳动。 */
+.status-tag {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
+  white-space: nowrap;
+}
 .meta,
-.notice,
 .columns {
   font-size: 12px;
   color: var(--st-muted);
@@ -850,9 +873,6 @@ select:focus-visible {
 }
 .section-head > .utility {
   grid-area: 1 / 2;
-}
-.notice {
-  margin: 6px 0 12px;
 }
 .columns {
   border-bottom: 1px solid var(--st-line-strong);
