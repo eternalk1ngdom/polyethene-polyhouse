@@ -95,6 +95,7 @@ watch(
         <ElPopover
           v-else
           v-model:visible="accountVisible"
+          popper-class="account-popover"
           trigger="click"
           width="min(288px, calc(100vw - 48px))"
           placement="bottom-end"

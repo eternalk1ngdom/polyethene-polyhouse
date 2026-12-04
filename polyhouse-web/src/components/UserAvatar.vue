@@ -32,7 +32,8 @@ const safeSource = computed(() => (isAvatarSource(props.src) ? props.src : undef
 .user-avatar {
   background: var(--ph-lilac);
   color: var(--ph-brand);
-  border: 3px solid #ffffff;
+  /* 默认保留白色描边以适配浅色与封面图，浮层内可通过局部语义变量覆盖实现融合。 */
+  border: 3px solid var(--ph-avatar-ring, #ffffff);
   font-weight: 650;
   font-size: calc(var(--el-avatar-size, 48px) * 0.38);
   flex-shrink: 0;
