@@ -38,17 +38,23 @@ const readmeLabels: Record<string, string> = {
   MISSING: '仓库未提供',
   UNAVAILABLE: '本期未取得',
 }
-const facts = computed(() => [
-  ['总星标', trendNumber(props.project.totalStars)],
-  ['Fork', trendNumber(props.project.forksCount)],
-  ['主语言', props.project.primaryLanguage ?? '未知'],
-  ['许可证', props.project.license ?? '未识别'],
-  ['README', readmeLabels[props.project.readmeStatus] ?? '未知'],
-  [
-    '归档状态',
-    props.project.archived === null ? '未知' : props.project.archived ? '已归档' : '未归档',
-  ],
-])
+const facts = computed(() => {
+  const rows: [string, string][] = [
+    ['总星标', trendNumber(props.project.totalStars)],
+    ['Fork', trendNumber(props.project.forksCount)],
+    ['主语言', props.project.primaryLanguage ?? '未知'],
+    ['许可证', props.project.license ?? '未识别'],
+    ['README', readmeLabels[props.project.readmeStatus] ?? '未知'],
+    [
+      '归档状态',
+      props.project.archived === null ? '未知' : props.project.archived ? '已归档' : '未归档',
+    ],
+  ]
+  // 仅在存在 AI 解读时将模型名并入快照列表末行，避免在正文区额外堆叠折叠控件。
+  const model = insight.value?.model?.trim()
+  if (model) rows.push(['解读模型', model])
+  return rows
+})
 </script>
 <template>
   <article class="story" :key="project.fullName">
@@ -129,27 +135,15 @@ const facts = computed(() => [
               <li v-for="(line, i) in insight.inferredRisks" :key="i">{{ line }}</li>
             </ul>
           </section>
-          <details>
-            <summary>解读依据</summary>
-            <dl>
-              <dt>模型</dt>
-              <dd>{{ insight.model }}</dd>
-              <dt>生成时间</dt>
-              <dd>{{ trendTime(insight.analyzedAt) }}（北京时间）</dd>
-              <dt>资料版本</dt>
-              <dd>{{ insight.readmeVersion }}</dd>
-              <dt>解读规则</dt>
-              <dd>{{ insight.ruleVersion }}</dd>
-            </dl>
-          </details>
         </template>
         <section class="original">
           <h2>GitHub 原始简介</h2>
           <template v-if="project.description">
             <p class="original-raw">{{ project.description }}</p>
-            <p v-if="descriptionZh" class="original-zh">
-              <span class="original-zh-tag">参考译文</span>{{ descriptionZh }}
-            </p>
+            <div v-if="descriptionZh" class="original-zh">
+              <span class="original-zh-label">参考译文</span>
+              <p class="original-zh-text">{{ descriptionZh }}</p>
+            </div>
           </template>
           <p v-else>仓库未提供简介。</p>
         </section>
@@ -318,9 +312,11 @@ aside h2 {
   font-size: 20px;
   margin: 0 0 8px;
 }
-.copy section,
-details {
+.copy section {
   margin-bottom: 24px;
+}
+.copy > :last-child {
+  margin-bottom: 0;
 }
 .trend-signal {
   padding: 16px 0;
@@ -328,9 +324,11 @@ details {
   border-bottom: 1px solid var(--st-line);
   background: transparent;
 }
-.trend-signal + details {
+/* 无限制与风险小节时「技术风向观察」底线紧邻原始简介，去掉重复顶线并收紧间距。 */
+.trend-signal + .original {
   border-top: 0;
-  margin-top: -16px;
+  padding-top: 0;
+  margin-top: -8px;
 }
 .signal-head {
   display: flex;
@@ -382,33 +380,35 @@ ul {
 li::marker {
   color: var(--st-accent);
 }
-summary {
-  cursor: pointer;
-  padding: 12px 0;
-  font-weight: 650;
-}
-details,
 .original {
   border-top: 1px solid var(--st-line);
+  padding-top: 18px;
 }
-.original {
-  padding-top: 16px;
+/* 无解读时原始简介位于正文首块，上方已有报头底线，避免相邻双线。 */
+.original:first-child {
+  border-top: 0;
+  padding-top: 0;
 }
 .original-raw {
   color: var(--st-muted);
 }
 .original-zh {
-  margin-top: 8px;
-  padding-left: 10px;
+  margin: 12px 0 0;
+  padding: 2px 0 2px 13px;
   border-left: 2px solid var(--st-line-strong);
-  color: var(--st-ink);
 }
-.original-zh-tag {
-  display: inline-block;
-  margin-right: 8px;
+.original-zh-label {
+  display: block;
+  margin: 0 0 3px;
   font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
   color: var(--st-muted);
+}
+.copy .original-zh-text {
+  margin: 0;
+  color: var(--st-ink);
 }
 aside {
   align-self: start;
@@ -479,6 +479,7 @@ aside dd {
   }
   .copy > * {
     order: 2;
+    margin-bottom: 0;
   }
   .copy > :first-child {
     order: 0;
