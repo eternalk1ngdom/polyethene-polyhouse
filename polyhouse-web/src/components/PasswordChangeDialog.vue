@@ -280,7 +280,7 @@ onBeforeUnmount(reset)
   margin-top: 8px;
 }
 .logout-error {
-  color: #b42335;
+  color: var(--ph-danger-ink);
   font-size: 13px;
 }
 @media (max-width: 480px) {
