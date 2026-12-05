@@ -37,9 +37,9 @@ const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
 const statusText = computed(() => {
-  if (!props.briefing) return props.targetDate ? '该日暂无日刊' : '暂无日报'
+  if (!props.briefing) return props.targetDate ? '该日暂无日报' : '暂无日报'
   if (props.briefing.status === 'ABSENT') return '未生成'
-  return props.briefing.stale ? '快照已更新' : '已是最新'
+  return props.briefing.stale ? '待更新' : '已是最新'
 })
 
 const statusClass = computed(() => {
@@ -59,28 +59,28 @@ const canGenerate = computed(
 )
 
 const buttonLabel = computed(() => {
-  if (props.generating) return '正在生成风口简报…'
-  if (props.waiting) return '触发冷却中'
+  if (props.generating) return '正在生成简报…'
+  if (props.waiting) return '请稍候…'
   if (upToDate.value) return '本期已是最新'
-  if (props.briefing?.status === 'READY' && props.briefing.stale) return '更新本期风口简报'
-  return '生成本期风口简报'
+  if (props.briefing?.status === 'READY' && props.briefing.stale) return '更新本期简报'
+  return '生成本期简报'
 })
 
 const thresholdHint = computed(() => {
   if (!props.briefing) return ''
   const { currentCoveredDays, radar3ReadyCount, eligible, ineligibleReason } = props.briefing
-  const base = `近 7 日已覆盖 ${currentCoveredDays}/7 天 · 含风向观察仓库 ${radar3ReadyCount} 个`
+  const base = `近 7 日已收录 ${currentCoveredDays}/7 天 · 纳入分析项目 ${radar3ReadyCount} 个`
   if (eligible) {
-    const tier = currentCoveredDays >= 5 ? '充分样本' : '有限样本'
-    return `${base}（已达门槛 · ${tier}）`
+    const tier = currentCoveredDays >= 5 ? '样本充足' : '样本偏少'
+    return `${base}（可生成 · ${tier}）`
   }
   if (ineligibleReason === 'INSUFFICIENT_COVERED_DAYS') {
-    return `${base}（未达门槛：需至少覆盖 3 天已发布日报）`
+    return `${base}（暂不可生成：需至少 3 天日报）`
   }
   if (ineligibleReason === 'INSUFFICIENT_RADAR3_READY') {
-    return `${base}（未达门槛：需至少 5 个含风向观察的解读仓库）`
+    return `${base}（暂不可生成：需至少 5 个已解读项目）`
   }
-  return `${base}（当前候选样本不足）`
+  return `${base}（暂不可生成：当前可用数据不足）`
 })
 </script>
 
@@ -94,13 +94,13 @@ const thresholdHint = computed(() => {
         </div>
         <p class="subtitle">
           <template v-if="briefing">
-            {{ targetDate ? '所选历史锚点日' : '锚点日' }} {{ briefing.anchorDate }} ·
-            单次模型调用，同指纹输入零费用复用
+            {{ targetDate ? '历史期' : '截至' }} {{ briefing.anchorDate }} ·
+            内容未变时自动复用，不重复计费
           </template>
           <template v-else-if="targetDate">
-            锚点日 {{ targetDate }} 暂无已发布日刊，无法查看或生成对应 7 日风口简报
+            {{ targetDate }} 暂无已发布日报，暂无法生成对应的 7 日简报
           </template>
-          <template v-else> 按需生成近 7 日跨项目技术风口导读（需至少 3 天样本） </template>
+          <template v-else> 按需汇总近 7 日技术趋势导读（需至少 3 天日报） </template>
         </p>
       </div>
       <div class="actions">
@@ -121,11 +121,11 @@ const thresholdHint = computed(() => {
 
     <p v-if="briefing" class="threshold">{{ thresholdHint }}</p>
     <p v-if="rechecking" class="rechecking" role="status">
-      定时自动采集已完成，正在后台复查自动串联的 7 日风口简报结果…
+      今日日报已自动更新，正在确认联动生成的 7 日简报…
     </p>
     <p v-else-if="autoPublishMissingHint && !note && !error" class="auto-hint" role="status">
-      今日自动日报已发布，但本期 7 日风口简报暂未落库（可能仍在后台收尾，或本次自动生成未通过校验 /
-      受预算与模型波动影响）。可先点「刷新状态」确认，或直接点击右侧按钮手动补生成。
+      今日日报已自动发布，7
+      日简报暂未生成（可能仍在收尾，或受模型波动与预算限制影响）。可先点「刷新状态」看看，或点右侧按钮手动补生成。
     </p>
     <p v-if="note" class="note" role="status">{{ note }}</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
