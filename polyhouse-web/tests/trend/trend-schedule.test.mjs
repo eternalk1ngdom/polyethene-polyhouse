@@ -100,19 +100,19 @@ test('TrendScheduleCard 清晰展示自动采集开关、今日状态、人工�
         error: '',
       },
       expectText: [
-        '每日自动采集状态',
+        '每日自动更新',
         '已开启',
-        '暂停自动采集',
+        '暂停自动更新',
         '06:30',
         '今日已自动发布',
-        '定时自动',
-        '屋主手动',
+        '自动更新',
+        '手动更新',
         '含 AI 解读',
         '仅基础资料',
       ],
     },
     {
-      name: '开启过点补采模式且处于待补采态时展示等待今日补采且绝不误显已过窗口',
+      name: '开启过点补采模式且处于待补采态时展示待今日补采且绝不误显已过时段',
       props: {
         status: {
           moduleEnabled: true,
@@ -133,11 +133,11 @@ test('TrendScheduleCard 清晰展示自动采集开关、今日状态、人工�
         error: '',
       },
       expectText: [
-        '等待今日补采',
-        '北京时间 06:30 起过点自动补采当日（补偿 +45 分钟）',
-        '今日尚未发布公开日报',
+        '待今日补采',
+        '06:30 起自动补采 · 失败 45 分钟后重试',
+        '今日日报尚未发布',
       ],
-      forbidText: ['已过今日采集窗口'],
+      forbidText: ['已过今日更新时段'],
     },
     {
       name: '服务端总闸未开启时不展示急停按钮并说明防本地误扣费',
@@ -162,11 +162,11 @@ test('TrendScheduleCard 清晰展示自动采集开关、今日状态、人工�
       },
       expectText: [
         '未开启',
-        '自动采集未开启',
-        '由服务端配置控制，防本地调试误扣费',
-        '暂无历史任务记录',
+        '自动更新未开启',
+        '由服务端开关控制 · 避免本地误产生费用',
+        '暂无历史更新记录',
       ],
-      forbidText: ['暂停自动采集', '恢复自动采集'],
+      forbidText: ['暂停自动更新', '恢复自动更新'],
     },
     {
       name: '已有状态时操作失败只展示错误提示，仍保留下方指标卡与最近任务记录',
@@ -207,10 +207,10 @@ test('TrendScheduleCard 清晰展示自动采集开关、今日状态、人工�
       expectText: [
         '服务暂时不可用，请稍后重试',
         '每日自动日报',
-        '顺路自动生成 7 日简报',
-        '今日已有日报，自动跳过',
-        '最近 5 条任务记录',
-        '屋主手动',
+        '联动生成 7 日简报',
+        '今日已发布，自动跳过',
+        '最近 5 次更新记录',
+        '手动更新',
       ],
     },
     {
@@ -261,16 +261,16 @@ test('TrendScheduleCard 清晰展示自动采集开关、今日状态、人工�
       onTogglePause: (paused) => emitted.push(paused),
     })
 
-    // 1. 点击「暂停自动采集」只打开弹窗，绝不直接派发。
+    // 1. 点击「暂停自动更新」只打开弹窗，绝不直接派发。
     const pauseBtn = findAll(
       mounted.root,
-      (n) => n.tag === 'button' && collectText(n).trim() === '暂停自动采集',
+      (n) => n.tag === 'button' && collectText(n).trim() === '暂停自动更新',
     )[0]
     assert.ok(pauseBtn)
     pauseBtn.props.onClick()
     await nextTick()
     assert.deepEqual(emitted, [])
-    assert.ok(collectText(mounted.root).includes('确认暂停每日自动采集？'))
+    assert.ok(collectText(mounted.root).includes('暂停每日自动更新？'))
 
     // 2. 点击「取消」关闭弹窗且不派发。
     const cancelBtn = findAll(
@@ -280,9 +280,9 @@ test('TrendScheduleCard 清晰展示自动采集开关、今日状态、人工�
     cancelBtn.props.onClick()
     await nextTick()
     assert.deepEqual(emitted, [])
-    assert.ok(!collectText(mounted.root).includes('确认暂停每日自动采集？'))
+    assert.ok(!collectText(mounted.root).includes('暂停每日自动更新？'))
 
-    // 3. 重新点「暂停自动采集」并点「确认暂停」才派发 true。
+    // 3. 重新点「暂停自动更新」并点「确认暂停」才派发 true。
     pauseBtn.props.onClick()
     await nextTick()
     const confirmBtn = findAll(
@@ -294,17 +294,17 @@ test('TrendScheduleCard 清晰展示自动采集开关、今日状态、人工�
     assert.deepEqual(emitted, [true])
   })
 
-  await t.test('恢复自动采集弹窗文案按 catchUpToday 准确区分是否补采今日', async (st) => {
+  await t.test('恢复自动更新弹窗文案按 catchUpToday 准确区分是否补采今日', async (st) => {
     const resumeCases = [
       {
-        name: '关闭过点补采时明确提示不会补跑今天错过的窗口',
+        name: '关闭过点补采时明确提示不会补跑今天错过的时段',
         catchUpToday: false,
-        expectCopy: '不会补跑今天已经错过的采集窗口',
+        expectCopy: '不会补跑今天已经错过的时段',
       },
       {
-        name: '开启过点补采时明确提示 30 秒内自动补采一次今日日报',
+        name: '开启过点补采时明确提示 30 秒内自动补更一次今日日报',
         catchUpToday: true,
-        expectCopy: '将在 30 秒内自动补采一次今日日报',
+        expectCopy: '会在 30 秒内自动补更一次今日日报',
       },
     ]
 
@@ -334,7 +334,7 @@ test('TrendScheduleCard 清晰展示自动采集开关、今日状态、人工�
         })
         const resumeBtn = findAll(
           mounted.root,
-          (n) => n.tag === 'button' && collectText(n).trim() === '恢复自动采集',
+          (n) => n.tag === 'button' && collectText(n).trim() === '恢复自动更新',
         )[0]
         assert.ok(resumeBtn)
         resumeBtn.props.onClick()
