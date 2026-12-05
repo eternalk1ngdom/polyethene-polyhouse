@@ -34,16 +34,16 @@ const todayLabels: Record<
   TrendScheduleTodayStatus,
   { text: string; tone: string; pill: 'ready' | 'active' | 'warn' | 'idle' }
 > = {
-  DISABLED: { text: '自动采集未开启', tone: 'muted', pill: 'idle' },
-  PAUSED: { text: '屋主已暂停', tone: 'warn', pill: 'warn' },
-  WAITING_WINDOW: { text: '等待今日采集窗口', tone: 'info', pill: 'active' },
-  CATCH_UP_PENDING: { text: '等待今日补采', tone: 'info', pill: 'active' },
-  RUNNING: { text: '今日自动采集进行中', tone: 'info', pill: 'active' },
+  DISABLED: { text: '自动更新未开启', tone: 'muted', pill: 'idle' },
+  PAUSED: { text: '已暂停', tone: 'warn', pill: 'warn' },
+  WAITING_WINDOW: { text: '等待今日更新', tone: 'info', pill: 'active' },
+  CATCH_UP_PENDING: { text: '待今日补采', tone: 'info', pill: 'active' },
+  RUNNING: { text: '今日更新进行中', tone: 'info', pill: 'active' },
   PUBLISHED_AUTO: { text: '今日已自动发布', tone: 'ok', pill: 'ready' },
-  PUBLISHED_MANUAL: { text: '今日已有日报，自动跳过', tone: 'ok', pill: 'ready' },
-  RETRY_PENDING: { text: '首次采集失败，等待补偿窗口', tone: 'warn', pill: 'warn' },
-  FAILED: { text: '今日自动采集未成功', tone: 'warn', pill: 'warn' },
-  MISSED_WINDOW: { text: '已过今日采集窗口', tone: 'muted', pill: 'idle' },
+  PUBLISHED_MANUAL: { text: '今日已发布，自动跳过', tone: 'ok', pill: 'ready' },
+  RETRY_PENDING: { text: '首次未成功，等待重试', tone: 'warn', pill: 'warn' },
+  FAILED: { text: '今日自动更新未成功', tone: 'warn', pill: 'warn' },
+  MISSED_WINDOW: { text: '已过今日更新时段', tone: 'muted', pill: 'idle' },
 }
 
 const jobStateLabels: Record<TrendJob['state'], string> = {
@@ -78,12 +78,11 @@ function confirmToggle(): void {
     <header class="panel-head">
       <div>
         <div class="title-row">
-          <h2 id="schedule-heading">每日自动采集状态</h2>
+          <h2 id="schedule-heading">每日自动更新</h2>
           <span class="status-pill" :class="pillMeta.pill">{{ pillMeta.text }}</span>
         </div>
         <p class="subtitle">
-          后端定时受理与外部定时唤醒共用单槽与 10
-          元月预算红线；服务端总闸开启时支持屋主紧急暂停。
+          每日自动与手动更新共享 10 元月预算与防重机制，可随时暂停。
         </p>
       </div>
       <div class="actions">
@@ -95,13 +94,13 @@ function confirmToggle(): void {
           :loading="toggling"
           @click="requestToggle"
         >
-          {{ status.schedulePaused ? '恢复自动采集' : '暂停自动采集' }}
+          {{ status.schedulePaused ? '恢复自动更新' : '暂停自动更新' }}
         </ElButton>
       </div>
     </header>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="!status && !error" class="empty" role="status">正在读取自动采集状态…</p>
+    <p v-if="!status && !error" class="empty" role="status">正在读取自动更新状态…</p>
 
     <template v-if="status">
       <div class="grid">
@@ -117,54 +116,53 @@ function confirmToggle(): void {
                   : 'tone-ok'
             "
           >
-            {{
-              !status.scheduleEnabled ? '未开启' : status.schedulePaused ? '屋主已暂停' : '已开启'
-            }}
+            {{ !status.scheduleEnabled ? '未开启' : status.schedulePaused ? '已暂停' : '已开启' }}
           </strong>
           <span class="hint">
-            <template v-if="!status.scheduleEnabled"> 由服务端配置控制，防本地调试误扣费 </template>
+            <template v-if="!status.scheduleEnabled">
+              由服务端开关控制，避免本地调试误产生费用
+            </template>
             <template v-else-if="status.schedulePaused">
-              已人工急停，随时可恢复；不影响手动更新
+              已暂停自动更新，随时可恢复；手动更新不受影响
             </template>
             <template v-else-if="status.catchUpToday">
-              北京时间 {{ status.dailyTime }} 起过点自动补采当日（补偿 +{{
-                status.retryDelayMinutes
-              }}
-              分钟）
+              每日 {{ status.dailyTime }} 起自动更新（错峰顺延补采，失败
+              {{ status.retryDelayMinutes }} 分钟后重试一次）
             </template>
             <template v-else>
-              北京时间 {{ status.dailyTime }}（补偿 +{{ status.retryDelayMinutes }} 分钟）
+              每日 {{ status.dailyTime }} 自动更新（失败 {{ status.retryDelayMinutes }}
+              分钟后重试一次）
             </template>
           </span>
         </div>
 
         <div class="metric">
-          <span class="label">顺路自动生成 7 日简报</span>
+          <span class="label">联动生成 7 日简报</span>
           <strong class="value" :class="status.briefingAutoEnabled ? 'tone-ok' : 'tone-muted'">
             {{ status.briefingAutoEnabled ? '已开启' : '未开启' }}
           </strong>
           <span class="hint">
-            {{ status.aiReady ? 'AI 配置就绪，失败不影响日报' : 'AI 未启用或未就绪' }}
+            {{ status.aiReady ? 'AI 已就绪，简报异常不影响日报发布' : 'AI 暂未启用或未就绪' }}
           </span>
         </div>
 
         <div class="metric">
-          <span class="label">今日受理状态（{{ status.todayDate }}）</span>
+          <span class="label">今日进度（{{ status.todayDate }}）</span>
           <strong class="value" :class="`tone-${todayLabels[status.todayStatus].tone}`">
             {{ todayLabels[status.todayStatus].text }}
           </strong>
           <span class="hint">
-            {{ status.todayPublished ? '今日已有公开日报' : '今日尚未发布公开日报' }}
+            {{ status.todayPublished ? '今日日报已发布' : '今日日报尚未发布' }}
           </span>
         </div>
       </div>
 
       <div class="recent">
         <div class="recent-head">
-          <h3>最近 5 条任务记录</h3>
-          <span v-if="status.recentJobs.length" class="recent-tip">点击条目可在上方查看完整统计</span>
+          <h3>最近 5 次更新记录</h3>
+          <span v-if="status.recentJobs.length" class="recent-tip">点击条目可在上方查看详情</span>
         </div>
-        <p v-if="!status.recentJobs.length" class="empty">暂无历史任务记录。</p>
+        <p v-if="!status.recentJobs.length" class="empty">暂无历史更新记录。</p>
         <ul v-else class="job-list">
           <li v-for="item in status.recentJobs" :key="item.jobId" class="job-row-item">
             <button
@@ -179,7 +177,7 @@ function confirmToggle(): void {
                 class="trigger"
                 :class="item.trigger === 'SCHEDULED' ? 'trigger-auto' : 'trigger-manual'"
               >
-                {{ item.trigger === 'SCHEDULED' ? '定时自动' : '屋主手动' }}
+                {{ item.trigger === 'SCHEDULED' ? '自动更新' : '手动更新' }}
               </span>
               <span class="state">{{ jobStateLabels[item.state] }}</span>
               <span v-if="selectedJobId === item.jobId" class="current-tag">当前查看</span>
@@ -193,22 +191,20 @@ function confirmToggle(): void {
 
     <ElDialog
       v-model="dialogVisible"
-      :title="confirmAction === 'pause' ? '确认暂停每日自动采集？' : '确认恢复每日自动采集？'"
+      :title="confirmAction === 'pause' ? '暂停每日自动更新？' : '恢复每日自动更新？'"
       width="min(440px, calc(100vw - 32px))"
       :close-on-click-modal="false"
     >
       <p v-if="confirmAction === 'pause'" class="confirm-copy">
-        暂停后，系统将不再自动触发每日 GitHub 日报采集与 7
-        日风口简报生成；正在执行中的任务不受影响，已发布的日报仍可正常阅读，你也可以随时手动点「更新本期日报」或在此恢复自动采集。
+        暂停后将不再自动更新日报与 7
+        日简报；正在进行的任务不受影响，已发布的日报仍可正常阅读，你随时可以手动更新或在此恢复。
       </p>
       <p v-else-if="confirmAction === 'resume'" class="confirm-copy">
         <template v-if="status?.catchUpToday">
-          恢复后，系统将按过点补采模式运行：若今日尚无公开日报且无自动尝试记录，将在 30
-          秒内自动补采一次今日日报。
+          恢复后，若今天还没有发布日报，系统会在 30 秒内自动补更一次今日日报。
         </template>
         <template v-else>
-          恢复后，系统将在后续北京时间
-          {{ status?.dailyTime ?? '06:30' }} 采集窗口自动恢复运行，不会补跑今天已经错过的采集窗口。
+          恢复后将从下一次 {{ status?.dailyTime ?? '06:30' }} 起恢复自动更新，不会补跑今天已经错过的时段。
         </template>
       </p>
       <template #footer>
