@@ -120,18 +120,16 @@ function confirmToggle(): void {
           </strong>
           <span class="hint">
             <template v-if="!status.scheduleEnabled">
-              由服务端开关控制，避免本地调试误产生费用
+              由服务端开关控制 · 避免本地误产生费用
             </template>
             <template v-else-if="status.schedulePaused">
-              已暂停自动更新，随时可恢复；手动更新不受影响
+              已暂停，随时可恢复 · 不影响手动更新
             </template>
             <template v-else-if="status.catchUpToday">
-              每日 {{ status.dailyTime }} 起自动更新（错峰顺延补采，失败
-              {{ status.retryDelayMinutes }} 分钟后重试一次）
+              {{ status.dailyTime }} 起自动补采 · 失败 {{ status.retryDelayMinutes }} 分钟后重试
             </template>
             <template v-else>
-              每日 {{ status.dailyTime }} 自动更新（失败 {{ status.retryDelayMinutes }}
-              分钟后重试一次）
+              每日 {{ status.dailyTime }} 更新 · 失败 {{ status.retryDelayMinutes }} 分钟后重试
             </template>
           </span>
         </div>
