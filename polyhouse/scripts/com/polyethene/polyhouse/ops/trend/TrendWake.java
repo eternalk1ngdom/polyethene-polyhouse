@@ -37,8 +37,10 @@ import java.util.regex.Pattern;
 public final class TrendWake {
     private static final System.Logger LOG = System.getLogger(TrendWake.class.getName());
     private static final ZoneOffset BJT = ZoneOffset.ofHours(8);
+    // 北京时间 06:20～23:55 允许外部探测唤醒（配合后端 06:30 起全天过点自动补采），
+    // 避开 00:00～06:20 凌晨无效窗口与 23:55～00:00 跨日边界，避免 GitHub Cron 延迟后空跑假绿。
     private static final LocalTime START = LocalTime.of(6, 20);
-    private static final LocalTime END = LocalTime.of(8, 0);
+    private static final LocalTime END = LocalTime.of(23, 55);
     // 仅单个Render服务名，禁止借后缀、子域或用户信息改变目的地。
     private static final Pattern RENDER = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.onrender\\.com");
     private static final Set<Integer> RETRY = Set.of(408, 425, 500, 502, 503, 504, 522, 523, 524);

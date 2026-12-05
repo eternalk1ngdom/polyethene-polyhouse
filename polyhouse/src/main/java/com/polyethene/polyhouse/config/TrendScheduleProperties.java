@@ -4,13 +4,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
- * 独立显式启用自动受理；默认 10 分钟窄窗口（生产可配为 90 分钟覆盖晨间 06:30～07:59 唤醒期），
- * 不把进程休眠后的任意时间当成准时执行；仅在显式开启 catchUpToday 时允许当日过点补采一次首次采集。
+ * 独立显式启用自动受理；通用默认 10 分钟窄窗口且关闭过点补采，生产配置默认开启 catchUpToday（北京 06:30 起全天过点补采一次，同日绝不重复受理）。
  * @param enabled 默认关闭，每日受理、补偿与补采都需要此总闸
  * @param dailyTime 北京 HH:mm，默认 06:30
  * @param retryDelayMinutes 首次后至少 45 分钟、至多 120 分钟，默认 45；执行总时限仍为 30 分钟
- * @param catchUpToday 是否允许过点自动补采当日首次采集，默认严格关闭（false）
- * @param windowMinutes 首次受理窗口长度（分钟），范围 10～180，默认 10；生产建议 90 对齐晨间外部唤醒
+ * @param catchUpToday 是否允许过点自动补采当日首次采集与同日延迟补偿，通用默认 false，生产默认 true
+ * @param windowMinutes 首次受理窗口长度（分钟），范围 10～180，默认 10；生产设为 90 对齐晨间主窗口
  */
 @ConfigurationProperties("polyhouse.trend.schedule")
 public record TrendScheduleProperties(boolean enabled, String dailyTime, Integer retryDelayMinutes,

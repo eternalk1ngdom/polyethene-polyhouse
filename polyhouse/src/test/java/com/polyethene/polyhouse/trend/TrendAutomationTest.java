@@ -241,9 +241,13 @@ class TrendAutomationTest {
         var bj0700 = LocalDateTime.of(2026, 11, 25, 23, 0);
         var bj0800 = LocalDateTime.of(2026, 11, 26, 0, 0);
         var bj1430 = LocalDateTime.of(2026, 11, 26, 6, 30);
+        var bj2330 = LocalDateTime.of(2026, 11, 26, 15, 30);
         var attempt0 = new TrendScheduleRecord(ANCHOR, 0, JOB_ID, bj0600);
+        var attempt0Late = new TrendScheduleRecord(ANCHOR, 0, JOB_ID, bj2330);
+        var attempt1 = new TrendScheduleRecord(ANCHOR, 1, "22222222-2222-4333-8444-555555555555", bj1430);
         var publishedAutoJob = jobRecord(null, "SUCCEEDED", "DONE", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
         var failedCollectingJob = jobRecord(null, "FAILED", "COLLECTING", null);
+        var lateFailedCollectingJob = failedCollectingJobAt(bj2330, bj2330.plusMinutes(1));
         var runningAutoJob = jobRecord(null, "RUNNING", "ANALYZING", null);
 
         return Stream.of(
@@ -253,11 +257,14 @@ class TrendAutomationTest {
                 Arguments.of("今日自动任务运行中返回 RUNNING", true, false, bj0600, false, List.of(attempt0), List.of(runningAutoJob), "RUNNING"),
                 Arguments.of("今日自动发布成功返回 PUBLISHED_AUTO", true, true, bj0700, true, List.of(attempt0), List.of(publishedAutoJob), "PUBLISHED_AUTO"),
                 Arguments.of("今日已由屋主手动发布返回 PUBLISHED_MANUAL", true, true, bj1430, true, List.of(), List.of(), "PUBLISHED_MANUAL"),
-                Arguments.of("首次采集失败且未过补偿窗口返回 RETRY_PENDING", true, false, bj0700, false, List.of(attempt0), List.of(failedCollectingJob), "RETRY_PENDING"),
+                Arguments.of("窄窗口模式下首次采集失败且未过补偿窗口返回 RETRY_PENDING", true, false, bj0700, false, List.of(attempt0), List.of(failedCollectingJob), "RETRY_PENDING"),
                 Arguments.of("窄窗口模式下已过今日采集窗口且无尝试返回 MISSED_WINDOW", true, false, bj0800, false, List.of(), List.of(), "MISSED_WINDOW"),
                 Arguments.of("补采模式下未达 dailyTime 返回 WAITING_WINDOW", true, true, bj0600, false, List.of(), List.of(), "WAITING_WINDOW"),
                 Arguments.of("补采模式下命中首次窗口内返回 WAITING_WINDOW", true, true, bj0635, false, List.of(), List.of(), "WAITING_WINDOW"),
-                Arguments.of("补采模式下过窄窗口无尝试无日报返回 CATCH_UP_PENDING（绝不误显 MISSED_WINDOW）", true, true, bj1430, false, List.of(), List.of(), "CATCH_UP_PENDING")
+                Arguments.of("补采模式下过窄窗口无尝试无日报返回 CATCH_UP_PENDING（绝不误显 MISSED_WINDOW）", true, true, bj1430, false, List.of(), List.of(), "CATCH_UP_PENDING"),
+                Arguments.of("补采模式下首次抓取失败且同日可延迟补偿返回 RETRY_PENDING", true, true, bj1430, false, List.of(attempt0), List.of(failedCollectingJob), "RETRY_PENDING"),
+                Arguments.of("补采模式下深夜首次失败加延迟将跨次日无法补偿返回 FAILED", true, true, bj2330.plusMinutes(5), false, List.of(attempt0Late), List.of(lateFailedCollectingJob), "FAILED"),
+                Arguments.of("补采模式下两次尝试均已失败不再等待补偿返回 FAILED", true, true, bj1430.plusMinutes(10), false, List.of(attempt0, attempt1), List.of(failedCollectingJob), "FAILED")
         );
     }
 
@@ -338,14 +345,20 @@ class TrendAutomationTest {
         var bj0629 = LocalDateTime.of(2026, 11, 25, 22, 29);
         var bj0630 = LocalDateTime.of(2026, 11, 25, 22, 30);
         var bj0640 = LocalDateTime.of(2026, 11, 25, 22, 40);
+        var bj0710 = LocalDateTime.of(2026, 11, 25, 23, 10);
         var bj0718 = LocalDateTime.of(2026, 11, 25, 23, 18);
         var bj0730 = LocalDateTime.of(2026, 11, 25, 23, 30);
+        var bj1015 = LocalDateTime.of(2026, 11, 26, 2, 15);
+        var bj1045 = LocalDateTime.of(2026, 11, 26, 2, 45);
+        var bj1101 = LocalDateTime.of(2026, 11, 26, 3, 1);
         var bj1430 = LocalDateTime.of(2026, 11, 26, 6, 30);
         var bj2359 = LocalDateTime.of(2026, 11, 26, 15, 59);
 
         var attempt0 = new TrendScheduleRecord(ANCHOR, 0, JOB_ID, bj0630);
+        var attempt0Late = new TrendScheduleRecord(ANCHOR, 0, JOB_ID, bj1015);
         var attempt1 = new TrendScheduleRecord(ANCHOR, 1, "22222222-2222-4333-8444-555555555555", bj0718);
-        var failedCollecting = jobRecord(null, "FAILED", "COLLECTING", null);
+        var failedCollecting = failedCollectingJobAt(bj0630, bj0630.plusMinutes(2));
+        var failedCollectingLate = failedCollectingJobAt(bj1015, bj1015.plusMinutes(1));
         var failedAnalyzing = jobRecord(null, "FAILED", "ANALYZING", null);
         var succeededJob = jobRecord(null, "SUCCEEDED", "DONE", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
 
@@ -356,9 +369,10 @@ class TrendAutomationTest {
                 Arguments.of("关闭补采-06:40 错过窄窗口绝不补采", false, bj0640, false, false, false, false, null, null, null, false, null),
                 Arguments.of("关闭补采-07:18 补偿窗口但无首次尝试绝不补采", false, bj0718, false, false, false, false, null, null, null, false, null),
                 Arguments.of("关闭补采-07:18 首次 FAILED/COLLECTING 且无待核对费用允许补偿 attempt=1", false, bj0718, false, false, false, false, attempt0, failedCollecting, null, false, 1),
+                Arguments.of("关闭补采-07:30 首次失败但已过固定 10 分钟补偿窗不再补跑", false, bj0730, false, false, false, false, attempt0, failedCollecting, null, false, null),
                 Arguments.of("关闭补采-14:30 下午窗口外绝不补采", false, bj1430, false, false, false, false, null, null, null, false, null),
 
-                // 2. 开启补采（catchUpToday=true）：达 dailyTime 后无日报无尝试可补采首次，同日绝不重采，防重/急停/冷却/补偿不变
+                // 2. 开启补采（catchUpToday=true）：达 dailyTime 后无日报无尝试可补采首次，同日绝不重采；首次 COLLECTING 失败满 retryDelayMinutes 允许唯一一次延迟补偿
                 Arguments.of("开启补采-06:29 未达 dailyTime 绝不提前受理", true, bj0629, false, false, false, false, null, null, null, false, null),
                 Arguments.of("开启补采-06:30 准点受理 attempt=0", true, bj0630, false, false, false, false, null, null, null, false, 0),
                 Arguments.of("开启补采-06:40 刚过窄窗口可补采 attempt=0", true, bj0640, false, false, false, false, null, null, null, false, 0),
@@ -366,16 +380,17 @@ class TrendAutomationTest {
                 Arguments.of("开启补采-14:30 下午开机补采当日 attempt=0", true, bj1430, false, false, false, false, null, null, null, false, 0),
                 Arguments.of("开启补采-23:59 深夜开机补采当日 attempt=0", true, bj2359, false, false, false, false, null, null, null, false, 0),
                 Arguments.of("开启补采-14:30 当日已有首次成功记录绝不重复受理", true, bj1430, false, false, false, false, attempt0, succeededJob, null, false, null),
-                Arguments.of("开启补采-14:30 当日已有首次失败记录（过补偿窗）绝不无限重试", true, bj1430, false, false, false, false, attempt0, failedCollecting, null, false, null),
                 Arguments.of("开启补采-14:30 当日已有公开日报自动跳过", true, bj1430, false, true, false, false, null, null, null, false, null),
                 Arguments.of("开启补采-14:30 屋主已按急停开关拦截补采", true, bj1430, true, false, false, false, null, null, null, false, null),
                 Arguments.of("开启补采-14:30 存在未过期活动任务拦截补采", true, bj1430, false, false, true, false, null, null, null, false, null),
                 Arguments.of("开启补采-14:30 处于 60 秒冷却期内拦截补采", true, bj1430, false, false, false, true, null, null, null, false, null),
-                Arguments.of("开启补采-07:18 首次 FAILED/COLLECTING 且无待核对费用仍允许唯一补偿 attempt=1", true, bj0718, false, false, false, false, attempt0, failedCollecting, null, false, 1),
-                Arguments.of("开启补采-07:18 首次已进入 ANALYZING 拒绝自动补偿", true, bj0718, false, false, false, false, attempt0, failedAnalyzing, null, false, null),
-                Arguments.of("开启补采-07:18 存在待核对费用拒绝自动补偿", true, bj0718, false, false, false, false, attempt0, failedCollecting, null, true, null),
-                Arguments.of("开启补采-07:18 已完成补偿 attempt=1 绝不产生第三次", true, bj0718, false, false, false, false, attempt0, failedCollecting, attempt1, false, null),
-                Arguments.of("开启补采-07:30 首次失败但已过补偿窄窗口不再补跑", true, bj0730, false, false, false, false, attempt0, failedCollecting, null, false, null)
+                Arguments.of("开启补采-07:10 首次失败未满 45 分钟不提前重试", true, bj0710, false, false, false, false, attempt0, failedCollecting, null, false, null),
+                Arguments.of("开启补采-07:18 首次 FAILED/COLLECTING 且满 45 分钟允许唯一补偿 attempt=1", true, bj0718, false, false, false, false, attempt0, failedCollecting, null, false, 1),
+                Arguments.of("开启补采-10:45 日间补采首次失败未满 45 分钟暂不重试", true, bj1045, false, false, false, false, attempt0Late, failedCollectingLate, null, false, null),
+                Arguments.of("开启补采-11:01 日间补采首次失败满 45 分钟允许唯一补偿 attempt=1", true, bj1101, false, false, false, false, attempt0Late, failedCollectingLate, null, false, 1),
+                Arguments.of("开启补采-14:30 首次已进入 ANALYZING 即使满 45 分钟也绝不补偿", true, bj1430, false, false, false, false, attempt0, failedAnalyzing, null, false, null),
+                Arguments.of("开启补采-14:30 存在待核对费用拒绝自动补偿", true, bj1430, false, false, false, false, attempt0, failedCollecting, null, true, null),
+                Arguments.of("开启补采-14:30 已完成补偿 attempt=1 绝不产生第三次", true, bj1430, false, false, false, false, attempt0, failedCollecting, attempt1, false, null)
         );
     }
 
@@ -518,6 +533,12 @@ class TrendAutomationTest {
         return new TrendJobRecord(JOB_ID, actorId, actorId == null ? null : 1L, true, 1L,
                 state, phase, now, now, reportId == null ? null : now.plusMinutes(1),
                 now.plusMinutes(2), now.plusMinutes(30), reportId, null);
+    }
+
+    private static TrendJobRecord failedCollectingJobAt(LocalDateTime createdAt, LocalDateTime completedAt) {
+        return new TrendJobRecord(JOB_ID, null, null, true, 1L,
+                "FAILED", "COLLECTING", createdAt, createdAt, completedAt,
+                createdAt.plusMinutes(2), createdAt.plusMinutes(30), null, "EXECUTION_FAILED");
     }
 
     private static List<TrendReportVO> eligibleThreeDayReports() {

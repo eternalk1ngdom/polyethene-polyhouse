@@ -22,6 +22,7 @@ class TrendProfileDefaultsTest {
         assertFlag(environment, "ai.thinking-enabled", false);
         assertThat(environment.getProperty("polyhouse.trend.ai.thinking-effort")).isEqualTo("low");
         assertFlag(environment, "schedule.enabled", false);
+        assertFlag(environment, "schedule.catch-up-today", false);
         assertThat(environment.getProperty("polyhouse.trend.schedule.window-minutes", Integer.class)).isEqualTo(10);
         assertFlag(environment, "cache.enabled", false);
     }
@@ -35,6 +36,7 @@ class TrendProfileDefaultsTest {
         assertFlag(environment, "ai.enabled", false);
         assertFlag(environment, "ai.thinking-enabled", false);
         assertFlag(environment, "schedule.enabled", false);
+        assertFlag(environment, "schedule.catch-up-today", true);
         assertThat(environment.getProperty("polyhouse.trend.schedule.window-minutes", Integer.class)).isEqualTo(90);
     }
 
@@ -48,12 +50,14 @@ class TrendProfileDefaultsTest {
         assertFlag(local, "ai.thinking-enabled", true);
 
         var production = configuration("prod", Map.of("POLYHOUSE_TREND_ENABLED", "true",
-                "POLYHOUSE_TREND_JOBS_ENABLED", "true"));
+                "POLYHOUSE_TREND_JOBS_ENABLED", "true",
+                "POLYHOUSE_TREND_SCHEDULE_CATCH_UP_TODAY", "false"));
         assertFlag(production, "enabled", true);
         assertFlag(production, "jobs.enabled", true);
         assertFlag(production, "ai.enabled", false);
         assertFlag(production, "ai.thinking-enabled", false);
         assertFlag(production, "schedule.enabled", false);
+        assertFlag(production, "schedule.catch-up-today", false);
     }
 
     @Test
