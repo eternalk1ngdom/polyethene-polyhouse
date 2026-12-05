@@ -1,37 +1,176 @@
-# 技术雷达：Render 外部预热与限时保活
+# 技术雷达：Render 外部唤醒与全天保底采集
 
-对应[阶段方案](../plans/github-tech-radar.md#63-定时与部署边界)及[模块运维](github-tech-radar.md)。当前只有本地实现和隔离验证；未推送、启用 Actions、修改 Render 或验证真实冷启动。本说明不构成部署授权。
+对应[阶段方案](../plans/github-tech-radar.md#63-定时与部署边界)及[模块运维](github-tech-radar.md)。本说明用于配置无密钥只读唤醒，不构成部署授权；严禁在任何外部唤醒器中存放屋主 JWT、DeepSeek API Key 或 GitHub Token。
 
-## 工作方式与覆盖范围
+## 架构设计：三层防线保证「每日至少触发一次」
 
-Render 免费 Web 服务空闲约15分钟可能休眠，入站 HTTP 请求可以唤醒，应用内定时线程不能唤醒停止的进程。使用外部 GitHub Actions 每五分钟探测，UTC 22:20～23:55 对应**次日北京时间06:20～07:55**，每天20次计划运行；每次最多三次 GET。脚本拒绝在北京06:20以前、08:00起发起探测，延迟到窗口外的运行会显示 `outside-window` 并跳过。
+Render 免费 Web 服务空闲约 15 分钟会自动休眠，应用内定时线程无法唤醒已停止的容器；同时 GitHub Actions 免费公共队列的 `on.schedule` 存在数小时延迟或丢单现象。
 
-这覆盖现有06:30首次受理、07:15唯一补偿及其最晚07:24:59受理后30分钟任务期限。它不是全天保活，也不补造漏采。后台定时仍是唯一自动受理入口；改变后台首次时间、补偿延迟或任务期限后，必须一起重新核对 cron、脚本窗口和覆盖范围。**应用就绪不代表数据库、迁移、Redis、AI、预算或日报就绪**；任务结果用原有屋主任务查询接口确认。
+因此系统采用**「状态驱动（后端全天过点自动补采）+ 双外部闹钟 + 自然访问兜底」**三层防线：
 
-外部脚本只调用 `GET /api/trend/readiness`，从不调用生成或管理接口，不携带屋主 JWT、DeepSeek Key 或 GitHub API Token。但部署后若后端原已开启自动采集和AI，唤醒应用会使原有定时任务有机会运行并产生受预算控制的费用；启用外部唤醒与启用付费采集仍须分别核对。
+1. **后端状态驱动（生产默认开启 `catch-up-today=true`）**：
+   - 每天北京时间 `06:30～23:59:59`，只要 Render 在任意时刻醒来、且当日尚无公开日报、未被屋主急停、且尚无首次尝试记录，后端 30 秒内自动受理并采集今日日报（成功后顺路生成 7 日风口简报）。
+   - 若首次任务明确在 `COLLECTING` 阶段失败（零 AI 扣费）且全局无待核对费用，满 `retryDelayMinutes`（默认 45 分钟）后的同日任意唤醒允许安全执行唯一一次补偿（`attempt = 1`），绝不重放已进入 AI 阶段的任务。
+   - 一旦当日已有公开日报（自动或屋主手动），后续所有唤醒均 0 费用自动跳过，同日绝不重复采集。
+2. **第一防线（主力闹钟）：Cloudflare Workers Cron Triggers（永久免费、分钟级精度）**：
+   - 仅配置 2 条 Cron（全部避开整点拥堵）：
+     - `31,34 22 * * *` → 北京时间 **06:31、06:34**（晨间双敲：首敲触发冷启动，3 分钟后二次确认就绪并顺延 15 分钟休眠计时，给完整采集 + AI 解读 + 7 日简报留足安全时长）；
+     - `17 0,4,9,13 * * *` → 北京时间 **08:17、12:17、17:17、21:17**（全天四重兜底：覆盖晨间异常补采及 45 分钟后的失败补偿）。
+   - 日耗 Render 约 1.5 小时（月耗约 45 小时，远低于 750 小时免费配额），Cloudflare 免费额度 10 万次/天仅用 6 次。
+3. **第二防线（仓库内置兜底）：GitHub Actions `Trend Render wake`**：
+   - [.github/workflows/trend-wake.yml](../../.github/workflows/trend-wake.yml) 精简为全天 4 个冷门错峰分钟（UTC `37 22 * * *` / `13 2 * * *` / `43 6 * * *` / `19 11 * * *`，对应北京时间 `06:37`、`10:13`、`14:43`、`19:19`）。
+   - [TrendWake.java](../../polyhouse/scripts/com/polyethene/polyhouse/ops/trend/TrendWake.java) 探测窗口放宽为北京时间 **06:20～23:55**（仅避开凌晨 00:00～06:20 无效时段与 23:55～00:00 跨日边界），即便 GitHub 队列延迟数小时仍真实发起探测，不再静默空跑假绿。
+4. **第三防线（天然兜底）**：
+   - 06:30 之后只要当天有任何访客或屋主打开网站，Render 醒来 30 秒内也会自动补采今日日报。
 
-## 就绪接口及限制
+---
 
-- 接口只查询 Spring Boot 应用生命周期，未开始接收流量或正在关闭时返回503及 `Retry-After: 5`。正常启动后，即使模块关闭也可返回200；固定 `code=0`、`data.status=READY`、`data.scope=APPLICATION`。响应均 `Cache-Control: no-store`，不暴露内部配置。
-- 无数据库、Redis、GitHub或AI调用，无身份恢复。复用公开读每实例60次/分钟、突发12、并发2预算，与日报阅读共享；生产仍先经过全站限额。不按来源建键，不信任伪造转发头。达到限额返回429及 `Retry-After`，脚本立即失败，交给下一次定时探测。
-- 脚本仅接受 `https://单个服务名.onrender.com` 原点，禁止凭据、路径、查询、片段及非443端口；追加固定就绪路径，不跟随重定向。自定义域名需另行扩展白名单。
-- 仅需JDK 21，使用标准库`HttpClient`，无Python、curl、第三方JAR或Maven构建要求，不启动Spring。显式直连，不继承默认代理、认证器或Cookie，不发送凭据。连接最多5秒、完整请求含正文最多45秒、响应最多4096字节、失败间隔30秒、最多三轮、探测阶段预算195秒；外层Actions作业最多五分钟（包含JDK准备及源码启动）。超时取消请求并立即关闭客户端，避免慢读延长保活。
-- JDK没有内置JSON解析器，单文件内仅在4096字节、16层深度内解析，允许字段顺序变化和正常转义，拒绝重复键、非法UTF-8、尾随文档及错误字段类型。日志使用JDK `System.Logger`，仅记录固定状态；不添加日志/JSON库，不使用`System.out`。
-- 503等临时状态、网络错误和冷启动 HTML 可有限重试；跳转、401/403/404/429、超大响应立即失败。只有固定 JSON 就绪响应算成功，不输出响应体、完整地址、异常原文或环境变量。未启用及窗口外跳过的退出码0不代表应用就绪。
+## 主力方案部署指南：Cloudflare Workers Cron（零费用，约 3 分钟完成）
 
-## 后续获批后的启用顺序
+> **零成本说明**：使用 Cloudflare 免费账号自带的 `*.workers.dev` 即可，**无需购买域名、无需绑卡**。
 
-1. 先完成G4及发布审批，部署包含该接口的后端；旧线上版本没有接口，404应失败，不能改成“任意200成功”。首次验证保持后台每日定时关闭，避免唤醒导致真实付费任务受理。
-2. 将独立工作流 `.github/workflows/trend-wake.yml` 经批准合入仓库默认分支。它不修改已有Pages部署工作流；只读仓库、固定checkout和setup-java提交、关闭凭据持久化，用Temurin JDK 21直接运行单文件，不构建后端、不申请部署权限。
-3. 在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 新建 `TREND_WAKE_BASE_URL`，填实际 Render HTTPS 原点；新建 `TREND_WAKE_ENABLED`，值必须为小写 `true`。这些是非秘密变量；不要填任何 Key/令牌。未配置或其他值时作业默认不运行。
-4. 在北京窗口内从 **Actions → Trend Render wake → Run workflow** 选择默认分支试运行，核对 `application-ready; dependencies-and-task-not-checked`，再验证真实冷启动和跨15分钟的连续保活。手动工作流也受默认分支和时间窗口限制，不支持全天唤醒。
-5. 在G4配置/计费验收和部署授权范围内单独启用后台定时，核对首次受理、必要补偿和最终日报；唤醒成功不能替代这些验收。未调用AI的探测也会消耗 Actions 运行分钟和 Render 运行时间，按账户配额核对，不能归入10元AI月预算。
+### 方式一：浏览器网页直接创建（无需装命令行工具，推荐）
 
-GitHub 定时可能延迟或丢失，只在默认分支触发，公开仓库长期无活动还会自动停用。这里是尽力保障；若必须准时，改用有持续运行保障的实例或可靠外部调度，另行评估和授权，不能以本脚本宣称准时送达。
+1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → 左侧进入 **Compute (Workers) → Workers & Pages** → 点击 **Create → Create Worker**。
+2. 名称填 `polyhouse-trend-wake`，先点 **Deploy** 创建占位 Worker，再点 **Edit code**，将默认代码完整替换为下方脚本并点击 **Deploy**：
 
-## 本地验证与回退
+```javascript
+const RENDER_ORIGIN = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.onrender\.com$/i;
+const RETRY_STATUS = new Set([408, 425, 500, 502, 503, 504, 522, 523, 524]);
+const MAX_ATTEMPTS = 2;
+const REQUEST_TIMEOUT_MS = 25000;
+const RETRY_BACKOFF_MS = 12000;
+const MAX_BODY_BYTES = 4096;
 
-默认安全检查（不设置启用变量时不会联网）：
+function resolveProbeUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!RENDER_ORIGIN.test(trimmed)) return null;
+  return `${trimmed}/api/trend/readiness`;
+}
+
+function isApplicationReady(text) {
+  if (typeof text !== 'string' || text.length > MAX_BODY_BYTES) return false;
+  try {
+    const body = JSON.parse(text);
+    return (
+      body !== null &&
+      typeof body === 'object' &&
+      body.code === 0 &&
+      body.data !== null &&
+      typeof body.data === 'object' &&
+      body.data.status === 'READY' &&
+      body.data.scope === 'APPLICATION'
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function probeOnce(url) {
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'Polyhouse-CF-Wake/1',
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (response.status !== 200) {
+      return { ready: false, retry: RETRY_STATUS.has(response.status), category: `http-${response.status}` };
+    }
+    const text = await response.text();
+    if (text.length > MAX_BODY_BYTES) {
+      return { ready: false, retry: false, category: 'body-limit' };
+    }
+    const ready = isApplicationReady(text);
+    return { ready, retry: !ready, category: ready ? 'ready' : 'not-ready' };
+  } catch (error) {
+    const category = error?.name === 'TimeoutError' ? 'timeout' : 'transport';
+    return { ready: false, retry: true, category };
+  }
+}
+
+export default {
+  async scheduled(controller, env, ctx) {
+    if (env.TREND_WAKE_ENABLED !== 'true') {
+      console.log('cf-trend-wake: disabled');
+      return;
+    }
+    const url = resolveProbeUrl(env.TREND_WAKE_BASE_URL);
+    if (!url) {
+      console.error('cf-trend-wake: configuration-error');
+      return;
+    }
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const reply = await probeOnce(url);
+      console.log(`cf-trend-wake: cron="${controller.cron}" attempt=${attempt} result=${reply.category}`);
+      if (reply.ready || !reply.retry || attempt === MAX_ATTEMPTS) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RETRY_BACKOFF_MS));
+    }
+  },
+};
+```
+
+3. 回到该 Worker 的 **Settings → Variables and Secrets**，新增 2 个普通文本环境变量（Plaintext，**不要放任何密钥**）：
+   - `TREND_WAKE_ENABLED` = `true`
+   - `TREND_WAKE_BASE_URL` = `https://<你的服务名>.onrender.com`（例如线上实际 Render 根地址，不带尾部斜杠或路径）
+4. 进入该 Worker 的 **Settings → Trigger Events → Cron Triggers**，添加以下 **2 条** UTC Cron（均已换算好北京时间）：
+   - `31,34 22 * * *`（北京时间 `06:31`、`06:34`）
+   - `17 0,4,9,13 * * *`（北京时间 `08:17`、`12:17`、`17:17`、`21:17`）
+5. 验证：在 **Trigger Events → Cron Triggers** 列表里直接点一次 **Test**（或在 Observability / Logs 中查看实跑日志），预期看到 `result=ready`（冷启动首次可能是 `attempt=1 result=timeout` 或 `http-503` 后 `attempt=2 result=ready`）。
+
+### 方式二：Wrangler CLI 部署（可选）
+
+如果本机偏好用命令行管理，可在临时目录保存上面的 `worker.js` 并配好 `wrangler.toml` 后执行 `npx wrangler deploy`：
+
+```toml
+name = "polyhouse-trend-wake"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+crons = ["31,34 22 * * *", "17 0,4,9,13 * * *"]
+```
+
+---
+
+## 就绪接口与安全边界
+
+- 接口 `GET /api/trend/readiness` 只查询 Spring Boot 应用生命周期，未接收流量或正在关闭时返回 `503` 及 `Retry-After: 5`。正常启动后，即使模块关闭也返回 `200`；固定 `code=0`、`data.status=READY`、`data.scope=APPLICATION`，响应均带 `Cache-Control: no-store`，不暴露内部配置。
+- 无数据库、Redis、GitHub 或 AI 调用，无身份恢复；复用星潮公开读分级限流，不信任伪造转发头。
+- 外部脚本（无论是 Cloudflare Worker 还是 `TrendWake.java`）均只接受 `https://单个服务名.onrender.com` 原点，禁止凭据、路径、查询、片段及非 443 端口，不跟随重定向、不发认证头或 Cookie、不把远端响应原文或完整 URL 打印进日志。
+- `TrendWake.java` 仅需 JDK 21 标准库，不进后端 JAR、不引入第三方依赖；连接最多 5 秒、单次完整请求含正文最多 45 秒、响应最多 4096 字节、失败间隔 30 秒、最多三轮、总探测预算 195 秒，允许窗口为北京时间 `06:20～23:55`。
+
+---
+
+## 仓库内置 GitHub Actions 兜底变量核对
+
+在 GitHub 仓库 **Settings → Secrets and variables → Actions → Variables** 核对（均为非秘密变量）：
+
+- `TREND_WAKE_BASE_URL`：实际 Render HTTPS 原点
+- `TREND_WAKE_ENABLED`：小写 `true`（停用时改为 `false`）
+
+---
+
+## 上线后首次端到端验收清单
+
+1. 后端新版本合入 `main` 并经 Render 部署显示 `Live` 后，打开屋主星潮发布台，确认「每日自动采集状态」下方提示已变为：**`北京时间 06:30 起过点自动补采当日（补偿 +45 分钟）`**。
+2. 若当日尚未有公开日报且已过 06:30，在 Cloudflare Worker 点一次测试触发（或在 GitHub Actions 手动点一次 `Run workflow`），等待约 2～4 分钟刷新发布台：
+   - 今日受理状态变为 **「今日已自动发布」**；
+   - 最近 5 条任务记录首条出现 **`定时自动`** 标签（不再全是 `屋主手动`）；
+   - 7 日风口简报（满足 ≥ 3 天日榜门槛且 AI 就绪时）同步完成顺路刷新。
+3. 次日无需手动干预，直接查看发布台确认次日 `定时自动` 记录已自动落地，且同日后续唤醒未产生重复任务。
+
+---
+
+## 本地验证与停用回退
+
+默认安全检查（未设 `TREND_WAKE_ENABLED=true` 时不会联网）：
 
 ```powershell
 java --source 21 polyhouse/scripts/com/polyethene/polyhouse/ops/trend/TrendWake.java
@@ -39,10 +178,8 @@ Set-Location polyhouse
 mvn -q "-Dtest=TrendWakeTest" test
 ```
 
-`TrendWake.java`位于scripts并按Java包路径存放，不进入后端JAR。测试在标准Java测试根目录的`ops/trend/TrendWakeTest.java`；JUnit用JDK在临时目录独立编译/加载源码，验证不依赖应用类路径，也实际启动单文件CLI。测试本身用现有Maven/JUnit，生产运行不需要Maven。
+- **紧急暂停自动采集（最快）**：直接在屋主发布台点击 **「暂停自动采集」**（数据库级急停，立即阻断所有自动受理与顺路简报，不影响手动更新）。
+- **关闭过点补采退回 90 分钟晨间窄窗口**：在 Render 环境变量设置 `POLYHOUSE_TREND_SCHEDULE_CATCH_UP_TODAY=false` 即可，无需改代码或回退 SQL。
+- **停用外部唤醒**：将 Cloudflare Worker 的 `TREND_WAKE_ENABLED` 改为 `false`（或移除 Cron Triggers），并将 GitHub 仓库变量 `TREND_WAKE_ENABLED` 改为 `false`。
 
-测试启动随机`127.0.0.1` HTTP端口并实际使用JDK客户端，覆盖就绪、503/HTML后恢复、JSON严格校验、跳转不跟随、已知/分块长度超大响应、响应头与慢正文总超时、窗口/总预算和默认代理隔离。所有时间均为测试注入，不访问Render或付费服务。`--allow-local`仅为本机测试开放数字回环HTTP原点，不允许其他私网地址；工作流不传该选项。代码和测试不需要真实服务地址或凭据。
-
-停用时先把仓库变量 `TREND_WAKE_ENABLED` 改为 `false`，并取消已在运行的唤醒作业；变量不撤销已启动进程的环境。若需停止后端已受理或自动付费任务，必须按[模块运维](github-tech-radar.md)关闭相应开关并检查任务，而不是只停探测。就绪接口无表/配置迁移，可随版本回退；原费用审计和任务回退边界保持。
-
-资料核对：[Render休眠与唤醒](https://render.com/docs/free#spinning-down-on-idle)、[GitHub schedule限制](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)、[JDK单文件启动](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html#using-source-file-mode-to-launch-single-file-source-code-programs)、[JDK HttpClient生命周期](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html)。本轮仅本机验证，未执行上述云端步骤。
+资料核对：[Render 休眠与免费时长](https://render.com/docs/free#spinning-down-on-idle)、[Cloudflare Workers Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)、[GitHub schedule 限制](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)。

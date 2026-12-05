@@ -87,12 +87,24 @@ class TrendWakeTest {
     }
 
     @ParameterizedTest(name = "窗口外时刻直接退出：{0}")
-    @ValueSource(strings = {"2026-11-15T22:19:59Z", "2026-11-16T00:00:00Z"})
+    @ValueSource(strings = {"2026-11-15T22:19:59Z", "2026-11-16T15:55:00Z"})
     void outsideWindowDoesNotValidateOrContactTarget(String isoInstant) throws Exception {
         var logs = new ArrayList<String>();
         assertThat(run(env("invalid"), fixed(Instant.parse(isoInstant)), Duration.ofSeconds(2), Duration.ZERO,
                 Duration.ofSeconds(5), logs::add, false)).isZero();
         assertThat(logs).containsExactly("trend-wake: outside-window");
+    }
+
+    @ParameterizedTest(name = "延迟到白日/晚间仍在 06:20~23:55 有效窗内真实探测：{0}")
+    @ValueSource(strings = {"2026-11-16T03:41:00Z", "2026-11-16T11:27:00Z", "2026-11-16T15:54:59Z"})
+    void delayedRunWithinFullDayWindowStillProbesRenderReadiness(String isoInstant) throws Exception {
+        try (var peer = new Peer(List.of(Response.immediate(200, READY)))) {
+            var logs = new ArrayList<String>();
+            assertThat(run(env(peer.origin()), fixed(Instant.parse(isoInstant)), Duration.ofSeconds(2), Duration.ZERO,
+                    Duration.ofSeconds(8), logs::add, true)).isZero();
+            assertThat(peer.paths).containsExactly("GET /api/trend/readiness");
+            assertThat(logs).contains("trend-wake: application-ready; dependencies-and-task-not-checked");
+        }
     }
 
     @ParameterizedTest(name = "SSRF 与 URL 白名单拒绝非法目标：{0}")
@@ -206,7 +218,7 @@ class TrendWakeTest {
     @Test void dailyWindowAndTotalBudgetStopFurtherRequests() throws Exception {
         try (var peer = new Peer(List.of(Response.immediate(503, bytes("warming"))))) {
             var logs = new ArrayList<String>();
-            assertThat(run(env(peer.origin()), fixed(Instant.parse("2026-11-15T23:59:50Z")), Duration.ofSeconds(2),
+            assertThat(run(env(peer.origin()), fixed(Instant.parse("2026-11-16T15:54:50Z")), Duration.ofSeconds(2),
                     Duration.ofSeconds(30), Duration.ofSeconds(195), logs::add, true)).isEqualTo(1);
             assertThat(peer.paths).hasSize(1);
             var time = new AtomicReference<>(NOW);
@@ -215,11 +227,11 @@ class TrendWakeTest {
                 @Override public ZoneId getZone() { return ZoneOffset.UTC; }
                 /** 调用方只读取instant，不另建可绕过窗口的测试时钟。 */
                 @Override public Clock withZone(ZoneId zone) { return this; }
-                /** 允许第一次失败后模拟跨过08:00。 */
+                /** 允许第一次失败后模拟跨过北京 23:55 窗口终点。 */
                 @Override public Instant instant() { return time.get(); }
             };
             assertThat(run(env(peer.origin()), clock, Duration.ofSeconds(2), Duration.ZERO, Duration.ofSeconds(5),
-                    line -> time.set(Instant.parse("2026-11-16T00:00:00Z")), true)).isEqualTo(1);
+                    line -> time.set(Instant.parse("2026-11-16T15:55:00Z")), true)).isEqualTo(1);
             assertThat(peer.paths).hasSize(2);
             assertThat(run(env(peer.origin()), fixed(NOW), Duration.ofSeconds(2), Duration.ZERO,
                     Duration.ZERO, logs::add, true)).isEqualTo(1);
@@ -281,8 +293,10 @@ class TrendWakeTest {
         assertThat(text).contains("contents: read",
                 "vars.TREND_WAKE_ENABLED == 'true' && github.ref_name == github.event.repository.default_branch",
                 "persist-credentials: false", "timeout-minutes: 5", "cancel-in-progress: false", "java-version: '21'",
-                "- cron: '20,25,30,35,40,45,50,55 22 * * *'",
-                "- cron: '0,5,10,15,20,25,30,35,40,45,50,55 23 * * *'",
+                "- cron: '37 22 * * *'",
+                "- cron: '13 2 * * *'",
+                "- cron: '43 6 * * *'",
+                "- cron: '19 11 * * *'",
                 "run: java --source 21 polyhouse/scripts/com/polyethene/polyhouse/ops/trend/TrendWake.java")
                 .doesNotContain("secrets.", "--allow-local", "id-token:", "pages:", "mvn ", "20-55/5", "*/5");
     }

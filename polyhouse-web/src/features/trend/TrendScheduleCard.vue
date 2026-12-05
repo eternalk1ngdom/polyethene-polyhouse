@@ -82,7 +82,7 @@ function confirmToggle(): void {
           <span class="status-pill" :class="pillMeta.pill">{{ pillMeta.text }}</span>
         </div>
         <p class="subtitle">
-          后端定时受理与 GitHub Actions 唤醒共用单槽与 10
+          后端定时受理与外部定时唤醒共用单槽与 10
           元月预算红线；服务端总闸开启时支持屋主紧急暂停。
         </p>
       </div>

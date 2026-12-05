@@ -84,9 +84,9 @@ public class TrendJobStore {
 
     /**
      * 数据库北京时间命中受理条件才受理；多实例和重启共用单槽及日期唯一事实。
-     * 默认（catchUpToday=false）仅在首次/补偿十分钟窄窗口受理；
+     * 默认（catchUpToday=false）仅在首次/补偿窗口受理；
      * 开启 catchUpToday 后，只要已达或超过 dailyTime 且当日尚无公开日报与首次尝试记录即可补采当日首次任务，
-     * 同日绝不重复受理，失败补偿仍仅在原十分钟补偿窗口且首次明确 FAILED/COLLECTING、无待核对费用时执行。
+     * 同日绝不重复受理；若首次任务明确 FAILED/COLLECTING 且无待核对费用，满 retryDelayMinutes 后的同日任意唤醒允许安全执行唯一一次补偿。
      * @return 新受理任务，窗口外、忙、已有报告/尝试、已暂停、冷却中或不安全补偿时为空
      */
     public TrendJobRecord scheduleDue() {
@@ -109,13 +109,13 @@ public class TrendJobStore {
             var day = local.toLocalDate();
             if (recover(slot, now) != null || scheduled.published(day)) return null;
             if (slot.lastAcceptedAt() != null && now.isBefore(slot.lastAcceptedAt().plusSeconds(60))) return null;
-            // 优先检查首次尝试：在宽窗口（如 90 分钟）或补采模式下，即便唤醒时间恰好落在原补偿时段，也先受理首次采集而不误拒。
+            // 优先检查首次尝试：在宽窗口或补采模式下，即便唤醒时间恰好落在原补偿时段，也先受理首次采集而不误拒。
             var first = scheduled.lockAttempt(day, 0);
             int attempt;
             if (first == null) {
                 if (!inFirstWindow(checkedDelta, catchUp)) return null;
                 attempt = 0;
-            } else if (inRetryWindow(checkedDelta) && scheduled.lockAttempt(day, 1) == null && canCompensate(first)) {
+            } else if (scheduled.lockAttempt(day, 1) == null && canCompensate(first, catchUp, checkedDelta, now)) {
                 attempt = 1;
             } else {
                 return null;
@@ -134,11 +134,17 @@ public class TrendJobStore {
         return delta >= schedule.retryDelayMinutes() && delta < schedule.retryDelayMinutes() + 10;
     }
 
-    /** 补偿仅接受首次明确 FAILED 且仍处 COLLECTING、全局无待核对费用，绝不重放已进入 AI 的执行。 */
-    private boolean canCompensate(TrendScheduleRecord first) {
-        if (first == null || mapper.hasPendingFees()) return false;
+    /**
+     * 补偿仅接受首次明确 FAILED 且仍处 COLLECTING、全局无待核对费用，绝不重放已进入 AI 的执行。
+     * 窄窗口模式沿用固定 10 分钟补偿窗；过点补采模式改为距首次失败（或创建）满 retryDelayMinutes 后的同日任意时刻允许唯一一次补偿。
+     */
+    private boolean canCompensate(TrendScheduleRecord first, boolean catchUp, int delta, LocalDateTime now) {
+        if (first == null || (!catchUp && !inRetryWindow(delta)) || mapper.hasPendingFees()) return false;
         var previous = mapper.lockJob(first.jobId());
-        return previous != null && "FAILED".equals(previous.state()) && "COLLECTING".equals(previous.phase());
+        if (previous == null || !"FAILED".equals(previous.state()) || !"COLLECTING".equals(previous.phase())) return false;
+        if (!catchUp) return true;
+        var anchor = previous.completedAt() != null ? previous.completedAt() : first.createdAt();
+        return anchor != null && !now.isBefore(anchor.plusMinutes(schedule.retryDelayMinutes()));
     }
 
     private TrendJobRecord admit(String id, Long actor, Long version, TrendJobSlot slot, LocalDateTime now) {
@@ -266,9 +272,20 @@ public class TrendJobStore {
         int startMinute = schedule.startMinute();
         int retryEndMinute = startMinute + schedule.retryDelayMinutes() + 10;
         if (attempts != null && attempts.size() == 1 && attempts.getFirst().attempt() == 0 && !todayScheduledJobs.isEmpty()) {
+            var firstAttempt = attempts.getFirst();
             var firstJob = todayScheduledJobs.getFirst();
-            if ("FAILED".equals(firstJob.state()) && "COLLECTING".equals(firstJob.phase()) && nowMinute < retryEndMinute) {
-                return "RETRY_PENDING";
+            if ("FAILED".equals(firstJob.state()) && "COLLECTING".equals(firstJob.phase())) {
+                if (!schedule.catchUpToday()) {
+                    if (nowMinute < retryEndMinute) {
+                        return "RETRY_PENDING";
+                    }
+                } else {
+                    var anchor = firstJob.completedAt() != null ? firstJob.completedAt() : firstAttempt.createdAt();
+                    if (anchor != null && anchor.plusMinutes(schedule.retryDelayMinutes())
+                            .toInstant(ZoneOffset.UTC).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().equals(today)) {
+                        return "RETRY_PENDING";
+                    }
+                }
             }
         }
         if (!todayScheduledJobs.isEmpty()) {
