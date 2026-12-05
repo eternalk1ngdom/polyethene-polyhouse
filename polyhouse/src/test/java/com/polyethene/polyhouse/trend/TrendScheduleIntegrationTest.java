@@ -300,6 +300,23 @@ class TrendScheduleIntegrationTest {
             assertThat(nextDayJob).isNotNull();
             assertThat(scheduled.byJob(nextDayJob.id()).periodDate()).isEqualTo(LocalDate.of(2026, 11, 17));
             assertThat(scheduled.byJob(nextDayJob.id()).attempt()).isZero();
+
+            // 5. 验证补采模式下日间首次 COLLECTING 失败后，未满 45 分钟不提前重试，满 45 分钟允许唯一一次补偿，之后绝无第三次。
+            var nextDayRunning = restarted.claim();
+            now.set(afternoon.plusDays(1).plusMinutes(31));
+            restarted.fail(nextDayRunning, false);
+            assertThat(restarted.scheduleStatus().todayStatus()).isEqualTo("RETRY_PENDING");
+            now.set(afternoon.plusDays(1).plusMinutes(60));
+            assertThat(restarted.scheduleDue()).isNull();
+            now.set(afternoon.plusDays(1).plusMinutes(76));
+            var retryJob = restarted.scheduleDue();
+            assertThat(retryJob).isNotNull();
+            assertThat(scheduled.byJob(retryJob.id()).attempt()).isEqualTo(1);
+            var retryRunning = restarted.claim();
+            restarted.fail(retryRunning, false);
+            assertThat(restarted.scheduleStatus().todayStatus()).isEqualTo("FAILED");
+            now.set(afternoon.plusDays(1).plusMinutes(140));
+            assertThat(restarted.scheduleDue()).isNull();
         } finally {
             jdbc.update("UPDATE tool_trend_job_slot SET schedule_paused=FALSE");
         }

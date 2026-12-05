@@ -2,9 +2,12 @@ name: Trend Render wake
 
 on:
   schedule:
-    # UTC 22:20-23:55 = next day Beijing 06:20-07:55 (use explicit minute lists instead of range/step for GitHub cron compatibility).
-    - cron: '20,25,30,35,40,45,50,55 22 * * *'
-    - cron: '0,5,10,15,20,25,30,35,40,45,50,55 23 * * *'
+    # 兜底唤醒（主力为 Cloudflare Workers Cron）：全天错峰 4 个冷门分钟避开整点队列拥堵，
+    # 对应北京时间 06:37、10:13、14:43、19:19；配合后端 06:30 起全天过点补采与同日防重。
+    - cron: '37 22 * * *'
+    - cron: '13 2 * * *'
+    - cron: '43 6 * * *'
+    - cron: '19 11 * * *'
   workflow_dispatch:
 
 permissions:
