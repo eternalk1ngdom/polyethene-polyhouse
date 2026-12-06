@@ -236,6 +236,76 @@ class TrendJobRunnerTest {
         }
     }
 
+    @Test
+    void handoffBetweenConsecutiveJobsDoesNotRejectNextTaskWhenPreviousWorkerIsFinishing() throws Exception {
+        var store = mock(TrendJobStore.class);
+        var source = mock(GithubTrendClient.class);
+        var ai = mock(TrendAiService.class);
+        var reports = mock(TrendReportService.class);
+
+        var firstJob = scheduledJob();
+        var secondJob = scheduledJob();
+        var collection = new TrendCollection(Instant.parse("2026-12-04T00:30:00Z"), List.of());
+        var published = TrendFixture.report();
+
+        var firstEntered = new CountDownLatch(1);
+        var releaseFirst = new CountDownLatch(1);
+        var secondClaimed = new CountDownLatch(1);
+        var secondPublished = new CountDownLatch(1);
+        var callIndex = new AtomicInteger();
+
+        when(store.claim()).thenAnswer(invocation -> {
+            int n = callIndex.incrementAndGet();
+            if (n == 1) return firstJob;
+            if (n == 2) {
+                secondClaimed.countDown();
+                return secondJob;
+            }
+            return null;
+        });
+        when(reports.missingInsightIds()).thenReturn(Set.of());
+        when(source.collect(any(), any())).thenAnswer(invocation -> {
+            if (firstEntered.getCount() > 0) {
+                firstEntered.countDown();
+                assertThat(releaseFirst.await(5, TimeUnit.SECONDS)).isTrue();
+            }
+            return collection;
+        });
+        when(ai.enrich(any(), eq(collection), any())).thenReturn(collection);
+        when(store.publish(any(), eq(collection))).thenAnswer(invocation -> {
+            TrendJobRecord job = invocation.getArgument(0);
+            if (secondJob.id().equals(job.id())) {
+                secondPublished.countDown();
+            }
+            return published;
+        });
+
+        var runner = new TrendJobRunner(store, source, ai, reports, null,
+                new TrendProperties(true, null), new TrendJobProperties(true), new TrendBriefingProperties(false));
+        try {
+            runner.wake();
+            assertThat(firstEntered.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // 确定性复现交接微秒窗口：前一任务在 finally 清空 active，但工作线程尚未退出 runWorker() 回到队列等待。
+            var activeField = TrendJobRunner.class.getDeclaredField("active");
+            activeField.setAccessible(true);
+            ((AtomicReference<?>) activeField.get(runner)).set(null);
+
+            runner.wake();
+            assertThat(secondClaimed.await(5, TimeUnit.SECONDS)).isTrue();
+            // 放行第一笔任务收尾，第二笔任务须经有界单槽无损衔接执行，绝不能被 SynchronousQueue 拒杀。
+            releaseFirst.countDown();
+            assertThat(secondPublished.await(5, TimeUnit.SECONDS)).isTrue();
+
+            verify(store, never()).fail(any(), anyBoolean());
+            verify(store, times(1)).publish(firstJob, collection);
+            verify(store, times(1)).publish(secondJob, collection);
+        } finally {
+            releaseFirst.countDown();
+            runner.close();
+        }
+    }
+
     private static TrendJobRecord scheduledJob() {
         LocalDateTime now = LocalDateTime.of(2026, 12, 4, 0, 30, 0);
         return new TrendJobRecord(

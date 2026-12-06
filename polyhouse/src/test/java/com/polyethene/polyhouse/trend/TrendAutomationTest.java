@@ -553,6 +553,54 @@ class TrendAutomationTest {
         verify(jobMapper, never()).lockSlot();
     }
 
+    @Test
+    void briefingPendingFeesBlockCompensationCleanupAndRetryPendingStatusWithUnmigratedFallback() {
+        var utcNow = LocalDateTime.of(2026, 11, 26, 6, 30); // 北京 14:30
+        var attempt0 = new TrendScheduleRecord(ANCHOR, 0, JOB_ID, LocalDateTime.of(2026, 11, 25, 22, 30));
+        var failedCollecting = failedCollectingJobAt(LocalDateTime.of(2026, 11, 25, 22, 30), LocalDateTime.of(2026, 11, 25, 22, 32));
+
+        // 1. 仅 7 日简报表存在 UNKNOWN/RESERVED 待核对费用：阻断自动补偿、阻断 90 天清理，且今日状态不误报 RETRY_PENDING。
+        var jobMapper = mock(TrendJobMapper.class);
+        var scheduleMapper = mock(TrendScheduleMapper.class);
+        var txManager = mock(PlatformTransactionManager.class);
+        when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        when(jobMapper.now()).thenReturn(utcNow);
+        when(jobMapper.lockSlot()).thenReturn(new TrendJobSlot(null, 5L, utcNow.minusMinutes(5)));
+        when(jobMapper.isSchedulePaused()).thenReturn(false);
+        when(jobMapper.hasPendingFees()).thenReturn(false);
+        when(jobMapper.hasPendingBriefingFees()).thenReturn(true);
+        when(jobMapper.recent(5)).thenReturn(List.of(failedCollecting));
+        when(jobMapper.lockJob(JOB_ID)).thenReturn(failedCollecting);
+        when(jobMapper.count()).thenReturn(10L);
+        when(jobMapper.insert(any())).thenReturn(1);
+        when(jobMapper.occupy(any(), eq(6L), eq(utcNow))).thenReturn(1);
+        when(scheduleMapper.published(ANCHOR)).thenReturn(false);
+        when(scheduleMapper.byDay(ANCHOR)).thenReturn(List.of(attempt0));
+        when(scheduleMapper.lockAttempt(ANCHOR, 0)).thenReturn(attempt0);
+        when(scheduleMapper.lockAttempt(ANCHOR, 1)).thenReturn(null);
+        when(scheduleMapper.insert(any())).thenReturn(1);
+
+        var store = new TrendJobStore(
+                jobMapper, mock(TrendOwnerAuthorization.class), mock(TrendArchiveService.class),
+                new TrendProperties(true, null), new TrendJobProperties(true),
+                new TrendAiProperties(false, "", "deepseek-flash", BigDecimal.valueOf(2), BigDecimal.valueOf(8), 10_000_000L, false, "low"),
+                txManager, new TrendScheduleProperties(true, "06:30", 45, true), scheduleMapper, new TrendBriefingProperties(true));
+
+        assertThat(store.scheduleDue()).isNull();
+        assertThat(store.scheduleStatus().todayStatus()).isEqualTo("FAILED");
+
+        // 新受理首跑任务时，存在简报待核对费用也绝不能触发 90 天旧任务清理。
+        when(scheduleMapper.lockAttempt(ANCHOR, 0)).thenReturn(null);
+        assertThat(store.scheduleDue()).isNotNull();
+        verify(jobMapper, never()).clean(any());
+
+        // 2. 旧环境尚未迁移 tool_trend_briefing_request 表（抛 BadSqlGrammarException）：安全回退为 false，不破坏自动补偿与状态推导。
+        when(jobMapper.hasPendingBriefingFees()).thenThrow(new org.springframework.jdbc.BadSqlGrammarException("briefing", "SELECT ...", new java.sql.SQLException("Table doesn't exist")));
+        when(scheduleMapper.lockAttempt(ANCHOR, 0)).thenReturn(attempt0);
+        assertThat(store.scheduleStatus().todayStatus()).isEqualTo("RETRY_PENDING");
+        assertThat(store.scheduleDue()).isNotNull();
+    }
+
     private static TrendJobRecord jobRecord(Long actorId, String state, String phase, String reportId) {
         var now = LocalDateTime.of(2026, 11, 25, 22, 30);
         return new TrendJobRecord(JOB_ID, actorId, actorId == null ? null : 1L, true, 1L,

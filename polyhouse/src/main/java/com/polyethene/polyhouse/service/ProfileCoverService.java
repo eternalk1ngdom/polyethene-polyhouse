@@ -50,8 +50,15 @@ public class ProfileCoverService {
             claims = JwtUtils.parseAndValidate(token, jwt.signingKey(), clock.instant());
         } catch (JwtException failure) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        } catch (IllegalArgumentException failure) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE);
         }
-        User user = users.selectOne(new LambdaQueryWrapper<User>().eq(User::getId, claims.userId()).last("FOR UPDATE"));
+        User user;
+        try {
+            user = users.selectOne(new LambdaQueryWrapper<User>().eq(User::getId, claims.userId()).last("FOR UPDATE"));
+        } catch (DataAccessException failure) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE);
+        }
         SessionSecurity.requireCurrent(user, claims.credentialVersion());
         SessionSecurity.requireFullAccess(user);
         if (!sessions.isCurrentSession(claims)) throw new BusinessException(ErrorCode.UNAUTHORIZED);
@@ -59,9 +66,13 @@ public class ProfileCoverService {
     }
 
     /** 目录同时纠正失效偏好，避免身份恢复后自动换回旧款。 */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public CoverCatalogVO catalog(String token) {
-        return snapshot(lock(token));
+        try {
+            return snapshot(lock(token));
+        } catch (DataAccessException failure) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE);
+        }
     }
 
     /**
@@ -123,27 +134,35 @@ public class ProfileCoverService {
     }
 
     /** 重试已购或身份开放的星盘直接返回，不产生第二笔支出。 */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public CoverCatalogVO purchase(String token, CoverPurchaseDTO request) {
-        User user = lock(token);
-        if (!"astrolabe".equals(request.coverKey())) throw new BusinessException(ErrorCode.INVALID_PARAMETER);
-        var before = snapshot(user);
-        if (item(before, "astrolabe").available()) return before;
-        if (!VERSION.equals(request.quoteVersion())) throw new BusinessException(ErrorCode.COVER_QUOTE_CHANGED);
-        if (covers.debit(user.getId(), PRICE) != 1) throw new BusinessException(ErrorCode.COVER_COINS_INSUFFICIENT);
-        covers.recordPurchase(user.getId(), PRICE);
-        user.setCoins(user.getCoins() - PRICE);
-        return snapshot(user);
+        try {
+            User user = lock(token);
+            if (!"astrolabe".equals(request.coverKey())) throw new BusinessException(ErrorCode.INVALID_PARAMETER);
+            var before = snapshot(user);
+            if (item(before, "astrolabe").available()) return before;
+            if (!VERSION.equals(request.quoteVersion())) throw new BusinessException(ErrorCode.COVER_QUOTE_CHANGED);
+            if (covers.debit(user.getId(), PRICE) != 1) throw new BusinessException(ErrorCode.COVER_COINS_INSUFFICIENT);
+            covers.recordPurchase(user.getId(), PRICE);
+            user.setCoins(user.getCoins() - PRICE);
+            return snapshot(user);
+        } catch (DataAccessException failure) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE);
+        }
     }
 
     /** 所有客户端包括旧页面都必须重新通过当前的佩戴资格。 */
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public CoverCatalogVO equip(String token, String key) {
-        User user = lock(token);
-        var before = snapshot(user);
-        if (!item(before, key).available()) throw new BusinessException(ErrorCode.FORBIDDEN);
-        if (!before.equipped().equals(key)) covers.equip(user.getId(), key);
-        return snapshot(user);
+        try {
+            User user = lock(token);
+            var before = snapshot(user);
+            if (!item(before, key).available()) throw new BusinessException(ErrorCode.FORBIDDEN);
+            if (!before.equipped().equals(key)) covers.equip(user.getId(), key);
+            return snapshot(user);
+        } catch (DataAccessException failure) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE);
+        }
     }
 
     private static Item item(CoverCatalogVO catalog, String key) {
