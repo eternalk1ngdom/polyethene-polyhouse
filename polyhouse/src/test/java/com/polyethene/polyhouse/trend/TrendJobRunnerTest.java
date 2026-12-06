@@ -13,6 +13,7 @@ import com.polyethene.polyhouse.service.TrendReportService;
 import com.polyethene.polyhouse.service.trend.GithubTrendClient;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -22,11 +23,15 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -133,6 +138,100 @@ class TrendJobRunnerTest {
             verify(briefings, never()).generateForScheduled(any());
             verify(store, never()).fail(any(), anyBoolean());
         } finally {
+            runner.close();
+        }
+    }
+
+    @Test
+    void defaultIntervalsUseThirtySecondHeartbeatAndFiveMinuteIdlePoll() {
+        assertThat(TrendJobRunner.HEARTBEAT_INTERVAL).isEqualTo(Duration.ofSeconds(30));
+        assertThat(TrendJobRunner.IDLE_POLL_INTERVAL).isEqualTo(Duration.ofMinutes(5));
+        assertThatThrownBy(() -> new TrendJobRunner(
+                mock(TrendJobStore.class), mock(GithubTrendClient.class), mock(TrendAiService.class),
+                mock(TrendReportService.class), null, new TrendProperties(true, null),
+                new TrendJobProperties(true), new TrendBriefingProperties(false),
+                Duration.ZERO, Duration.ofMinutes(5)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new TrendJobRunner(
+                mock(TrendJobStore.class), mock(GithubTrendClient.class), mock(TrendAiService.class),
+                mock(TrendReportService.class), null, new TrendProperties(true, null),
+                new TrendJobProperties(true), new TrendBriefingProperties(false),
+                Duration.ofSeconds(30), Duration.ofSeconds(-1)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void idlePollingBacksOffToIdleIntervalWhileWakeExecutesImmediatelyAndActiveJobKeepsHeartbeatInterval() throws Exception {
+        var store = mock(TrendJobStore.class);
+        var source = mock(GithubTrendClient.class);
+        var ai = mock(TrendAiService.class);
+        var reports = mock(TrendReportService.class);
+
+        var job = scheduledJob();
+        var collection = new TrendCollection(Instant.parse("2026-12-04T00:30:00Z"), List.of());
+        var published = TrendFixture.report();
+
+        var initialScanDone = new CountDownLatch(1);
+        var claimCount = new AtomicInteger();
+        var pendingJob = new AtomicReference<TrendJobRecord>();
+        when(store.claim()).thenAnswer(invocation -> {
+            claimCount.incrementAndGet();
+            initialScanDone.countDown();
+            return pendingJob.getAndSet(null);
+        });
+
+        var collectEntered = new CountDownLatch(1);
+        var releaseCollect = new CountDownLatch(1);
+        var publishDone = new CountDownLatch(1);
+        var heartbeatTicks = new CountDownLatch(2);
+        var heartbeatCount = new AtomicInteger();
+        when(reports.missingInsightIds()).thenReturn(Set.of());
+        when(source.collect(any(), any())).thenAnswer(invocation -> {
+            collectEntered.countDown();
+            assertThat(releaseCollect.await(5, TimeUnit.SECONDS)).isTrue();
+            return collection;
+        });
+        when(ai.enrich(eq(job.id()), eq(collection), any())).thenReturn(collection);
+        when(store.publish(job, collection)).thenAnswer(invocation -> {
+            publishDone.countDown();
+            return published;
+        });
+        doAnswer(invocation -> {
+            heartbeatCount.incrementAndGet();
+            heartbeatTicks.countDown();
+            return null;
+        }).when(store).heartbeat(job);
+
+        // 心跳 30ms、空闲兜底 1500ms：足以区分两种频次且不受普通调度抖动影响。
+        var runner = new TrendJobRunner(store, source, ai, reports, null,
+                new TrendProperties(true, null), new TrendJobProperties(true), new TrendBriefingProperties(false),
+                Duration.ofMillis(30), Duration.ofMillis(1500));
+        try {
+            runner.start();
+            assertThat(initialScanDone.await(5, TimeUnit.SECONDS)).isTrue();
+            // 等待约 5 个心跳周期（远小于 1500ms 空闲间隔）：无活动任务时绝不能按心跳频次反复 claim()。
+            Thread.sleep(160);
+            assertThat(claimCount.get()).isEqualTo(1);
+
+            // 提交/调度通过 wake() 立即触发领取，无需等满空闲周期；运行期间自动切回高频心跳续租。
+            pendingJob.set(job);
+            runner.wake();
+            assertThat(collectEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(heartbeatTicks.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(heartbeatCount.get()).isGreaterThanOrEqualTo(2);
+
+            // 放行任务发布完成：随后自动回落为空闲频次，不再持续高频打库。
+            releaseCollect.countDown();
+            assertThat(publishDone.await(5, TimeUnit.SECONDS)).isTrue();
+            // 等待最后一拍收尾切换回空闲排期后，记录计数并观察多个心跳周期不再增长。
+            Thread.sleep(90);
+            int claimsAfterFinish = claimCount.get();
+            int heartbeatsAfterFinish = heartbeatCount.get();
+            Thread.sleep(160);
+            assertThat(claimCount.get()).isEqualTo(claimsAfterFinish);
+            assertThat(heartbeatCount.get()).isEqualTo(heartbeatsAfterFinish);
+        } finally {
+            releaseCollect.countDown();
             runner.close();
         }
     }

@@ -83,6 +83,18 @@ public class TrendJobStore {
     }
 
     /**
+     * 单次定时受理检查结果：仅当数据库明确确认当日已有公开日报时才回传 publishedDay，
+     * 供调度器在 catchUpToday 模式下安全启用当日内存短路缓存，绝不把暂停、冷却或运行中误当成当日终态。
+     *
+     * @param job 新受理的定时任务；未受理时为空
+     * @param publishedDay 数据库确认当日已有公开日报的北京日期；未发布或未到查日阶段时为空
+     */
+    public record ScheduleTickResult(TrendJobRecord job, LocalDate publishedDay) {
+        /** 无受理任务且未确认当日已发布的公共空结果，避免高频定时检查重复分配对象。 */
+        public static final ScheduleTickResult EMPTY = new ScheduleTickResult(null, null);
+    }
+
+    /**
      * 数据库北京时间命中受理条件才受理；多实例和重启共用单槽及日期唯一事实。
      * 默认（catchUpToday=false）仅在首次/补偿窗口受理；
      * 开启 catchUpToday 后，只要已达或超过 dailyTime 且当日尚无公开日报与首次尝试记录即可补采当日首次任务，
@@ -90,39 +102,50 @@ public class TrendJobStore {
      * @return 新受理任务，窗口外、忙、已有报告/尝试、已暂停、冷却中或不安全补偿时为空
      */
     public TrendJobRecord scheduleDue() {
-        if (!module.enabled() || !jobs.enabled() || !schedule.ready() || scheduled == null) return null;
+        return checkScheduleDue().job();
+    }
+
+    /**
+     * 执行单次定时受理检查并返回是否确认当日已有公开日报；
+     * 公开日报一旦发布即当日不可逆，先无锁预检以省去白天重启或并发首击时的单槽 FOR UPDATE 行锁，锁内仍保留二次确认确保多实例一致性。
+     */
+    public ScheduleTickResult checkScheduleDue() {
+        if (!module.enabled() || !jobs.enabled() || !schedule.ready() || scheduled == null) return ScheduleTickResult.EMPTY;
         return transaction.execute(status -> {
             var now = mapper.now();
             var local = now.toInstant(ZoneOffset.UTC).atZone(ZoneId.of("Asia/Shanghai"));
             int delta = local.getHour() * 60 + local.getMinute() - schedule.startMinute();
             boolean catchUp = schedule.catchUpToday();
-            if (!inFirstWindow(delta, catchUp) && !inRetryWindow(delta)) return null;
+            if (!inFirstWindow(delta, catchUp) && !inRetryWindow(delta)) return ScheduleTickResult.EMPTY;
+            var day = local.toLocalDate();
+            // 当日公开日报不可撤销：先无锁预检直接回传 publishedDay，避免已发布后仍对 tool_trend_job_slot 加行锁。
+            if (scheduled.published(day)) return new ScheduleTickResult(null, day);
             var slot = slot();
             var checkedNow = mapper.now();
             var checkedLocal = checkedNow.toInstant(ZoneOffset.UTC).atZone(ZoneId.of("Asia/Shanghai"));
             int checkedDelta = checkedLocal.getHour() * 60 + checkedLocal.getMinute() - schedule.startMinute();
-            if (!local.toLocalDate().equals(checkedLocal.toLocalDate())) return null;
-            if (!inFirstWindow(checkedDelta, catchUp) && !inRetryWindow(checkedDelta)) return null;
+            if (!day.equals(checkedLocal.toLocalDate())) return ScheduleTickResult.EMPTY;
+            if (!inFirstWindow(checkedDelta, catchUp) && !inRetryWindow(checkedDelta)) return ScheduleTickResult.EMPTY;
             now = checkedNow;
             // 单槽所有读取与后续写入使用同一事务，等待超时会安全拒绝而不排外部请求。
-            if (isSchedulePausedSafe()) return null;
-            var day = local.toLocalDate();
-            if (recover(slot, now) != null || scheduled.published(day)) return null;
-            if (slot.lastAcceptedAt() != null && now.isBefore(slot.lastAcceptedAt().plusSeconds(60))) return null;
+            if (isSchedulePausedSafe()) return ScheduleTickResult.EMPTY;
+            if (scheduled.published(day)) return new ScheduleTickResult(null, day);
+            if (recover(slot, now) != null) return ScheduleTickResult.EMPTY;
+            if (slot.lastAcceptedAt() != null && now.isBefore(slot.lastAcceptedAt().plusSeconds(60))) return ScheduleTickResult.EMPTY;
             // 优先检查首次尝试：在宽窗口或补采模式下，即便唤醒时间恰好落在原补偿时段，也先受理首次采集而不误拒。
             var first = scheduled.lockAttempt(day, 0);
             int attempt;
             if (first == null) {
-                if (!inFirstWindow(checkedDelta, catchUp)) return null;
+                if (!inFirstWindow(checkedDelta, catchUp)) return ScheduleTickResult.EMPTY;
                 attempt = 0;
             } else if (scheduled.lockAttempt(day, 1) == null && canCompensate(first, catchUp, checkedDelta, now)) {
                 attempt = 1;
             } else {
-                return null;
+                return ScheduleTickResult.EMPTY;
             }
             var job = admit(java.util.UUID.randomUUID().toString(), null, null, slot, now);
             if (scheduled.insert(new TrendScheduleRecord(day, attempt, job.id(), now)) != 1) throw conflict();
-            return job;
+            return new ScheduleTickResult(job, null);
         });
     }
 
