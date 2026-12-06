@@ -293,12 +293,10 @@ class TrendWakeTest {
         assertThat(text).contains("contents: read",
                 "vars.TREND_WAKE_ENABLED == 'true' && github.ref_name == github.event.repository.default_branch",
                 "persist-credentials: false", "timeout-minutes: 5", "cancel-in-progress: false", "java-version: '21'",
-                "- cron: '37 22 * * *'",
-                "- cron: '13 2 * * *'",
                 "- cron: '43 6 * * *'",
-                "- cron: '19 11 * * *'",
                 "run: java --source 21 polyhouse/scripts/com/polyethene/polyhouse/ops/trend/TrendWake.java")
-                .doesNotContain("secrets.", "--allow-local", "id-token:", "pages:", "mvn ", "20-55/5", "*/5");
+                .doesNotContain("secrets.", "--allow-local", "id-token:", "pages:", "mvn ", "20-55/5", "*/5",
+                        "- cron: '37 22 * * *'", "- cron: '13 2 * * *'", "- cron: '19 11 * * *'");
     }
 
     private static int probe(Peer peer, List<String> logs) throws Exception {

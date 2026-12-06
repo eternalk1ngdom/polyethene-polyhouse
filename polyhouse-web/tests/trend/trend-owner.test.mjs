@@ -1028,20 +1028,20 @@ test('TrendTaskProgress.vue 去除常驻「按需」副文案，按状态对齐�
           missingDescription: 0,
         },
       }),
-      expectText: ['收录 16 项', '定时自动', '含 AI 解读', '已发布', '阅读最新日刊'],
-      forbidText: ['按需', '本次跳过'],
+      expectText: ['收录 16 项', '自动更新', '含 AI 解读', '已发布', '阅读最新日刊'],
+      forbidText: ['按需', '本次跳过', '定时自动', '受理于'],
       expectedCompletedCount: 4,
     },
     {
-      name: '仅采集资料任务在 AI 解读步骤展示本次跳过且不标完成态',
+      name: '仅基础资料任务在 AI 解读步骤展示本次跳过且不标完成态',
       job: makeJob({
         trigger: 'MANUAL',
         aiRequested: false,
         state: 'SUCCEEDED',
         phase: 'DONE',
       }),
-      expectText: ['屋主手动', '仅采集资料', '本次跳过'],
-      forbidText: ['按需'],
+      expectText: ['手动更新', '仅基础资料', '本次跳过'],
+      forbidText: ['按需', '屋主手动', '仅采集资料', '受理于'],
       expectedCompletedCount: 3,
     },
   ]
@@ -1071,10 +1071,10 @@ test('TrendTaskProgress.vue 去除常驻「按需」副文案，按状态对齐�
       assert.equal(completedSteps.length, item.expectedCompletedCount)
       // 固定摘要必须完整位于折叠详情区之前，避免两个折叠项夹断固定文本。
       if (item.job?.summary) {
-        const metaIndex = text.indexOf('受理于')
+        const metaIndex = text.indexOf('发起于')
         const detailsIndex = text.indexOf('资料与正文覆盖')
         const timeIndex = text.indexOf('执行时间')
-        assert.ok(metaIndex >= 0 && detailsIndex > metaIndex, '资料与正文覆盖应位于受理时间等固定文本下方')
+        assert.ok(metaIndex >= 0 && detailsIndex > metaIndex, '资料与正文覆盖应位于发起时间等固定文本下方')
         assert.ok(timeIndex > detailsIndex, '执行时间应紧跟资料与正文覆盖统一收纳在下方')
       }
     })

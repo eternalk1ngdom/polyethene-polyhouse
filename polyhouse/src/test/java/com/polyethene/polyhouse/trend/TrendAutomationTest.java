@@ -528,6 +528,31 @@ class TrendAutomationTest {
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(com.polyethene.polyhouse.common.constant.ErrorCode.CONFLICT));
     }
 
+    @Test
+    void checkScheduleDueSkipsSlotForUpdateLockWhenTodayAlreadyPublished() {
+        var jobMapper = mock(TrendJobMapper.class);
+        var scheduleMapper = mock(TrendScheduleMapper.class);
+        var owners = mock(TrendOwnerAuthorization.class);
+        var archive = mock(TrendArchiveService.class);
+        var txManager = mock(PlatformTransactionManager.class);
+        when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        // 北京时间 2026-11-26 10:30（UTC 02:30），位于补采模式全天有效时段内。
+        when(jobMapper.now()).thenReturn(LocalDateTime.of(2026, 11, 26, 2, 30));
+        when(scheduleMapper.published(ANCHOR)).thenReturn(true);
+
+        var store = new TrendJobStore(
+                jobMapper, owners, archive,
+                new TrendProperties(true, null), new TrendJobProperties(true),
+                new TrendAiProperties(false, "", "deepseek-flash", BigDecimal.valueOf(2), BigDecimal.valueOf(8), 10_000_000L, false, "low"),
+                txManager, new TrendScheduleProperties(true, "06:30", 45, true), scheduleMapper, new TrendBriefingProperties(true));
+
+        var result = store.checkScheduleDue();
+        assertThat(result.job()).isNull();
+        assertThat(result.publishedDay()).isEqualTo(ANCHOR);
+        // 确认当日已有公开日报后直接无锁返回，绝不对 tool_trend_job_slot 加 FOR UPDATE 行锁。
+        verify(jobMapper, never()).lockSlot();
+    }
+
     private static TrendJobRecord jobRecord(Long actorId, String state, String phase, String reportId) {
         var now = LocalDateTime.of(2026, 11, 25, 22, 30);
         return new TrendJobRecord(JOB_ID, actorId, actorId == null ? null : 1L, true, 1L,

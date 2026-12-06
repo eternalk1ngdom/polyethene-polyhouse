@@ -2,12 +2,9 @@ name: Trend Render wake
 
 on:
   schedule:
-    # 兜底唤醒（主力为 Cloudflare Workers Cron）：全天错峰 4 个冷门分钟避开整点队列拥堵，
-    # 对应北京时间 06:37、10:13、14:43、19:19；配合后端 06:30 起全天过点补采与同日防重。
-    - cron: '37 22 * * *'
-    - cron: '13 2 * * *'
+    # 独立异构兜底唤醒（主力为 Cloudflare Workers Cron）：每日 1 次午后冷门分钟避开整点拥堵，
+    # 对应北京时间 14:43；配合后端 06:30 起全天过点补采与同日防重，减少冗余冷启动。
     - cron: '43 6 * * *'
-    - cron: '19 11 * * *'
   workflow_dispatch:
 
 permissions:
