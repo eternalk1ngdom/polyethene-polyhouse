@@ -1,8 +1,8 @@
 /**
  * 妙压输入源检查：解码前拒绝超限文件，避免浏览器先把内存吃光。
- * 尺寸解析复用 `avatarCrop.ts` 的 `avatarSourceSize`，不在这里重写一遍段解析。
+ * 尺寸解析复用 `avatarCrop.ts` 的 `avatarSourceSize` 与 `avatarWebpSourceSize`，不在这里重写一遍段解析。
  */
-import { avatarSourceSize } from './avatarCrop'
+import { avatarSourceSize, avatarWebpSourceSize } from './avatarCrop'
 
 /** 单张输入文件上限 20 MiB（计划 D5）；再大意味着解码峰值内存不可控。 */
 export const MAX_SOURCE_BYTES = 20 * 1024 * 1024
@@ -70,8 +70,8 @@ export function inspectSource(bytes: Uint8Array): SourceInspection {
   const sizeCheck = inspectSourceSize(bytes.byteLength)
   if (!sizeCheck.ok) return sizeCheck
 
-  const size = avatarSourceSize(bytes)
-  // WebP/AVIF 等格式解析不出头部尺寸：不在这里拒绝，交给解码后补检，避免误伤可用格式。
+  // 静态 WebP 同样在解码前预检尺寸（兼容文件头切片）；动图 WebP 与 AVIF 等留给解码后补检以保持原兼容语义。
+  const size = avatarSourceSize(bytes) ?? avatarWebpSourceSize(bytes, true)
   if (size === null) return accept(null, null)
 
   const pixels = size.width * size.height

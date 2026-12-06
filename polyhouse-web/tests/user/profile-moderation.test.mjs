@@ -559,6 +559,19 @@ test('媒体错误沿用 401 清理与首次改密闸门，不把原始响应传
     (e) => e instanceof ApiError && e.code === 40301,
   )
   assert.equal(first, 'initial')
+
+  apiClient.defaults.adapter = async (config) => {
+    throw new AxiosError('fixture', undefined, config, null, {
+      status: 429,
+      data: new Blob(['{"code":42900}'], { type: 'application/json' }),
+      headers: { 'retry-after': '7' },
+      config,
+    })
+  }
+  await assert.rejects(
+    apiImage('/fixture', 'rate-limited'),
+    (e) => e instanceof ApiError && e.status === 429 && e.retryAfterSeconds === 7,
+  )
 })
 
 test('申请解码拒绝旧上传合同和非法字段，并丢弃私有路径', async (t) => {

@@ -341,6 +341,21 @@ function buildAnimatedWebpHeader() {
   return bytes
 }
 
+function buildAnimatedPngHeader(width, height) {
+  // PNG 签名(8) + IHDR(12+13=25) + acTL(12+8=20) = 53 字节
+  const bytes = new Uint8Array(53)
+  bytes.set([137, 80, 78, 71, 13, 10, 26, 10])
+  const view = new DataView(bytes.buffer)
+  view.setUint32(8, 13)
+  view.setUint32(12, 0x49484452)
+  view.setUint32(16, width)
+  view.setUint32(20, height)
+  view.setUint32(33, 8)
+  view.setUint32(37, 0x6163544c)
+  view.setUint32(41, 2)
+  return bytes
+}
+
 function patchGlobal(t, key, value) {
   const hadOwn = Object.prototype.hasOwnProperty.call(globalThis, key)
   const previous = globalThis[key]
@@ -361,6 +376,7 @@ test('已有草稿时改选非法、超限、动图或解码失败文件会作�
   const validPng = buildPngHeader(256, 256)
   const oversizedPng = buildPngHeader(4097, 256)
   const animatedWebp = buildAnimatedWebpHeader()
+  const animatedPng = buildAnimatedPngHeader(256, 256)
 
   let decodeHandler = async () => ({
     width: 256,
@@ -417,6 +433,16 @@ test('已有草稿时改选非法、超限、动图或解码失败文件会作�
         type: 'image/webp',
         size: animatedWebp.byteLength,
         arrayBuffer: async () => animatedWebp.buffer.slice(0),
+      },
+      expectedError: /无法读取|动图/,
+    },
+    {
+      name: 'APNG 动图在浏览器解码前被拒绝',
+      file: {
+        name: 'anim.png',
+        type: 'image/png',
+        size: animatedPng.byteLength,
+        arrayBuffer: async () => animatedPng.buffer.slice(0),
       },
       expectedError: /无法读取|动图/,
     },

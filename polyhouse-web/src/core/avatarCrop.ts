@@ -76,21 +76,26 @@ export function avatarSourceSize(bytes: Uint8Array): { width: number; height: nu
   return null
 }
 
-/** 只从 WebP 头读取有界尺寸。动画不适合静态头像，先于浏览器解码拒绝。 */
-export function avatarWebpSourceSize(bytes: Uint8Array): { width: number; height: number } | null {
+/**
+ * 只从 WebP 头读取有界尺寸。动画不适合静态头像，先于浏览器解码拒绝。
+ * allowPrefix 为 true 时允许仅读文件头前缀切片（用于选图阶段的静态 WebP 预检），仍拒绝动图与越界块。
+ */
+export function avatarWebpSourceSize(
+  bytes: Uint8Array,
+  allowPrefix = false,
+): { width: number; height: number } | null {
   if (bytes.length < 25) return null
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (
-    view.getUint32(0) !== 0x52494646 ||
-    view.getUint32(4, true) !== bytes.length - 8 ||
-    view.getUint32(8) !== 0x57454250
-  )
+  const riffSize = view.getUint32(4, true)
+  const sizeMatches = allowPrefix ? riffSize >= bytes.length - 8 : riffSize === bytes.length - 8
+  if (view.getUint32(0) !== 0x52494646 || !sizeMatches || view.getUint32(8) !== 0x57454250)
     return null
   const size = view.getUint32(16, true)
-  if (size + (size & 1) > bytes.length - 20) return null
+  const payloadBound = allowPrefix ? riffSize - 4 : bytes.length - 20
+  if (payloadBound < 0 || size + (size & 1) > payloadBound) return null
   const kind = view.getUint32(12)
   // VP8X 的 24 位尺寸减一存放，VP8L 则把两个尺寸编码到同一 32 位字段。
-  if (kind === 0x56503858 && size === 10 && (view.getUint8(20) & 2) === 0)
+  if (kind === 0x56503858 && bytes.length >= 30 && size === 10 && (view.getUint8(20) & 2) === 0)
     return {
       width: 1 + view.getUint16(24, true) + view.getUint8(26) * 65536,
       height: 1 + view.getUint16(27, true) + view.getUint8(29) * 65536,
@@ -101,10 +106,39 @@ export function avatarWebpSourceSize(bytes: Uint8Array): { width: number; height
   }
   if (
     kind === 0x56503820 &&
+    bytes.length >= 30 &&
     size >= 10 &&
     view.getUint8(23) === 0x9d &&
     view.getUint16(24) === 0x012a
   )
     return { width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff }
   return null
+}
+
+/** 扫描 PNG 数据块，识别含 acTL 动画控制块的 APNG 动图，便于静态头像在解码前直接拒绝。 */
+export function isAnimatedPng(bytes: Uint8Array): boolean {
+  const png = [137, 80, 78, 71, 13, 10, 26, 10]
+  if (bytes.length < 24 || !png.every((byte, index) => bytes[index] === byte)) return false
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  for (let offset = 8; offset + 12 <= bytes.length; ) {
+    const length = view.getUint32(offset)
+    const kind = view.getUint32(offset + 4)
+    // acTL 是 APNG 动画控制块；遇到 IEND 或长度越界立即停止，防畸形大长度引发死循环。
+    if (kind === 0x6163544c) return true
+    if (kind === 0x49454e44 || length > bytes.length - offset - 12) break
+    offset += length + 12
+  }
+  return false
+}
+
+/** 分块将字节数组转为 Base64，避免对较大数组直接展开 String.fromCharCode(...bytes) 触发调用栈溢出。 */
+export function bytesToBase64(bytes: Uint8Array): string {
+  if (bytes.length === 0) return ''
+  const chunkSize = 8192
+  const parts: string[] = []
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const chunk = bytes.subarray(offset, offset + chunkSize)
+    parts.push(String.fromCharCode(...chunk))
+  }
+  return btoa(parts.join(''))
 }

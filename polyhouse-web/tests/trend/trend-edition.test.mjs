@@ -1053,3 +1053,53 @@ test('同标签页离开星潮再返回共享 5 分钟有界只读缓存，仅�
   assert.deepEqual(windowCalls, ['2026-12-04', '2026-12-04'])
   assert.deepEqual(briefingCalls, ['2026-12-04', '2026-12-04'])
 })
+
+test('首屏目录失败后先按月加载历史月，再重试首页目录时不擦除已加载的历史月日期', async (t) => {
+  t.after(resetHandlers)
+  let periodsCalls = 0
+  handlers.getTrendPeriods = async () => {
+    periodsCalls += 1
+    if (periodsCalls === 1) throw new Error('initial periods failed')
+    return {
+      periodType: 'DAILY',
+      items: ['2026-11-25', '2026-11-24'],
+      nextBefore: '2026-11-24',
+      earliestDate: '2026-08-01',
+      latestDate: '2026-11-25',
+    }
+  }
+  handlers.getTrendPeriodsByMonth = async (month) => {
+    assert.equal(month, '2026-08')
+    return {
+      periodType: 'DAILY',
+      items: ['2026-08-18', '2026-08-05'],
+      nextBefore: null,
+      earliestDate: '2026-08-01',
+      latestDate: '2026-11-25',
+    }
+  }
+
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const state = scope.run(() =>
+    useTrendEdition(
+      computed(() => undefined),
+      computed(() => true),
+      computed(() => false),
+    ),
+  )
+
+  await flushMicrotasks()
+  assert.equal(state.dateError.value, true)
+
+  // 期间用户切到 2026-08 并加载成功（默认首屏 report 已合并 2026-11-25）
+  await state.loadMonth('2026-08')
+  assert.equal(state.loadedMonths.value.has('2026-08'), true)
+  assert.deepEqual(state.dates.value, ['2026-11-25', '2026-08-18', '2026-08-05'])
+
+  // 重试首屏目录成功后，应合并降序保留已缓存的历史月日期
+  await state.retryDates()
+  assert.equal(state.dateError.value, false)
+  assert.equal(state.loadedMonths.value.has('2026-08'), true)
+  assert.deepEqual(state.dates.value, ['2026-11-25', '2026-11-24', '2026-08-18', '2026-08-05'])
+})

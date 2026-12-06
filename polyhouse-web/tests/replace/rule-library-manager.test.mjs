@@ -879,3 +879,51 @@ test('30 组满额后新增/复制被拒绝，保存表单保留并提示，不�
   assert.equal(f.raw(), before)
   assert.equal(manager.hasUnsaved.value, false)
 })
+
+test('非 HTTPS 环境缺少 crypto.randomUUID 时，默认词库管理器保存与复制仍生成标准 UUID v4', async (t) => {
+  const originalCryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+  const originalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const originalNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+
+  const store = new Map()
+  const fakeStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => {
+      store.set(key, String(value))
+    },
+  }
+  const realCrypto = globalThis.crypto
+  const fakeCrypto = {
+    getRandomValues: (arr) => realCrypto.getRandomValues(arr),
+    randomUUID: undefined,
+  }
+
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: fakeCrypto })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: fakeStorage })
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      locks: {
+        request: (_name, _options, callback) => Promise.resolve(callback({})),
+      },
+    },
+  })
+  t.after(() => {
+    if (originalCryptoDesc) Object.defineProperty(globalThis, 'crypto', originalCryptoDesc)
+    else delete globalThis.crypto
+    if (originalStorageDesc) Object.defineProperty(globalThis, 'localStorage', originalStorageDesc)
+    else delete globalThis.localStorage
+    if (originalNavigatorDesc) Object.defineProperty(globalThis, 'navigator', originalNavigatorDesc)
+    else delete globalThis.navigator
+  })
+
+  const manager = useRuleLibraryManager()
+  assert.equal(await manager.saveRules('局域网词库', rules()), true)
+  const firstId = manager.selectedId.value
+  assert.match(firstId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+
+  assert.equal(await manager.copy(firstId), true)
+  const secondId = manager.selectedId.value
+  assert.notEqual(secondId, firstId)
+  assert.match(secondId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+})

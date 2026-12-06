@@ -7,9 +7,11 @@ import { newProfileRequestId } from '../api/auth'
 import {
   avatarSourceSize,
   avatarWebpSourceSize,
+  bytesToBase64,
   clampCrop,
   cropScale,
   initialCrop,
+  isAnimatedPng,
   zoomCrop,
   type AvatarCrop,
 } from '../core/avatarCrop'
@@ -97,6 +99,7 @@ async function choose(event: Event): Promise<void> {
   loading.value = true
   try {
     const bytes = new Uint8Array(await file.arrayBuffer())
+    if (file.type === 'image/png' && isAnimatedPng(bytes)) throw new Error('animated')
     const dimensions =
       file.type === 'image/webp' ? avatarWebpSourceSize(bytes) : avatarSourceSize(bytes)
     if (
@@ -212,7 +215,7 @@ async function encodeAvatar(element: HTMLCanvasElement): Promise<string> {
     })
     if (blob.type !== 'image/webp') throw new Error('当前浏览器无法导出 WebP，请换用支持的浏览器。')
     if (blob.size > 0 && blob.size <= outputLimit) {
-      return btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())))
+      return bytesToBase64(new Uint8Array(await blob.arrayBuffer()))
     }
   }
   throw new Error('头像压缩后仍超过 20 KiB，请缩小裁剪范围或换一张图。')
