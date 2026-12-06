@@ -47,6 +47,10 @@ public interface TrendJobMapper {
     @Select("SELECT EXISTS(SELECT 1 FROM tool_trend_ai_request WHERE state IN ('RESERVED','UNKNOWN') LIMIT 1)")
     boolean hasPendingFees();
 
+    /** 7 日简报共享同一月度费用账本，待核对请求单独查询以兼容尚未迁移简报表的旧环境。 */
+    @Select("SELECT EXISTS(SELECT 1 FROM tool_trend_briefing_request WHERE state IN ('RESERVED','UNKNOWN') LIMIT 1)")
+    boolean hasPendingBriefingFees();
+
     /** 在同一事务中保存事实并认领槽，失败整体回滚，不留下幽灵受理。 */
     @Insert("""
         INSERT INTO tool_trend_job(id,actor_id,credential_version,ai_requested,generation,state,phase,created_at,deadline)

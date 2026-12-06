@@ -1,13 +1,20 @@
 package com.polyethene.polyhouse.user.service;
 
+import com.polyethene.polyhouse.common.constant.ErrorCode;
 import com.polyethene.polyhouse.common.constant.UserGrowthRules;
 import com.polyethene.polyhouse.common.constant.UserRoleEnum;
+import com.polyethene.polyhouse.common.exception.BusinessException;
 import com.polyethene.polyhouse.config.JwtProperties;
 import com.polyethene.polyhouse.mapper.ProfileCoverMapper;
 import com.polyethene.polyhouse.mapper.UserMapper;
+import com.polyethene.polyhouse.model.dto.CoverPurchaseDTO;
+import com.polyethene.polyhouse.model.entity.User;
 import com.polyethene.polyhouse.model.vo.UserProfileVO;
 import com.polyethene.polyhouse.service.AuthRedisStore;
 import com.polyethene.polyhouse.service.ProfileCoverService;
+import com.polyethene.polyhouse.utils.JwtUtils;
+import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,13 +24,18 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
@@ -129,5 +141,65 @@ class ProfileCoverHintServiceTest {
         var result = controller.me(new com.polyethene.polyhouse.model.dto.CurrentUserDTO(normal));
 
         assertThat(result.getData().equippedCover()).isEqualTo("astrolabe");
+    }
+
+    @Test
+    void shouldWrapMissingJwtKeyAndDatabaseFailuresAsServiceUnavailableOnWriteAndCatalogPaths() throws Exception {
+        // 1. 密钥未配置（JwtProperties.signingKey() 抛 IllegalArgumentException）须统一收敛为 503，而非 500。
+        assertThatThrownBy(() -> service.catalog("any-token"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+        assertThatThrownBy(() -> service.purchase("any-token", new CoverPurchaseDTO("astrolabe", "1")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+        assertThatThrownBy(() -> service.equip("any-token", "window"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+
+        // 2. 配置有效密钥后，数据库访问异常（DataAccessException）在 catalog/purchase/equip 均须收敛为 503。
+        JwtProperties configured = new JwtProperties();
+        configured.setSecret(Base64.getEncoder().encodeToString(Keys.secretKeyFor(SignatureAlgorithm.HS256).getEncoded()));
+        configured.setExpirationDays(7);
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-04T00:00:00Z"), ZoneOffset.UTC);
+        var configuredService = new ProfileCoverService(users, covers, sessions, configured, fixedClock);
+        String token = JwtUtils.createToken(42L, UserRoleEnum.USER, "PC",
+                configured.signingKey(), fixedClock.instant(), Duration.ofDays(1), 1L);
+        User active = new User();
+        active.setId(42L);
+        active.setUsername("alice");
+        active.setRole(UserRoleEnum.USER);
+        active.setStatus(1);
+        active.setDeleted(0);
+        active.setCredentialVersion(1L);
+        active.setPasswordChangeRequired(false);
+        active.setExperience(0L);
+        active.setCoins(50L);
+        when(users.selectOne(any())).thenReturn(active);
+        when(sessions.isCurrentSession(any())).thenReturn(true);
+        when(covers.hasAstrolabe(42L)).thenThrow(new DataAccessResourceFailureException("db-down"));
+
+        assertThatThrownBy(() -> configuredService.catalog(token))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+        assertThatThrownBy(() -> configuredService.purchase(token, new CoverPurchaseDTO("astrolabe", "1")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+        assertThatThrownBy(() -> configuredService.equip(token, "window"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SERVICE_UNAVAILABLE);
+
+        // 3. 核对事务注解统一声明 rollbackFor = Exception.class，对齐全仓规范。
+        assertThat(ProfileCoverService.class.getMethod("catalog", String.class)
+                .getAnnotation(Transactional.class).rollbackFor()).containsExactly(Exception.class);
+        assertThat(ProfileCoverService.class.getMethod("purchase", String.class, CoverPurchaseDTO.class)
+                .getAnnotation(Transactional.class).rollbackFor()).containsExactly(Exception.class);
+        assertThat(ProfileCoverService.class.getMethod("equip", String.class, String.class)
+                .getAnnotation(Transactional.class).rollbackFor()).containsExactly(Exception.class);
     }
 }

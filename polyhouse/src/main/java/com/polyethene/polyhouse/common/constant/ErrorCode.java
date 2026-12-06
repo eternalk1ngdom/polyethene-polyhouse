@@ -79,17 +79,29 @@ public enum ErrorCode {
     }
 
     /**
-     * 根据框架给出的 HTTP 状态选择安全业务错误；未知状态不透传框架的原始消息。
+     * 根据框架给出的 HTTP 状态选择安全业务错误；显式映射避免隐式依赖枚举声明顺序，未知状态不透传框架原始消息。
      *
      * @param status 框架错误状态
      * @return 对应的业务错误定义
      */
     public static ErrorCode fromHttpStatus(HttpStatusCode status) {
-        for (ErrorCode errorCode : values()) {
-            if (errorCode.httpStatus.value() == status.value()) {
-                return errorCode;
-            }
+        if (status == null) {
+            return INTERNAL_ERROR;
         }
-        return status.is4xxClientError() ? REQUEST_REJECTED : INTERNAL_ERROR;
+        return switch (status.value()) {
+            case 400 -> INVALID_PARAMETER;
+            case 401 -> UNAUTHORIZED;
+            case 403 -> FORBIDDEN;
+            case 404 -> NOT_FOUND;
+            case 405 -> METHOD_NOT_ALLOWED;
+            case 406 -> NOT_ACCEPTABLE;
+            case 409 -> CONFLICT;
+            case 413 -> PAYLOAD_TOO_LARGE;
+            case 415 -> UNSUPPORTED_MEDIA_TYPE;
+            case 429 -> TOO_MANY_REQUESTS;
+            case 500 -> INTERNAL_ERROR;
+            case 503 -> SERVICE_UNAVAILABLE;
+            default -> status.is4xxClientError() ? REQUEST_REJECTED : INTERNAL_ERROR;
+        };
     }
 }

@@ -162,7 +162,7 @@ public class TrendJobStore {
      * 窄窗口模式沿用固定 10 分钟补偿窗；过点补采模式改为距首次失败（或创建）满 retryDelayMinutes 后的同日任意时刻允许唯一一次补偿。
      */
     private boolean canCompensate(TrendScheduleRecord first, boolean catchUp, int delta, LocalDateTime now) {
-        if (first == null || (!catchUp && !inRetryWindow(delta)) || mapper.hasPendingFees()) return false;
+        if (first == null || (!catchUp && !inRetryWindow(delta)) || hasAnyPendingFees()) return false;
         var previous = mapper.lockJob(first.jobId());
         if (previous == null || !"FAILED".equals(previous.state()) || !"COLLECTING".equals(previous.phase())) return false;
         if (!catchUp) return true;
@@ -172,7 +172,7 @@ public class TrendJobStore {
 
     private TrendJobRecord admit(String id, Long actor, Long version, TrendJobSlot slot, LocalDateTime now) {
         if (ai.enabled() && !ai.ready()) throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "AI配置尚未就绪，未受理任务");
-        if (!mapper.hasPendingFees()) mapper.clean(now.minusDays(90));
+        if (!hasAnyPendingFees()) mapper.clean(now.minusDays(90));
         if (mapper.count() >= 1000 || slot.generation() == Long.MAX_VALUE) throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "任务存储已达容量，需先检查历史及待核对记录");
         long generation = slot.generation() + 1;
         var job = new TrendJobRecord(id, actor, version, ai.enabled(), generation, "QUEUED", "QUEUED", now,
@@ -269,6 +269,18 @@ public class TrendJobStore {
         }
     }
 
+    /** 同时检查单仓 AI 与 7 日简报两张账本是否存在待核对费用；尚未迁移简报表时仅对简报查询安全回退为 false。 */
+    private boolean hasAnyPendingFees() {
+        if (mapper.hasPendingFees()) {
+            return true;
+        }
+        try {
+            return mapper.hasPendingBriefingFees();
+        } catch (BadSqlGrammarException unmigrated) {
+            return false;
+        }
+    }
+
     private String resolveTodayStatus(boolean scheduleEnabled, boolean schedulePaused, boolean todayPublished, LocalDate today,
                                       ZonedDateTime local, List<TrendJobRecord> recentRecords) {
         if (!scheduleEnabled) return "DISABLED";
@@ -299,13 +311,14 @@ public class TrendJobStore {
             var firstJob = todayScheduledJobs.getFirst();
             if ("FAILED".equals(firstJob.state()) && "COLLECTING".equals(firstJob.phase())) {
                 if (!schedule.catchUpToday()) {
-                    if (nowMinute < retryEndMinute) {
+                    if (nowMinute < retryEndMinute && !hasAnyPendingFees()) {
                         return "RETRY_PENDING";
                     }
                 } else {
                     var anchor = firstJob.completedAt() != null ? firstJob.completedAt() : firstAttempt.createdAt();
                     if (anchor != null && anchor.plusMinutes(schedule.retryDelayMinutes())
-                            .toInstant(ZoneOffset.UTC).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().equals(today)) {
+                            .toInstant(ZoneOffset.UTC).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().equals(today)
+                            && !hasAnyPendingFees()) {
                         return "RETRY_PENDING";
                     }
                 }

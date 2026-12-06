@@ -256,6 +256,7 @@ class UsernameModerationServiceTest {
         var pending = new ProfileSubmission(88L, 10L, "ph000008", ProfileField.USERNAME, ProfileReviewStatus.PENDING,
                 1L, REQUEST_ID, "alice_2026", "hash", null, NOW.minusHours(1), NOW.plusDays(6), null, null, 2L);
         when(records.find(88L)).thenReturn(pending);
+        when(users.selectById(1L)).thenReturn(owner);
         when(users.selectOne(any())).thenReturn(owner, target);
         when(records.locked(88L)).thenReturn(pending);
         when(records.initialize(10L, ProfileField.USERNAME, false)).thenReturn(1);
@@ -285,6 +286,32 @@ class UsernameModerationServiceTest {
 
         assertThat(status.usernameRemainingToday()).isEqualTo(2);
         assertThat(status.usernameCooldownUntil()).isEqualTo(NOW.plusDays(25));
+    }
+
+    @Test
+    void imageAndDecideRejectRevokedSessionBeforeProbingSubmissionExistence() {
+        // 已失效会话访问不存在的申请 ID 时，必须在 records.find() 之前先拦 401，绝不返 404 泄露存在性。
+        when(sessions.isCurrentSession(any())).thenReturn(false);
+
+        assertThatThrownBy(() -> service.image(new ProfileResourceDTO(999999L), userToken))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.UNAUTHORIZED);
+        assertThatThrownBy(() -> service.decide(new ProfileResourceDTO(999999L), new ProfileDecisionDTO(1L, true, "ok"), ownerToken))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.UNAUTHORIZED);
+        verify(records, never()).find(anyLong());
+
+        // 会话有效但非 OWNER 调 decide 访问不存在的申请 ID 时，须在 find() 之前先拦 403。
+        when(sessions.isCurrentSession(any())).thenReturn(true);
+        User normalUser = activeUser(10L, "alice_2026", UserRoleEnum.USER, 2L);
+        when(users.selectById(10L)).thenReturn(normalUser);
+        assertThatThrownBy(() -> service.decide(new ProfileResourceDTO(999999L), new ProfileDecisionDTO(1L, true, "ok"), userToken))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
+        verify(records, never()).find(anyLong());
     }
 
     private static User activeUser(long id, String username, UserRoleEnum role, long credentialVersion) {
