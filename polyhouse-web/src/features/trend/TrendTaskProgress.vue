@@ -100,12 +100,12 @@ function isStepCompleted(phase: (typeof steps)[number]['phase']): boolean {
             </p>
           </template>
           <p v-if="!job && !tracking" class="empty-hint">
-            暂无历史发布任务。点击右上角「更新本期日报」或等待每日自动采集后，可在此查看完整收录与解读统计。
+            暂无历史发布任务。点击右上角「更新本期日报」或等待每日自动更新后，可在此查看完整收录与解读统计。
           </p>
           <p v-if="note">{{ note }}</p>
           <p v-if="job" class="meta-line">
-            {{ job.trigger === 'MANUAL' ? '屋主手动' : '定时自动' }} ·
-            {{ job.aiRequested ? '含 AI 解读' : '仅采集资料' }} · 受理于
+            {{ job.trigger === 'MANUAL' ? '手动更新' : '自动更新' }} ·
+            {{ job.aiRequested ? '含 AI 解读' : '仅基础资料' }} · 发起于
             {{ trendTime(job.createdAt) }}（北京时间）
           </p>
           <p v-if="job?.reason">{{ reasons[job.reason] ?? '任务返回原因码：' + job.reason }}</p>

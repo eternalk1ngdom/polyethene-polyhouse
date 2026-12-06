@@ -1,6 +1,7 @@
 package com.polyethene.polyhouse.trend;
 
 import com.polyethene.polyhouse.config.*;
+import com.polyethene.polyhouse.model.entity.TrendJobRecord;
 import com.polyethene.polyhouse.service.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -11,7 +12,13 @@ import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -70,12 +77,97 @@ class TrendDailySchedulerTest {
 
     @Test void admissionFailureCannotWakeWorkerOrEscapeMaintenanceLoop(CapturedOutput output) {
         var store = mock(TrendJobStore.class); var runner = mock(TrendJobRunner.class);
-        when(store.scheduleDue()).thenThrow(new IllegalStateException("private diagnostic"));
-        var scheduler = new TrendDailyScheduler(store, runner, new TrendProperties(true, null), new TrendJobProperties(true), new TrendScheduleProperties(true, null, null));
+        when(store.checkScheduleDue()).thenThrow(new IllegalStateException("private diagnostic"));
+        var scheduler = new TrendDailyScheduler(store, runner, new TrendProperties(true, null), new TrendJobProperties(true), new TrendScheduleProperties(true, null, null, true));
         try {
             scheduler.tick();
+            scheduler.tick();
             verifyNoInteractions(runner);
+            verify(store, times(2)).checkScheduleDue();
             assertThat(output.getOut()).contains("type=IllegalStateException").doesNotContain("private diagnostic");
         } finally { scheduler.close(); }
+    }
+
+    @Test void catchUpTodayShortCircuitsSameBeijingDayAfterPublishedAndResetsAtMidnight() {
+        var store = mock(TrendJobStore.class);
+        var runner = mock(TrendJobRunner.class);
+        var beijing = ZoneId.of("Asia/Shanghai");
+        var day1 = LocalDate.of(2026, 12, 6);
+        var day2 = LocalDate.of(2026, 12, 7);
+        var instant = new AtomicReference<>(Instant.parse("2026-12-06T01:00:00Z")); // 北京 09:00
+        var clock = mutableClock(instant, beijing);
+        var nextDayJob = new TrendJobRecord("11111111-2222-4333-8444-555555555555", null, null, true, 1L,
+                "QUEUED", "QUEUED", LocalDateTime.of(2026, 12, 6, 22, 31), null, null, null, null, null, null);
+        when(store.checkScheduleDue())
+                .thenReturn(new TrendJobStore.ScheduleTickResult(null, day1))
+                .thenReturn(new TrendJobStore.ScheduleTickResult(nextDayJob, null))
+                .thenReturn(new TrendJobStore.ScheduleTickResult(null, day2));
+
+        var scheduler = new TrendDailyScheduler(store, runner, new TrendProperties(true, null),
+                new TrendJobProperties(true), new TrendScheduleProperties(true, "06:30", 45, true), clock);
+        try {
+            // 首次确认当日已发布公开日报后写入当日内存短路缓存；同日直到 23:59:59 后续 tick 均零查库。
+            scheduler.tick();
+            scheduler.tick();
+            instant.set(Instant.parse("2026-12-06T15:59:59Z")); // 北京 2026-12-06 23:59:59
+            scheduler.tick();
+            verify(store, times(1)).checkScheduleDue();
+            verifyNoInteractions(runner);
+
+            // 跨北京零点进入次日 00:00:00：缓存自动失效，恢复正常查库并在受理新任务时唤醒执行器。
+            instant.set(Instant.parse("2026-12-06T16:00:00Z")); // 北京 2026-12-07 00:00:00
+            scheduler.tick();
+            verify(store, times(2)).checkScheduleDue();
+            verify(runner, times(1)).wake();
+
+            // 受理新任务本身不写发布缓存，次日继续 tick 直到再次确认发布后才对次日短路。
+            scheduler.tick();
+            scheduler.tick();
+            verify(store, times(3)).checkScheduleDue();
+        } finally {
+            scheduler.close();
+        }
+    }
+
+    @ParameterizedTest(name = "不触发内存短路的场景：{0}")
+    @MethodSource("nonShortCircuitCases")
+    void doesNotShortCircuitWhenNotCatchUpOrDayNotPublished(String scenario, boolean catchUpToday,
+                                                            TrendJobStore.ScheduleTickResult firstResult, boolean expectWake) {
+        var store = mock(TrendJobStore.class);
+        var runner = mock(TrendJobRunner.class);
+        when(store.checkScheduleDue()).thenReturn(firstResult, TrendJobStore.ScheduleTickResult.EMPTY);
+        var clock = Clock.fixed(Instant.parse("2026-12-06T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
+        var scheduler = new TrendDailyScheduler(store, runner, new TrendProperties(true, null),
+                new TrendJobProperties(true), new TrendScheduleProperties(true, "06:30", 45, catchUpToday), clock);
+        try {
+            scheduler.tick();
+            scheduler.tick();
+            verify(store, times(2)).checkScheduleDue();
+            if (expectWake) {
+                verify(runner, times(1)).wake();
+            } else {
+                verifyNoInteractions(runner);
+            }
+        } finally {
+            scheduler.close();
+        }
+    }
+
+    private static Stream<Arguments> nonShortCircuitCases() {
+        var accepted = new TrendJobRecord("22222222-2222-4333-8444-555555555555", null, null, true, 1L,
+                "QUEUED", "QUEUED", LocalDateTime.of(2026, 12, 6, 2, 0), null, null, null, null, null, null);
+        return Stream.of(
+                Arguments.of("补采开启但未发布/暂停/窗口外返回空结果", true, TrendJobStore.ScheduleTickResult.EMPTY, false),
+                Arguments.of("补采开启且刚受理新任务尚未发布", true, new TrendJobStore.ScheduleTickResult(accepted, null), true),
+                Arguments.of("窄窗口模式关闭补采即使当日已发布也不启用短路", false,
+                        new TrendJobStore.ScheduleTickResult(null, LocalDate.of(2026, 12, 6)), false));
+    }
+
+    private static Clock mutableClock(AtomicReference<Instant> instant, ZoneId zone) {
+        return new Clock() {
+            @Override public ZoneId getZone() { return zone; }
+            @Override public Clock withZone(ZoneId target) { return mutableClock(instant, target); }
+            @Override public Instant instant() { return instant.get(); }
+        };
     }
 }

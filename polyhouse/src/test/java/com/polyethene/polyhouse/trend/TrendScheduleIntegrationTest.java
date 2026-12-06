@@ -279,11 +279,28 @@ class TrendScheduleIntegrationTest {
                 runner.close();
             }
 
-            // 3. 模拟同日二次重启：推进到 16:00 并换新 Store 实例，绝不重复受理。
+            // 3. 模拟同日二次重启与调度器内存短路：推进到 16:00，新 Store 无锁确认当日已发布并返回北京日期，
+            //    调度器缓存该日后同日重复 tick 绝不重复受理；跨北京零点后缓存自动失效。
             now.set(afternoon.plusHours(2));
             var restarted = service(catchUpSettings, new TrendBriefingProperties(true));
-            assertThat(restarted.scheduleDue()).isNull();
+            var publishedCheck = restarted.checkScheduleDue();
+            assertThat(publishedCheck.job()).isNull();
+            assertThat(publishedCheck.publishedDay()).isEqualTo(LocalDate.of(2026, 11, 16));
             assertThat(realJobs.count()).isEqualTo(1);
+
+            var dayClock = Clock.fixed(Instant.parse("2026-11-16T08:00:00Z"), ZoneId.of("Asia/Shanghai"));
+            var spyStore = org.mockito.Mockito.spy(restarted);
+            var shortCircuitRunner = mock(TrendJobRunner.class);
+            var shortCircuitDaily = new TrendDailyScheduler(spyStore, shortCircuitRunner,
+                    new TrendProperties(true, null), new TrendJobProperties(true), catchUpSettings, dayClock);
+            try {
+                shortCircuitDaily.tick();
+                shortCircuitDaily.tick();
+                verify(spyStore, times(1)).checkScheduleDue();
+                verifyNoInteractions(shortCircuitRunner);
+            } finally {
+                shortCircuitDaily.close();
+            }
 
             // 4. 次日 15:00 验证 002 人工急停仍可立即拦截补采，恢复后回归 CATCH_UP_PENDING 并可正常受理。
             now.set(afternoon.plusDays(1).plusMinutes(30));

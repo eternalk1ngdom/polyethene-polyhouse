@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
@@ -19,6 +20,11 @@ import java.util.concurrent.atomic.*;
 /** 持久队列只有一槽，本机线程也不排队；浏览器断开不撤销已经受理的更新。 */
 @Component
 public class TrendJobRunner {
+    /** 任务运行期的租约心跳续租间隔，保持 30 秒以稳妥续期 2 分钟租约。 */
+    public static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(30);
+    /** 无活动任务时的空闲兜底轮询间隔，降频至 5 分钟以减少空闲行锁查库（提交/调度仍经 wake() 立即执行）。 */
+    public static final Duration IDLE_POLL_INTERVAL = Duration.ofMinutes(5);
+
     private static final Logger LOGGER = LoggerFactory.getLogger(TrendJobRunner.class);
     private final TrendJobStore store;
     private final GithubTrendClient source;
@@ -27,9 +33,14 @@ public class TrendJobRunner {
     private final TrendBriefingService briefings;
     private final boolean enabled;
     private final boolean briefingAutoEnabled;
+    private final long heartbeatDelayMillis;
+    private final long idlePollDelayMillis;
     private final AtomicReference<Execution> active = new AtomicReference<>();
     private final AtomicBoolean wakePending = new AtomicBoolean();
+    private final AtomicBoolean started = new AtomicBoolean();
     private final AtomicBoolean closed = new AtomicBoolean();
+    private final Object scheduleLock = new Object();
+    private ScheduledFuture<?> scheduledPoll;
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new SynchronousQueue<>(), task -> { var thread = new Thread(task, "trend-worker"); thread.setDaemon(true); return thread; },
             new ThreadPoolExecutor.AbortPolicy());
@@ -40,7 +51,8 @@ public class TrendJobRunner {
     /** 兼容既有测试构造：默认不自动串联 7 日风口简报。 */
     public TrendJobRunner(TrendJobStore store, GithubTrendClient source, TrendAiService ai, TrendReportService reports,
                           TrendProperties module, TrendJobProperties jobs) {
-        this(store, source, ai, reports, null, module, jobs, new TrendBriefingProperties(false));
+        this(store, source, ai, reports, null, module, jobs, new TrendBriefingProperties(false),
+                HEARTBEAT_INTERVAL, IDLE_POLL_INTERVAL);
     }
 
     /** 不读取ThreadLocal或登录Token；后台显式遵守模块、任务开关、账号版本、预算和执行权。 */
@@ -48,18 +60,35 @@ public class TrendJobRunner {
     public TrendJobRunner(TrendJobStore store, GithubTrendClient source, TrendAiService ai, TrendReportService reports,
                           TrendBriefingService briefings, TrendProperties module, TrendJobProperties jobs,
                           TrendBriefingProperties briefingProperties) {
-        this.store = store; this.source = source; this.ai = ai; this.reports = reports; this.briefings = briefings;
-        enabled = module.enabled() && jobs.enabled();
-        briefingAutoEnabled = enabled && briefingProperties != null && briefingProperties.autoEnabled();
+        this(store, source, ai, reports, briefings, module, jobs, briefingProperties,
+                HEARTBEAT_INTERVAL, IDLE_POLL_INTERVAL);
     }
 
-    /** 仅启用任务时轮询和续租；这是执行器维护，不是每日采集定时器。 */
+    /** 供单测注入可控心跳与空闲兜底间隔以验证动态降频与及时续租；生产固定使用 30 秒 / 5 分钟默认值。 */
+    public TrendJobRunner(TrendJobStore store, GithubTrendClient source, TrendAiService ai, TrendReportService reports,
+                          TrendBriefingService briefings, TrendProperties module, TrendJobProperties jobs,
+                          TrendBriefingProperties briefingProperties, Duration heartbeatInterval, Duration idlePollInterval) {
+        this.store = store; this.source = source; this.ai = ai; this.reports = reports; this.briefings = briefings;
+        this.enabled = module.enabled() && jobs.enabled();
+        this.briefingAutoEnabled = enabled && briefingProperties != null && briefingProperties.autoEnabled();
+        Duration resolvedHeartbeat = heartbeatInterval == null ? HEARTBEAT_INTERVAL : heartbeatInterval;
+        Duration resolvedIdle = idlePollInterval == null ? IDLE_POLL_INTERVAL : idlePollInterval;
+        if (resolvedHeartbeat.isZero() || resolvedHeartbeat.isNegative() || resolvedIdle.isZero() || resolvedIdle.isNegative()) {
+            throw new IllegalArgumentException("Trend runner intervals must be positive");
+        }
+        this.heartbeatDelayMillis = resolvedHeartbeat.toMillis();
+        this.idlePollDelayMillis = resolvedIdle.toMillis();
+    }
+
+    /** 仅启用任务时轮询和续租；空闲 5 分钟兜底扫描、有任务 30 秒心跳续租，非每日采集定时器。 */
     @PostConstruct
     public void start() {
-        if (enabled) timer.scheduleWithFixedDelay(this::pump, 0, 30, TimeUnit.SECONDS);
+        if (enabled && !closed.get() && started.compareAndSet(false, true)) {
+            schedulePoll(0L);
+        }
     }
 
-    /** 同时最多一个唤醒事件，避免HTTP请求堆积在线程调度器内存队列。 */
+    /** 同时最多一个唤醒事件，避免HTTP请求堆积在线程调度器内存队列；提交和调度仍通过本方法立即执行。 */
     public void wake() {
         if (!enabled || closed.get() || !wakePending.compareAndSet(false, true)) return;
         try { timer.execute(() -> { wakePending.set(false); pump(); }); }
@@ -68,29 +97,60 @@ public class TrendJobRunner {
 
     private synchronized void pump() {
         if (!enabled || closed.get()) return;
-        var execution = active.get();
-        if (execution != null) {
-            if (execution.published.get()) {
-                // 日报已成功发布并释放持久单槽，仅剩同线程的自动简报善后，不再续租以免误杀在途简报。
+        try {
+            var execution = active.get();
+            if (execution != null) {
+                if (execution.published.get()) {
+                    // 日报已成功发布并释放持久单槽，仅剩同线程的自动简报善后，不再续租以免误杀在途简报。
+                    return;
+                }
+                try { store.heartbeat(execution.job); }
+                catch (RuntimeException failure) { execution.cancel(); }
                 return;
             }
-            try { store.heartbeat(execution.job); }
-            catch (RuntimeException failure) { execution.cancel(); }
-            return;
-        }
-        try {
-            var job = store.claim();
-            if (job == null) return;
-            var next = new Execution(job);
-            active.set(next);
-            try { worker.execute(() -> execute(next)); }
-            catch (RejectedExecutionException failure) {
-                active.compareAndSet(next, null);
-                store.fail(job, true);
+            try {
+                var job = store.claim();
+                if (job == null) return;
+                var next = new Execution(job);
+                active.set(next);
+                try { worker.execute(() -> execute(next)); }
+                catch (RejectedExecutionException failure) {
+                    active.compareAndSet(next, null);
+                    store.fail(job, true);
+                }
+            } catch (RuntimeException failure) {
+                // 防重存储异常不启动新工作，也不记录可能包含配置的底层异常。
+                LOGGER.warn("Trend task pump unavailable; no external request started");
             }
-        } catch (RuntimeException failure) {
-            // 防重存储异常不启动新工作，也不记录可能包含配置的底层异常。
-            LOGGER.warn("Trend task pump unavailable; no external request started");
+        } finally {
+            rescheduleNextPoll();
+        }
+    }
+
+    /** 依据当前是否存在待续租的活动任务动态切换下一拍间隔：运行期 30 秒续租，空闲期回落 5 分钟兜底。 */
+    private void rescheduleNextPoll() {
+        if (!enabled || closed.get()) return;
+        var execution = active.get();
+        boolean needsHeartbeat = execution != null && !execution.published.get();
+        if (needsHeartbeat) {
+            schedulePoll(heartbeatDelayMillis);
+        } else if (started.get()) {
+            schedulePoll(idlePollDelayMillis);
+        }
+    }
+
+    /** 仅锁住挂起句柄，不包裹数据库 I/O，确保停机 close() 可立即取消下一次轮询且零死锁风险。 */
+    private void schedulePoll(long delayMillis) {
+        synchronized (scheduleLock) {
+            if (!enabled || closed.get()) return;
+            if (scheduledPoll != null && !scheduledPoll.isDone()) {
+                scheduledPoll.cancel(false);
+            }
+            try {
+                scheduledPoll = timer.schedule(this::pump, delayMillis, TimeUnit.MILLISECONDS);
+            } catch (RejectedExecutionException failure) {
+                LOGGER.debug("Trend poll scheduling skipped during shutdown");
+            }
         }
     }
 
@@ -161,6 +221,9 @@ public class TrendJobRunner {
     @PreDestroy
     public void close() {
         closed.set(true);
+        synchronized (scheduleLock) {
+            if (scheduledPoll != null) scheduledPoll.cancel(false);
+        }
         var execution = active.get(); if (execution != null) execution.cancel();
         timer.shutdownNow(); worker.shutdownNow();
     }
