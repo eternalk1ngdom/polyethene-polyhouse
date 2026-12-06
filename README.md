@@ -2,7 +2,7 @@
 
 聚妙屋是一个面向日常效率的轻量工具箱与开源阅读站：**星潮**聚合每日 GitHub 热门项目与中文风向解读，**妙替**在浏览器中批量替换文本，**妙压**按目标体积处理图片。文本与图片处理均在本机浏览器完成，全站支持跟随系统 / 浅色 / 深色三态主题（含星潮深海夜读），账号系统提供登录、成长、个人卡面、资料先审后发与受控账号管理。
 
-> **当前状态**：公网全链路已上线运行（TiDB Cloud + Render + GitHub Pages 自动发布），当前线上版本为 **v1.1**（已集成星潮稳定性与 90 分钟晨间窗口、自定义登录账号先审后发、个人卡面首帧秒出、切页提速与个人浮层深浅色重构）。详细实施进度与验收证据见 [DEV_LOG.md](DEV_LOG.md)，开发阶段号与正式版本标签分别管理。
+> **当前状态**：公网全链路已上线运行（TiDB Cloud + Render + GitHub Pages 自动发布），当前线上版本为 **v1.1**（持续完善中）。版本变更总览与发布说明见 [CHANGELOG.md](CHANGELOG.md)（[v1.0 封版说明](docs/releases/v1.0.md) · [v1.1 进行中说明](docs/releases/v1.1.md)）；内部研发实施日志与验收证据见 [DEV_LOG.md](DEV_LOG.md)。
 
 ## 界面预览
 
@@ -60,6 +60,7 @@ npm run dev
 | `polyhouse-web/src/core/`、`src/workers/` | 纯 TS 算法、Worker 协议与任务处理 |
 | `polyhouse/scripts/` | 本地运行、屋主运维和隔离验收入口 |
 | `docs/operations/` | 配置、数据库、账号与发布操作 |
+| `CHANGELOG.md`、`docs/releases/` | 对外版本更新总览与各主版本发布说明（与内部开发日志分离） |
 | `docs/design/`、`docs/plans/`、`docs/dev-log/` | 设计、批准范围、实施与验证记录 |
 
 ## 开发与验证
