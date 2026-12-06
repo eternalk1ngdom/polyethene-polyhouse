@@ -170,7 +170,7 @@ import java.util.function.Supplier;
     }
     /** 私有图仅本人/OWNER 可读，账号/安全版本失效、终态和过期内容均不再提供预览。 */
     public byte[] image(ProfileResourceDTO id,String token) {
-        validate(id);var claims=claims(token);var before=find(id.id());
+        validate(id);var claims=claims(token);requireActorBeforeLookup(claims,false);var before=find(id.id());
         return tx(()->{
             var pair=lockPair(claims.userId(),before.userId());User actor=pair[0],target=pair[1];requireActor(actor,claims,false);
             if(actor.getId()!=before.userId() && actor.getRole()!=UserRoleEnum.OWNER)throw new BusinessException(ErrorCode.FORBIDDEN);
@@ -184,7 +184,7 @@ import java.util.function.Supplier;
     }
     /** 仅从有效申请发布其已提交内容；过期、重复与旧版本审核返回冲突，绝不重复发布。 */
     public ProfileSubmissionVO decide(ProfileResourceDTO id,ProfileDecisionDTO dto,String token) {
-        validate(id);validate(dto);reason(dto.reason());var claims=claims(token);var before=find(id.id());
+        validate(id);validate(dto);reason(dto.reason());var claims=claims(token);requireActorBeforeLookup(claims,true);var before=find(id.id());
         return tx(()->{
             var pair=lockPair(claims.userId(),before.userId());User actor=pair[0],target=pair[1];requireActor(actor,claims,true);
             var s=records.locked(id.id());if(s==null || target==null || effective(s,target)!=ProfileReviewStatus.PENDING)conflict();
@@ -313,6 +313,15 @@ import java.util.function.Supplier;
     private User[] lockPair(long actor,long target) {
         User first=lockUser(Math.min(actor,target));User second=actor==target?first:lockUser(Math.max(actor,target));
         return actor<=target?new User[]{first,second}:new User[]{second,first};
+    }
+    /** 查申请存在性前先无锁校验操作者会话与权限，避免失效会话通过 404 探测申请 ID，同时保持事务内 lockPair 升序防死锁与权威复核。 */
+    private void requireActorBeforeLookup(JwtUtils.TokenClaims claims,boolean owner) {
+        if(!sessions.isCurrentSession(claims))throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        User actor;
+        try { actor=users.selectById(claims.userId()); }
+        catch(DataAccessException e) { throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE); }
+        SessionSecurity.requireCurrent(actor,claims.credentialVersion());SessionSecurity.requireFullAccess(actor);
+        if(owner && actor.getRole()!=UserRoleEnum.OWNER)throw new BusinessException(ErrorCode.FORBIDDEN);
     }
     private void requireActor(User actor,JwtUtils.TokenClaims claims,boolean owner) {
         SessionSecurity.requireCurrent(actor,claims.credentialVersion());SessionSecurity.requireFullAccess(actor);

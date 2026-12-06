@@ -41,8 +41,9 @@ public class TrendJobRunner {
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Object scheduleLock = new Object();
     private ScheduledFuture<?> scheduledPoll;
+    // 外层已有 active 与数据库单槽锁防并发；保留 1 格有界队列仅用于无损承接前一任务清 active 到工作线程归队的微秒交接窗口。
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
-            new SynchronousQueue<>(), task -> { var thread = new Thread(task, "trend-worker"); thread.setDaemon(true); return thread; },
+            new ArrayBlockingQueue<>(1), task -> { var thread = new Thread(task, "trend-worker"); thread.setDaemon(true); return thread; },
             new ThreadPoolExecutor.AbortPolicy());
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task, "trend-lease"); thread.setDaemon(true); return thread;
