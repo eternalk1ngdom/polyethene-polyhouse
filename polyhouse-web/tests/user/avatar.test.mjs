@@ -7,7 +7,16 @@ const source = await readFile(new URL('../../src/core/avatarCrop.ts', import.met
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
-const { initialCrop, cropScale, clampCrop, zoomCrop, avatarSourceSize, avatarWebpSourceSize } = await import(
+const {
+  initialCrop,
+  cropScale,
+  clampCrop,
+  zoomCrop,
+  avatarSourceSize,
+  avatarWebpSourceSize,
+  isAnimatedPng,
+  bytesToBase64,
+} = await import(
   `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
 )
 
@@ -69,4 +78,39 @@ test('WebP 头像原图先检查尺寸并拒绝动画和截断容器', () => {
   assert.equal(avatarWebpSourceSize(bytes.subarray(0, -1)), null)
   view.setUint8(20, 2)
   assert.equal(avatarWebpSourceSize(bytes), null)
+})
+
+test('识别 APNG 动画块并安全处理静态 PNG 与异常块长度', () => {
+  // 静态 PNG：签名(8) + IHDR(25) + IEND(12) = 45 字节
+  const staticPng = new Uint8Array(45)
+  staticPng.set([137, 80, 78, 71, 13, 10, 26, 10])
+  const staticView = new DataView(staticPng.buffer)
+  staticView.setUint32(8, 13)
+  staticView.setUint32(12, 0x49484452)
+  staticView.setUint32(33, 0)
+  staticView.setUint32(37, 0x49454e44)
+  assert.equal(isAnimatedPng(staticPng), false)
+
+  // APNG：签名(8) + IHDR(25) + acTL(20) = 53 字节
+  const apng = new Uint8Array(53)
+  apng.set(staticPng.subarray(0, 33))
+  const apngView = new DataView(apng.buffer)
+  apngView.setUint32(33, 8)
+  apngView.setUint32(37, 0x6163544c)
+  assert.equal(isAnimatedPng(apng), true)
+
+  // 畸形超大块长度必须立即安全退出而不死循环或误判
+  const malformed = new Uint8Array(33)
+  malformed.set(staticPng.subarray(0, 33))
+  new DataView(malformed.buffer).setUint32(8, 0xfffffff0)
+  assert.equal(isAnimatedPng(malformed), false)
+  assert.equal(isAnimatedPng(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), false)
+})
+
+test('分块 Base64 编码对大字节数组不爆栈且结果与标准编码逐字节一致', () => {
+  // 140 KiB 远超单次 Function.prototype.apply / 展开运算符的参数栈上限
+  const large = new Uint8Array(140 * 1024)
+  for (let index = 0; index < large.length; index++) large[index] = (index * 31) & 0xff
+  assert.equal(bytesToBase64(large), Buffer.from(large).toString('base64'))
+  assert.equal(bytesToBase64(new Uint8Array(0)), '')
 })

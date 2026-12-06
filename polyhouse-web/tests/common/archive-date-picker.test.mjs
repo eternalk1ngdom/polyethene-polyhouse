@@ -497,3 +497,57 @@ test('架构优化 A5：按需挂载/解绑全局 pointerdown 监听与 Popover 
   await nextTick()
   assert.equal(listeners.get('pointerdown')?.size ?? 0, 0)
 })
+
+test('跨年月份面板翻年后按 Esc 或收起不改写浏览月份，避免未加载卡死；确认点选才触发 monthChange', async (t) => {
+  const monthChanges = []
+  const { root } = mountHeadless(t, ArchiveDatePicker, {
+    modelValue: '2026-11-27',
+    latestDate: '2026-11-27',
+    earliestDate: '2025-05-01',
+    availableDates: ['2026-11-27', '2025-06-15'],
+    loadedMonths: new Set(['2026-11']),
+    onMonthChange: (ym) => monthChanges.push(ym),
+  })
+
+  findCalendarToggleButton(root).props.onClick()
+  await nextTick()
+  assert.deepEqual(monthChanges, ['2026-11'])
+
+  // 1. 打开月份面板并翻到上一年（2025），随后按 Esc 取消返回日历
+  findButtonByLabel(root, '选择月份').props.onClick()
+  await nextTick()
+  findButtonByLabel(root, '上一年').props.onClick()
+  await nextTick()
+  assert.ok(collectText(root).includes('2025 年'))
+  assert.deepEqual(monthChanges, ['2026-11'])
+
+  const panel = findAll(root, (n) => n.props?.role === 'dialog')[0]
+  panel.props.onKeydown({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  await nextTick()
+
+  // 应无损退回已加载的 2026-11 日历且不卡在加载态
+  assert.ok(collectText(root).includes('2026 年'))
+  assert.equal(collectText(root).includes('正在加载'), false)
+  assert.ok(findDayButton(root, '2026-11-27'))
+
+  // 2. 再次翻到 2025 年并点收起月份胶囊同样保持 2026-11
+  findButtonByLabel(root, '选择月份').props.onClick()
+  await nextTick()
+  findButtonByLabel(root, '上一年').props.onClick()
+  await nextTick()
+  findButtonByLabel(root, '收起月份选择').props.onClick()
+  await nextTick()
+  assert.ok(collectText(root).includes('2026 年'))
+  assert.equal(collectText(root).includes('正在加载'), false)
+
+  // 3. 真正点选 2025 年 6 月才触发 monthChange('2025-06')
+  findButtonByLabel(root, '选择月份').props.onClick()
+  await nextTick()
+  findButtonByLabel(root, '上一年').props.onClick()
+  await nextTick()
+  const monthGrid = findAll(root, (n) => n.props?.role === 'grid' && n.props['aria-label'] === '选择月份')[0]
+  const junBtn = findAll(monthGrid, (n) => n.tag === 'button' && collectText(n).trim() === '6 月')[0]
+  junBtn.props.onClick()
+  await nextTick()
+  assert.deepEqual(monthChanges, ['2026-11', '2025-06'])
+})

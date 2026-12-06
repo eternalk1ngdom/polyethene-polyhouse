@@ -159,7 +159,7 @@ export async function apiImage(path: string, submittedToken: string): Promise<Bl
           code = null
         }
       }
-      safe = safeError(failure.response?.status ?? 0, code)
+      safe = safeError(failure.response?.status ?? 0, code, failure.response?.headers['retry-after'])
     } else safe = new ApiError('待审图片暂时无法读取', 502)
     if (safe.sessionExpired) unauthorizedHandler?.(submittedToken)
     if (safe.code === 40301) passwordChangeRequiredHandler?.(submittedToken)

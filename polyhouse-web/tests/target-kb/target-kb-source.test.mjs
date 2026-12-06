@@ -61,6 +61,40 @@ function buildWebpHeader() {
   return webp
 }
 
+/** 构造 VP8X WebP 头；可指定完整文件总长模拟选图阶段的前缀切片，以及是否标记动图位。 */
+function buildVp8xWebp(width, height, { animated = false, declaredTotalLength = 30 } = {}) {
+  const bytes = new Uint8Array(30)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(0, 0x52494646)
+  view.setUint32(4, declaredTotalLength - 8, true)
+  view.setUint32(8, 0x57454250)
+  view.setUint32(12, 0x56503858)
+  view.setUint32(16, 10, true)
+  view.setUint8(20, animated ? 0x02 : 0x00)
+  const w = width - 1
+  const h = height - 1
+  view.setUint16(24, w & 0xffff, true)
+  view.setUint8(26, (w >>> 16) & 0xff)
+  view.setUint16(27, h & 0xffff, true)
+  view.setUint8(29, (h >>> 16) & 0xff)
+  return bytes
+}
+
+/** 构造无损 VP8L WebP 静态头（14 位宽高编码在同一 32 位字段）。 */
+function buildVp8lWebp(width, height, declaredTotalLength = 25) {
+  const bytes = new Uint8Array(25)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(0, 0x52494646)
+  view.setUint32(4, declaredTotalLength - 8, true)
+  view.setUint32(8, 0x57454250)
+  view.setUint32(12, 0x5650384c)
+  view.setUint32(16, 5, true)
+  view.setUint8(20, 0x2f)
+  const bits = ((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14)
+  view.setUint32(21, bits >>> 0, true)
+  return bytes
+}
+
 test('inspectSource 校验 20 MiB 体积上限、40MP 像素上限（十进制）与多格式分支', async (t) => {
   await t.test('文件体积正好 20 MiB 放行，多 1 字节拒绝', () => {
     const base = buildJpeg(800, 600)
@@ -98,6 +132,34 @@ test('inspectSource 校验 20 MiB 体积上限、40MP 像素上限（十进制�
     assert.equal(result.ok, true)
     assert.equal(result.width, null)
     assert.equal(result.height, null)
+  })
+
+  await t.test('静态 WebP（含大文件前缀切片）预检尺寸并在超 40MP 时解码前直拒，动图保持放行兼容', () => {
+    const staticVp8x = inspectSource(buildVp8xWebp(1920, 1080))
+    assert.equal(staticVp8x.ok, true)
+    assert.equal(staticVp8x.width, 1920)
+    assert.equal(staticVp8x.height, 1080)
+
+    const slicedVp8x = inspectSource(buildVp8xWebp(4000, 3000, { declaredTotalLength: 512 * 1024 }))
+    assert.equal(slicedVp8x.ok, true)
+    assert.equal(slicedVp8x.width, 4000)
+    assert.equal(slicedVp8x.height, 3000)
+
+    const staticVp8l = inspectSource(buildVp8lWebp(1280, 720))
+    assert.equal(staticVp8l.ok, true)
+    assert.equal(staticVp8l.width, 1280)
+    assert.equal(staticVp8l.height, 720)
+
+    const oversizedWebp = inspectSource(buildVp8xWebp(8001, 5000))
+    assert.equal(oversizedWebp.ok, false)
+    assert.equal(oversizedWebp.reason, 'pixels-too-large')
+    assert.match(oversizedWebp.message, /40MP/)
+
+    // 动图 WebP 不拦截，仍按原契约放行到解码流程。
+    const animated = inspectSource(buildVp8xWebp(8001, 5000, { animated: true }))
+    assert.equal(animated.ok, true)
+    assert.equal(animated.width, null)
+    assert.equal(animated.height, null)
   })
 })
 

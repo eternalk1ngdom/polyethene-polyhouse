@@ -43,11 +43,21 @@ export interface RuleLibraryImport {
   readonly current: RuleLibrary
 }
 
+/** 使用安全随机源生成 UUID v4，兼容非 HTTPS 局域网等缺少 crypto.randomUUID 的上下文。 */
+function createRuleSetId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  // 固定 UUID v4 版本与变体位，其余位保留密码学安全随机值。
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 /** 将词库管理与文件/替换任务分离，保存失败仍保留 R1 的内存候选。 */
 export function useRuleLibraryManager(
   services: RuleLibraryManagerServices = {
     repository: createBrowserRuleLibraryStorage(),
-    createId: () => crypto.randomUUID(),
+    createId: createRuleSetId,
     now: () => Date.now(),
   },
 ) {

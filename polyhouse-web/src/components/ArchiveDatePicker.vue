@@ -198,6 +198,12 @@ watch(activeDate, (nextDate) => {
 })
 
 const viewParts = computed(() => parseYearMonth(viewYearMonth.value) ?? { year: 2026, month: 1 })
+/** 月份面板翻年暂存年份：仅用于预览该年 12 个月，确认点选月份前不覆盖 viewYearMonth，避免未触发 monthChange 致卡加载态。 */
+const pickerYear = ref<number>(viewParts.value.year)
+/** 头部年份展示：月份面板使用暂存年份，其余视图与实际浏览月份保持同步。 */
+const headerYear = computed(() =>
+  panelMode.value === 'months' ? pickerYear.value : viewParts.value.year,
+)
 const earliestYearMonth = computed(() => extractYearMonth(props.earliestDate))
 const latestYearMonth = computed(() => extractYearMonth(props.latestDate))
 
@@ -285,13 +291,13 @@ watch(canPickMonth, (allowed) => {
 const canGoPrevYear = computed(() => {
   if (!canPickYear.value) return false
   const minYear = selectableYears.value[0]
-  return minYear !== undefined && viewParts.value.year > minYear
+  return minYear !== undefined && headerYear.value > minYear
 })
 
 const canGoNextYear = computed(() => {
   if (!canPickYear.value) return false
   const maxYear = selectableYears.value[selectableYears.value.length - 1]
-  return maxYear !== undefined && viewParts.value.year < maxYear
+  return maxYear !== undefined && headerYear.value < maxYear
 })
 
 const canGoHeaderPrev = computed(() => {
@@ -359,7 +365,7 @@ const nextStepEnabled = computed(() => {
 })
 
 const monthPickerItems = computed(() => {
-  const year = viewParts.value.year
+  const year = pickerYear.value
   const activeYm = extractYearMonth(activeDate.value)
   return Array.from({ length: 12 }, (_, idx) => {
     const month = idx + 1
@@ -568,13 +574,14 @@ function shiftHeader(delta: number) {
   } else if (panelMode.value === 'months') {
     if (delta < 0 && !canGoPrevYear.value) return
     if (delta > 0 && !canGoNextYear.value) return
-    const targetYear = viewParts.value.year + delta
-    const clamped = clampYearMonthToBounds(
-      formatYearMonth(targetYear, viewParts.value.month),
-      props.earliestDate,
-      props.latestDate,
-    )
-    if (clamped) viewYearMonth.value = clamped
+    const targetYear = pickerYear.value + delta
+    const minYear = selectableYears.value[0]
+    const maxYear = selectableYears.value[selectableYears.value.length - 1]
+    if (minYear !== undefined && maxYear !== undefined) {
+      pickerYear.value = Math.min(maxYear, Math.max(minYear, targetYear))
+    } else {
+      pickerYear.value = targetYear
+    }
   }
 }
 
@@ -594,6 +601,7 @@ function toggleMonthPicker() {
     panelMode.value = 'days'
     void nextTick(() => focusActiveDayCell())
   } else {
+    pickerYear.value = viewParts.value.year
     panelMode.value = 'months'
   }
 }
@@ -982,7 +990,7 @@ onBeforeUnmount(() => {
 
         <div class="adp-header-controls">
           <span v-if="!canPickYear && !canPickMonth" class="adp-header-static">
-            {{ viewParts.year }} 年 {{ viewParts.month }} 月
+            {{ headerYear }} 年 {{ viewParts.month }} 月
           </span>
           <template v-else>
             <button
@@ -993,12 +1001,12 @@ onBeforeUnmount(() => {
               :aria-expanded="panelMode === 'years'"
               :aria-label="
                 panelMode === 'years'
-                  ? `收起年份选择，返回月历，当前 ${viewParts.year} 年`
-                  : `选择年份，当前 ${viewParts.year} 年`
+                  ? `收起年份选择，返回月历，当前 ${headerYear} 年`
+                  : `选择年份，当前 ${headerYear} 年`
               "
               @click="toggleYearPicker"
             >
-              <span>{{ viewParts.year }} 年</span>
+              <span>{{ headerYear }} 年</span>
               <ElIcon
                 class="adp-title-caret"
                 :class="{ rotated: panelMode === 'years' }"
@@ -1007,7 +1015,7 @@ onBeforeUnmount(() => {
                 <ArrowDown />
               </ElIcon>
             </button>
-            <span v-else class="adp-year-static">{{ viewParts.year }} 年</span>
+            <span v-else class="adp-year-static">{{ headerYear }} 年</span>
 
             <button
               v-if="canPickMonth"

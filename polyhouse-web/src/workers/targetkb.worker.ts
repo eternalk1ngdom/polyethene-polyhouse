@@ -22,6 +22,9 @@ import { formatBytes } from '../utils/byteSize'
 /** 当前有效任务编号；0 表示没有任务，任何回复都应丢弃。 */
 let activeId = 0
 
+/** 单任务串行槽：取消后立刻重跑时，新任务须等上一轮 compress() 退出 finally 释放旧位图后再解码。 */
+let currentRun: Promise<void> = Promise.resolve()
+
 /** 带失败原因的错误；Worker 只用它区分提示文案，不把内部异常结构暴露给页面。 */
 class TargetKbError extends Error {
   constructor(
@@ -145,7 +148,13 @@ async function tryPassthrough(
   if (plan === 'encode') return null
 
   // 写 DPI 可能插入 18 字节的 APP0；宁可退回编码，也不能交付超上限的文件。
-  const delivered = prepareDelivery(source, request.dpi)
+  // 原图若含非标准段结构导致原地改写抛错，也静默回退给重编码流程，由浏览器输出干净 JPEG 后再写 DPI。
+  let delivered: Uint8Array<ArrayBuffer>
+  try {
+    delivered = prepareDelivery(source, request.dpi)
+  } catch {
+    return null
+  }
   if (delivered.byteLength > request.target.maxBytes) return null
 
   const size = await measureSource(delivered, inspection)
@@ -203,6 +212,7 @@ async function compress(request: TargetKbEncodeRequest): Promise<TargetKbEncodeR
 
   const bitmap = await decodeImage(source)
   try {
+    if (!isCurrentReply(request.id, activeId)) return null
     // WebP/AVIF 等解析不出头部尺寸时只能退到解码后补检；内存已付出，属于降级路径。
     if (inspection.width === null) {
       const decoded = checkDecodedPixels(bitmap.width, bitmap.height)
@@ -219,6 +229,7 @@ async function compress(request: TargetKbEncodeRequest): Promise<TargetKbEncodeR
       if (!isCurrentReply(request.id, activeId)) return null
       const probeStarted = performance.now()
       const encoded = await encodeOnce(bitmap, step.probe)
+      if (!isCurrentReply(request.id, activeId)) return null
       // 交付给用户的字节是"写完 DPI 之后"的那份，所以从这一步起就用它的长度参与判定。
       // 编码器自带 JFIF APP0 时改写长度不变；不带时会插入 18 字节，
       // 若先按编码长度判定为"未超限"再写 DPI，最终文件就会超出上限 18 字节。
@@ -321,20 +332,28 @@ async function handleMessage(data: unknown): Promise<void> {
   }
 
   activeId = request.id
-  try {
-    const result = await compress(request)
-    // 迟到的结果一律丢弃：页面已经开了新任务或取消，此时回复只会造成错位。
-    if (result === null || !isCurrentReply(request.id, activeId)) return
-    postReply({ id: request.id, ok: true, result })
-  } catch (error: unknown) {
+  const previousRun = currentRun
+  const run = (async () => {
+    await previousRun
+    // 等待期间若已被取消或被更新任务取代，直接退出，不分配新位图。
     if (!isCurrentReply(request.id, activeId)) return
-    postReply({
-      id: request.id,
-      ok: false,
-      reason: error instanceof TargetKbError ? error.reason : 'internal',
-      message: toMessage(error),
-    })
-  }
+    try {
+      const result = await compress(request)
+      // 迟到的结果一律丢弃：页面已经开了新任务或取消，此时回复只会造成错位。
+      if (result === null || !isCurrentReply(request.id, activeId)) return
+      postReply({ id: request.id, ok: true, result })
+    } catch (error: unknown) {
+      if (!isCurrentReply(request.id, activeId)) return
+      postReply({
+        id: request.id,
+        ok: false,
+        reason: error instanceof TargetKbError ? error.reason : 'internal',
+        message: toMessage(error),
+      })
+    }
+  })()
+  currentRun = run
+  await run
 }
 
 self.onmessage = (event: MessageEvent<unknown>) => {

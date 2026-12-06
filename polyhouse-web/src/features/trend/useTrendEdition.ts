@@ -483,7 +483,8 @@ export function useTrendEdition(
       try {
         const result = await getTrendPeriods(before ?? undefined, request.signal)
         if (request.signal.aborted) return
-        dates.value = append ? [...new Set([...dates.value, ...result.items])] : result.items
+        // 统一按降序去重合并，避免首屏目录晚到或重试成功时擦除已按月加载的历史日期。
+        mergeDates(result.items)
         cursor.value = result.nextBefore
         applyBounds(result.earliestDate, result.latestDate)
         if (!append) {
