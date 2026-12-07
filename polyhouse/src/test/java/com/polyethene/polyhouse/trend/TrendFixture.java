@@ -51,6 +51,20 @@ final class TrendFixture {
         return new TrendCollection(Instant.parse(capturedAt), new GithubTrendingParser().parse(html()).stream()
                 .map(item -> new TrendCollection.Project(item, "a".repeat(40), "private internal material")).toList());
     }
+    /** 构造带有指定涨星增量的采集快照，用于集成测试区分有效更新日与严格同榜日。 */
+    static TrendCollection collectionWithStarsOffset(String capturedAt, long deltaStars) {
+        return new TrendCollection(Instant.parse(capturedAt), new GithubTrendingParser().parse(html()).stream()
+                .map(item -> {
+                    Long updatedStars = item.starsAdded() == null ? deltaStars : item.starsAdded() + deltaStars;
+                    var shifted = new com.polyethene.polyhouse.model.vo.TrendProjectVO(
+                            item.rankNum(), item.repositoryId(), item.fullName(), item.repoUrl(),
+                            item.description(), item.primaryLanguage(), item.totalStars(), updatedStars,
+                            item.forksCount(), item.license(), item.archived(), item.repoType(),
+                            item.classificationReason(), item.metadataStatus(), item.readmeStatus(),
+                            item.insightStatus(), item.insight(), item.insightReason(), item.presence());
+                    return new TrendCollection.Project(shifted, "a".repeat(40), "private internal material");
+                }).toList());
+    }
     static TrendReportVO report() {
         var collection = collection("2026-11-15T22:30:00Z");
         return new TrendReportVO(UUID.randomUUID().toString(), "DAILY", java.time.LocalDate.of(2026, 11, 16),

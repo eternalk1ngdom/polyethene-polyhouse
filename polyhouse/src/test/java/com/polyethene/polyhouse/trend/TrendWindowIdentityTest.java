@@ -90,10 +90,10 @@ class TrendWindowIdentityTest {
         assertThat(takeoverCandidate.appearanceDays()).isEqualTo(1);
     }
 
-    @ParameterizedTest(name = "窗口闭区间切片差一边界（offsetDays={0}, 纳入={1}）")
+    @ParameterizedTest(name = "10 日有界弹性窗切片差一边界（offsetDays={0}, 纳入={1}）")
     @CsvSource({
-            "-6, true",
-            "-7, false",
+            "-9, true",
+            "-10, false",
             "1, false"
     })
     void slicesWindowBoundariesIdenticallyAcrossStatsAndBriefing(int offsetDays, boolean included) {

@@ -169,6 +169,58 @@ class TrendBriefingInputBuilderTest {
                 .doesNotContain("acme/awesome-recurring");
     }
 
+    @Test void deduplicatesFreezeDaysForEligibilityAndKeepsContentFingerprintStableAcrossUnchangedDays() {
+        LocalDate d1 = ANCHOR.minusDays(2);
+        LocalDate d2 = ANCHOR.minusDays(1);
+        LocalDate d3 = ANCHOR;
+        var itemsA = List.of(
+                radarRepo(1, "101", "acme/alpha", "AI_AGENT", 300L, "代理协议走向统一"),
+                radarRepo(2, "102", "acme/beta", "DEVTOOLS", 260L, "终端工具轻量化"),
+                radarRepo(3, "103", "acme/gamma", "AI_INFRA", 220L, "本地推理加速")
+        );
+        var itemsB = List.of(
+                radarRepo(1, "104", "acme/delta", "BACKEND", 200L, "轻量队列替代重组件"),
+                radarRepo(2, "105", "acme/epsilon", "FRONTEND", 180L, "本地排查面板兴起")
+        );
+
+        // 3 个自然日但含 1 天严格同榜 -> 实际仅 2 份有效更新，必须被硬门槛拒绝。
+        var onlyTwoEffective = TrendBriefingInputBuilder.build(d3, List.of(
+                report(d3, itemsB),
+                report(d2, itemsB),
+                report(d1, itemsA)
+        ));
+        assertThat(onlyTwoEffective.stats().effectiveDays()).isEqualTo(2);
+        assertThat(onlyTwoEffective.eligible()).isFalse();
+        assertThat(onlyTwoEffective.ineligibleReason()).isEqualTo("INSUFFICIENT_COVERED_DAYS");
+
+        // 凑齐 3 份有效更新（d1/d2/d3），次日 d4 冻榜严格同 d3 且有效更新集合未变 -> 内容指纹必须 100% 一致。
+        var itemsC = List.of(
+                radarRepo(1, "106", "acme/zeta", "DEVTOOLS", 250L, "声明式规则校验普及")
+        );
+        var r1 = report(d1, itemsA);
+        var r2 = report(d2, itemsB);
+        var r3 = report(d3, itemsC);
+        LocalDate d4 = ANCHOR.plusDays(1);
+        var r4Freeze = report(d4, itemsC);
+
+        var onD3 = TrendBriefingInputBuilder.build(d3, List.of(r3, r2, r1));
+        var onD4Freeze = TrendBriefingInputBuilder.build(d4, List.of(r4Freeze, r3, r2, r1));
+        assertThat(onD4Freeze.anchorDuplicateOfDate()).isEqualTo(d3);
+        assertThat(onD4Freeze.contentFingerprint()).isEqualTo(onD3.contentFingerprint());
+        assertThat(onD4Freeze.sourceFingerprint()).isEqualTo(onD3.sourceFingerprint());
+
+        // 若因 10 日硬刹车导致最老有效日滑出窗口，即使锚点日仍为冻榜日，内容指纹也必须立即改变，防止误沿用。
+        LocalDate oldDay = d3.minusDays(9);
+        var rOld = report(oldDay, List.of(
+                radarRepo(1, "109", "acme/oldest-drop", "OTHER", 140L, "最早有效样本滑出测试")
+        ));
+        var withOldOnD3 = TrendBriefingInputBuilder.build(d3, List.of(r3, r2, r1, rOld));
+        var droppedOldOnD4 = TrendBriefingInputBuilder.build(d4, List.of(r4Freeze, r3, r2, r1, rOld));
+        assertThat(withOldOnD3.stats().effectiveDays()).isEqualTo(4);
+        assertThat(droppedOldOnD4.stats().effectiveDays()).isEqualTo(3);
+        assertThat(droppedOldOnD4.contentFingerprint()).isNotEqualTo(withOldOnD3.contentFingerprint());
+    }
+
     private static TrendReportVO report(LocalDate day, List<TrendProjectVO> items) {
         return new TrendReportVO(UUID.randomUUID().toString(), "DAILY", day, NOW, NOW,
                 GithubTrendingParser.SOURCE, false, items);

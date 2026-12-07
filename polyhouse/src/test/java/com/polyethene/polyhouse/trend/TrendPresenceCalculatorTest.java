@@ -5,6 +5,7 @@ import com.polyethene.polyhouse.model.vo.TrendPresenceVO;
 import com.polyethene.polyhouse.model.vo.TrendProjectVO;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.service.trend.TrendPresenceCalculator;
+import com.polyethene.polyhouse.service.trend.TrendSnapshotDiffer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -195,6 +196,42 @@ class TrendPresenceCalculatorTest {
         assertThat(summary.droppedItems().get(1).fullName()).isEqualTo("org/dropped-second");
         assertThat(summary.droppedItems().get(1).previousRank()).isEqualTo(7);
         assertThat(summary.droppedItems().get(1).category()).isNull();
+    }
+
+    @Test
+    void unchangedBoardSilencesPresenceInflationAndNextEffectiveDaySkipsFreezeDays() {
+        var firstItems = List.of(
+                project(1, "701", "org/alpha", "Rust", "DEVTOOLS", 300L),
+                project(2, "702", "org/beta", "Python", "AI_AGENT", 210L)
+        );
+        var dMinus2 = reportOn(ANCHOR.minusDays(2), firstItems);
+        var dMinus1Freeze = reportOn(ANCHOR.minusDays(1), firstItems);
+        var anchorFreeze = reportOn(ANCHOR, firstItems);
+
+        // 连冻第 2 天（anchor）应静默隐藏当期异动与退榜，并精准指向首发有效更新日 d-2。
+        var frozenView = TrendPresenceCalculator.enrich(anchorFreeze, List.of(dMinus1Freeze, dMinus2));
+        assertThat(frozenView.boardStatus()).isEqualTo(TrendSnapshotDiffer.STATUS_UNCHANGED);
+        assertThat(frozenView.duplicateOfDate()).isEqualTo(ANCHOR.minusDays(2));
+        assertThat(frozenView.presenceSummary()).isNull();
+        assertThat(frozenView.items()).allSatisfy(item -> assertThat(item.presence()).isNull());
+
+        // 次日恢复更新：自动跳过冻榜日 d-1，直接与首发有效更新日 d-2 衔接；alpha 连榜为 2 而非虚增为 3，beta 计为退榜。
+        var anchorRecovered = reportOn(ANCHOR, List.of(
+                project(1, "701", "org/alpha", "Rust", "DEVTOOLS", 420L),
+                project(2, "703", "org/gamma", "Go", "BACKEND", 260L)
+        ));
+        var recoveredView = TrendPresenceCalculator.enrich(anchorRecovered, List.of(dMinus1Freeze, dMinus2));
+        assertThat(recoveredView.boardStatus()).isEqualTo(TrendSnapshotDiffer.STATUS_UPDATED);
+        assertThat(recoveredView.duplicateOfDate()).isNull();
+        assertThat(recoveredView.presenceSummary()).isNotNull();
+        assertThat(recoveredView.presenceSummary().previousDate()).isEqualTo(ANCHOR.minusDays(2));
+        assertThat(recoveredView.presenceSummary().lookbackDays()).isEqualTo(1);
+        assertThat(recoveredView.items().get(0).presence().status()).isEqualTo(TrendPresenceCalculator.STATUS_STREAK);
+        assertThat(recoveredView.items().get(0).presence().streakDays()).isEqualTo(2);
+        assertThat(recoveredView.items().get(1).presence().status()).isEqualTo(TrendPresenceCalculator.STATUS_NEW_TOP);
+        assertThat(recoveredView.presenceSummary().droppedItems())
+                .extracting("fullName")
+                .containsExactly("org/beta");
     }
 
     private static TrendReportVO reportOn(LocalDate date, List<TrendProjectVO> items) {

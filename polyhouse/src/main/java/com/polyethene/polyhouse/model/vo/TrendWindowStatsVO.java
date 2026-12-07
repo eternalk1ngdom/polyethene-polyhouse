@@ -1,37 +1,79 @@
 package com.polyethene.polyhouse.model.vo;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
 /**
  * 7 日榜内风向确定性统计结果，仅基于已发布日报快照计算，零模型费用且逐项可手算复核。
+ * 采用「收齐 7 份独立有效更新、最长回溯 10 个自然日硬刹车」有界弹性窗，自动剔除严格同榜冻榜日干扰。
  * @param periodType 固定 DAILY，表明基于日榜归档聚合而非官方周榜
  * @param anchorDate 观察窗口锚点日期（北京时间）
- * @param windowStart 窗口起始自然日（含，anchorDate 往前 6 天）
+ * @param windowStart 实际纳入窗口的最早有效更新日（含；7 天满勤时精确为 anchorDate - 6，最长回溯至 anchorDate - 9）
  * @param windowEnd 窗口结束自然日（含，即 anchorDate）
- * @param windowDays 窗口自然日跨度，固定 7
- * @param coveredDays 窗口内实际有已发布日报的天数
- * @param coveredDates 窗口内实际有已发布日报的日期，按降序排列
- * @param missingDates 窗口内缺采或未发布的自然日，按降序排列，绝不猜造补齐
- * @param sampleStatus 样本充分度：INSUFFICIENT（<3 天）、LIMITED（3～4 天）、SUFFICIENT（>=5 天）
- * @param anchorSummary 锚点当日的分母与覆盖情况
- * @param windowSummary 7 日窗口去重仓库池的分母、旧稿归类与版本覆盖情况
+ * @param windowDays 目标有效更新份数，固定 7
+ * @param coveredDays 窗口内实际纳入的独立有效更新份数（1～7，与 effectiveDays 同口径，兼容既有简报约束）
+ * @param coveredDates 窗口内实际纳入的独立有效更新日期（降序，最多 7 项，兼容旧版客户端长度约束）
+ * @param missingDates 实际窗口闭区间 [windowStart, windowEnd] 内缺采或未发布的自然日（降序）
+ * @param sampleStatus 样本充分度（按有效更新份数判定）：INSUFFICIENT（<3 份）、LIMITED（3～4 份）、SUFFICIENT（>=5 份）
+ * @param anchorSummary 锚点对应最新有效日榜的分母与覆盖情况
+ * @param windowSummary 窗口去重仓库池的分母、旧稿归类与版本覆盖情况
  * @param categories 8 大类内有项目上榜的分类分布、占比变化与涨星中位数
- * @param recurringRepos 窗口内至少上榜 2 天的持续关注仓库列表（最多 15 条）
+ * @param recurringRepos 窗口内至少上榜 2 份有效更新日的持续关注仓库列表（最多 15 条）
+ * @param effectiveDays 窗口内实际纳入的独立有效更新份数（1～7）
+ * @param naturalSpanDays 实际窗口闭区间 [windowStart, windowEnd] 横跨的自然日数（1～10）
+ * @param effectiveDates 窗口内实际纳入的独立有效更新日期列表（降序，最多 7 项）
+ * @param duplicateDates 实际窗口闭区间内被严格同榜去重折合的冻榜日期列表（降序）
+ * @param dailyPulse 实际窗口闭区间内每日样本脉搏节点（按日期升序，供前端脉搏条与轨迹点阵直接对齐）
  */
 public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalDate windowStart, LocalDate windowEnd,
                                  int windowDays, int coveredDays, List<LocalDate> coveredDates,
                                  List<LocalDate> missingDates, String sampleStatus,
                                  AnchorSummary anchorSummary, WindowSummary windowSummary,
-                                 List<CategoryStat> categories, List<RecurringRepo> recurringRepos) {
+                                 List<CategoryStat> categories, List<RecurringRepo> recurringRepos,
+                                 int effectiveDays, int naturalSpanDays,
+                                 List<LocalDate> effectiveDates, List<LocalDate> duplicateDates,
+                                 List<DailyPulse> dailyPulse) {
     /** 冻结所有集合字段，防止返回后被外部修改导致统计视图不一致。 */
     public TrendWindowStatsVO {
         coveredDates = List.copyOf(coveredDates);
         missingDates = List.copyOf(missingDates);
         categories = List.copyOf(categories);
         recurringRepos = List.copyOf(recurringRepos);
+        effectiveDates = effectiveDates == null ? coveredDates : List.copyOf(effectiveDates);
+        duplicateDates = duplicateDates == null ? List.of() : List.copyOf(duplicateDates);
+        dailyPulse = dailyPulse == null ? List.of() : List.copyOf(dailyPulse);
     }
+
+    /** 保留既有 13 参构造兼容历史测试与序列化夹具。 */
+    public TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalDate windowStart, LocalDate windowEnd,
+                              int windowDays, int coveredDays, List<LocalDate> coveredDates,
+                              List<LocalDate> missingDates, String sampleStatus,
+                              AnchorSummary anchorSummary, WindowSummary windowSummary,
+                              List<CategoryStat> categories, List<RecurringRepo> recurringRepos) {
+        this(periodType, anchorDate, windowStart, windowEnd, windowDays, coveredDays, coveredDates,
+                missingDates, sampleStatus, anchorSummary, windowSummary, categories, recurringRepos,
+                coveredDays,
+                windowStart != null && windowEnd != null ? (int) (windowEnd.toEpochDay() - windowStart.toEpochDay() + 1) : windowDays,
+                coveredDates, List.of(), List.of());
+    }
+
+    /**
+     * 窗口内单个自然日的样本脉搏节点，按时间轴升序呈现每日更新、同榜或缺采状态。
+     * @param date 自然日（北京时间）
+     * @param status 日状态：UPDATED（有效更新日）、UNCHANGED（与更早更新日严格同榜）、MISSING（当日缺采）
+     * @param duplicateOfDate 仅 UNCHANGED 时非空，指向所属的首发有效更新日
+     * @param itemCount 当日已发布榜单条目数；MISSING 时为 0
+     * @param newFaceCount 当日相对窗内前一有效更新日的新面孔仓库数；无窗内前序有效日或非 UPDATED 时为 null
+     */
+    public record DailyPulse(
+            LocalDate date,
+            String status,
+            @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate duplicateOfDate,
+            int itemCount,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Integer newFaceCount) { }
 
     /**
      * 锚点当日榜单分母摘要，便于核对当日分类占比分母与缺文来源。

@@ -121,7 +121,7 @@ public class TrendBriefingService {
         var snapshot = reports.windowSnapshot(periodKey);
         var input = TrendBriefingInputBuilder.build(snapshot.anchorDate(), snapshot.reports());
         TrendBriefingRecord saved = readBriefing(snapshot.anchorDate());
-        TrendBriefingVO view = toView(input, saved);
+        TrendBriefingVO view = resolveReadView(input, saved);
         if (epoch == currentCacheEpoch()) {
             boolean ready = "READY".equals(view.status());
             Duration ttl = ready
@@ -177,8 +177,14 @@ public class TrendBriefingService {
         if (isFreshReusable(existing, input)) {
             var content = safeCached(existing.payload());
             if (content != null) {
-                return new TrendBriefingGenerateVO("REUSED", false, readyView(input, existing, content, false));
+                return new TrendBriefingGenerateVO("REUSED", false, readyView(input, existing, content, false, null));
             }
+        }
+        // 当期为冻榜日且有效样本集合与首发更新日完全一致时，直接无缝沿用上期有效简报并零费用跳过生成。
+        InheritedBriefing inherited = findReusableInherited(input);
+        if (inherited != null) {
+            return new TrendBriefingGenerateVO("REUSED_UNCHANGED", false,
+                    readyView(input, inherited.record(), inherited.content(), false, inherited.fromDate()));
         }
         if (!ai.ready()) {
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "星潮 AI 解读未启用或配置未就绪");
@@ -315,19 +321,58 @@ public class TrendBriefingService {
         boolean stale = !input.sourceFingerprint().equals(saved.sourceFingerprint())
                 || !ai.model().equals(saved.model())
                 || !TrendBriefingCodec.RULE.equals(saved.ruleVersion());
-        return readyView(input, saved, content, stale);
+        return readyView(input, saved, content, stale, null);
     }
+
+    /** 读者只读查询：优先使用当期新鲜简报；若当期冻榜且有效样本集合未变，则无缝沿用首发更新日简报。 */
+    private TrendBriefingVO resolveReadView(TrendBriefingInputBuilder.BriefingInput input, TrendBriefingRecord saved) {
+        if (isFreshReusable(saved, input)) {
+            TrendBriefingContentVO content = safeCached(saved.payload());
+            if (content != null) {
+                return readyView(input, saved, content, false, null);
+            }
+        }
+        InheritedBriefing inherited = findReusableInherited(input);
+        if (inherited != null) {
+            return readyView(input, inherited.record(), inherited.content(), false, inherited.fromDate());
+        }
+        return toView(input, saved);
+    }
+
+    /** 仅当锚点日属于严格同榜日、且首发更新日已落库内容指纹/模型/规则完全一致的有效简报时允许跨日沿用。 */
+    private InheritedBriefing findReusableInherited(TrendBriefingInputBuilder.BriefingInput input) {
+        LocalDate dupOf = input.anchorDuplicateOfDate();
+        if (dupOf == null || dupOf.equals(input.stats().anchorDate())) {
+            return null;
+        }
+        TrendBriefingRecord inherited = readBriefing(dupOf);
+        if (!isFreshReusable(inherited, input)) {
+            return null;
+        }
+        TrendBriefingContentVO content = safeCached(inherited.payload());
+        if (content == null) {
+            return null;
+        }
+        return new InheritedBriefing(dupOf, inherited, content);
+    }
+
+    private record InheritedBriefing(LocalDate fromDate, TrendBriefingRecord record, TrendBriefingContentVO content) { }
 
     private TrendBriefingVO absentView(TrendBriefingInputBuilder.BriefingInput input) {
         var stats = input.stats();
         return new TrendBriefingVO("ABSENT", stats.anchorDate(), stats.windowStart(), stats.windowEnd(),
                 stats.coveredDays(), stats.sampleStatus(), stats.coveredDays(),
                 stats.windowSummary().radar3ReadyCount(), input.eligible(), input.ineligibleReason(),
-                false, null, null, null, null, null, List.of(), List.of());
+                false, null, null, null, null, null, List.of(), List.of(), null);
     }
 
     private TrendBriefingVO readyView(TrendBriefingInputBuilder.BriefingInput input, TrendBriefingRecord saved,
                                       TrendBriefingContentVO content, boolean stale) {
+        return readyView(input, saved, content, stale, null);
+    }
+
+    private TrendBriefingVO readyView(TrendBriefingInputBuilder.BriefingInput input, TrendBriefingRecord saved,
+                                      TrendBriefingContentVO content, boolean stale, LocalDate inheritedFromDate) {
         var stats = input.stats();
         var candidatesByLower = input.candidatesByLowerName();
         List<TrendBriefingVO.ThemeView> themes = content.themes().stream().map(theme -> {
@@ -345,13 +390,17 @@ public class TrendBriefingService {
         Instant generatedAt = saved.generatedAt() == null ? null : saved.generatedAt().toInstant(ZoneOffset.UTC);
         int coveredDays = saved.coveredDays() == null ? stats.coveredDays() : saved.coveredDays();
         String sampleStatus = saved.sampleStatus() == null ? stats.sampleStatus() : saved.sampleStatus();
-        LocalDate windowStart = saved.windowStart() == null ? stats.windowStart() : saved.windowStart();
-        LocalDate windowEnd = saved.windowEnd() == null ? stats.windowEnd() : saved.windowEnd();
+        LocalDate windowStart = inheritedFromDate != null
+                ? stats.windowStart()
+                : (saved.windowStart() == null ? stats.windowStart() : saved.windowStart());
+        LocalDate windowEnd = inheritedFromDate != null
+                ? stats.windowEnd()
+                : (saved.windowEnd() == null ? stats.windowEnd() : saved.windowEnd());
 
         return new TrendBriefingVO("READY", stats.anchorDate(), windowStart, windowEnd,
                 coveredDays, sampleStatus, stats.coveredDays(), stats.windowSummary().radar3ReadyCount(),
                 input.eligible(), input.ineligibleReason(), stale, generatedAt, saved.model(), saved.ruleVersion(),
-                content.headline(), content.overview(), themes, content.watchouts());
+                content.headline(), content.overview(), themes, content.watchouts(), inheritedFromDate);
     }
 
     private TrendBriefingContentVO safeCached(String payload) {

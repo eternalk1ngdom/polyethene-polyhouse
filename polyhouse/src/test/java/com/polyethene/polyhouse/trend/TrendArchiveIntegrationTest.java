@@ -148,20 +148,34 @@ class TrendArchiveIntegrationTest {
         assertThat(emptyMonth.latestDate()).isEqualTo(LocalDate.of(2026, 11, 16));
     }
 
-    @Test void windowStatsUsesOnlyCurrentPublishedVersionPerDayAndExposesGaps() {
-        // 11-16 同日重发两次，11-14 发布一次，11-15 缺采；7 日统计只能按最新指针计 2 天且不重复计数。
-        archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-16T01:00:00Z"));
-        archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-16T03:00:00Z"));
+    @Test void windowStatsUsesOnlyCurrentPublishedVersionPerDayAndExposesGapsAndFreezeDedup() {
+        // 11-16 同日重发两次（涨星刷新为有效更新），11-14 发布较早基础榜，11-15 缺采；统计只能按最新指针计 2 份有效更新且暴露 11-15 缺采。
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-11-16T01:00:00Z", 50));
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-11-16T03:00:00Z", 80));
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-14T02:00:00Z"));
         var stats = reports.window(new TrendWindowQueryDTO(null, null));
         assertThat(stats.anchorDate()).isEqualTo(LocalDate.of(2026, 11, 16));
         assertThat(stats.coveredDays()).isEqualTo(2);
+        assertThat(stats.effectiveDays()).isEqualTo(2);
         assertThat(stats.coveredDates()).containsExactly(LocalDate.of(2026, 11, 16), LocalDate.of(2026, 11, 14));
         assertThat(stats.missingDates()).contains(LocalDate.of(2026, 11, 15));
         assertThat(stats.windowSummary().totalAppearances()).isEqualTo(4);
         assertThat(stats.recurringRepos()).hasSize(2);
         assertThat(stats.recurringRepos().getFirst().appearanceDays()).isEqualTo(2);
         assertThat(stats.recurringRepos().getFirst().consecutiveDays()).isEqualTo(1);
+
+        // 11-17 发布与 11-16 严格同榜（同排名、同成员、同涨星）的冻榜快照：有效更新仍为 2 份，11-17 归入 duplicateDates 且单日日报标 UNCHANGED。
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-11-17T02:00:00Z", 80));
+        var frozenWindow = reports.window(new TrendWindowQueryDTO(null, null));
+        assertThat(frozenWindow.anchorDate()).isEqualTo(LocalDate.of(2026, 11, 17));
+        assertThat(frozenWindow.effectiveDays()).isEqualTo(2);
+        assertThat(frozenWindow.duplicateDates()).containsExactly(LocalDate.of(2026, 11, 17));
+        assertThat(frozenWindow.naturalSpanDays()).isEqualTo(4);
+
+        var frozenDaily = reports.report(new TrendReportQueryDTO("DAILY", "2026-11-17"));
+        assertThat(frozenDaily.boardStatus()).isEqualTo("UNCHANGED");
+        assertThat(frozenDaily.duplicateOfDate()).isEqualTo(LocalDate.of(2026, 11, 16));
+        assertThat(frozenDaily.presenceSummary()).isNull();
     }
 
     @Test void publicationFailureRollsBackBothCandidateAndDayPointer() {

@@ -200,6 +200,57 @@ class TrendBriefingServiceTest {
         verify(ledger).unknown(anyString(), eq(true));
     }
 
+    @Test void freezeDayWithIdenticalEffectiveWindowInheritsBriefingAcrossQueryScheduledAndManualWithZeroCost() {
+        var baseSnapshot = eligibleSnapshot();
+        LocalDate freezeAnchor = ANCHOR.plusDays(1);
+        // 冻榜日（ANCHOR+1）与 ANCHOR 榜单严格一致，且有效更新集合仍为原 3 份（ANCHOR / ANCHOR-1 / ANCHOR-2）。
+        var freezeReport = new TrendReportVO(UUID.randomUUID().toString(), "DAILY", freezeAnchor,
+                NOW.plusSeconds(86400), NOW.plusSeconds(86400), GithubTrendingParser.SOURCE, false,
+                baseSnapshot.reports().getFirst().items());
+        var freezeSnapshot = new TrendReportService.WindowSnapshot(freezeAnchor, List.of(
+                freezeReport,
+                baseSnapshot.reports().get(0),
+                baseSnapshot.reports().get(1),
+                baseSnapshot.reports().get(2)
+        ));
+        var baseInput = TrendBriefingInputBuilder.build(ANCHOR, baseSnapshot.reports());
+        var freezeInput = TrendBriefingInputBuilder.build(freezeAnchor, freezeSnapshot.reports());
+        assertThat(freezeInput.contentFingerprint()).isEqualTo(baseInput.contentFingerprint());
+
+        when(reports.windowSnapshot(freezeAnchor.toString())).thenReturn(freezeSnapshot);
+        when(reports.windowSnapshot(null)).thenReturn(freezeSnapshot);
+        // 冻榜日自身未落库简报，但首发有效更新日 ANCHOR 存在同内容指纹的新鲜简报。
+        when(ledger.briefing(freezeAnchor)).thenReturn(null);
+        when(ledger.briefing(ANCHOR)).thenReturn(record(baseInput.contentFingerprint(), validBriefingJson()));
+
+        // 1. 读者端只读查询直接返回 READY + inheritedFromDate = ANCHOR，且 stale = false。
+        var readView = service.query(new TrendBriefingQueryDTO(freezeAnchor.toString()));
+        assertThat(readView.status()).isEqualTo("READY");
+        assertThat(readView.stale()).isFalse();
+        assertThat(readView.inheritedFromDate()).isEqualTo(ANCHOR);
+        assertThat(readView.anchorDate()).isEqualTo(freezeAnchor);
+        assertThat(readView.windowEnd()).isEqualTo(freezeAnchor);
+
+        // 2. 自动串联任务零费用返回 REUSED_UNCHANGED，不触发网关也不预留账本。
+        assertThat(service.generateForScheduled(freezeAnchor)).isEqualTo("REUSED_UNCHANGED");
+
+        // 3. 屋主手动点击生成同样零费用返回 REUSED_UNCHANGED，防止重复计费。
+        var manual = service.generate(new TrendBriefingGenerateDTO(freezeAnchor.toString()), "owner-token");
+        assertThat(manual.outcome()).isEqualTo("REUSED_UNCHANGED");
+        assertThat(manual.charged()).isFalse();
+        assertThat(manual.briefing().inheritedFromDate()).isEqualTo(ANCHOR);
+
+        verifyNoInteractions(gateway);
+        verify(ledger, never()).reserve(any(), any(), any(), anyInt(), anyInt(), any());
+
+        // 4. 若上期简报指纹已不匹配（例如 10 日硬刹车导致最老有效日滑出或旧指纹过期），绝不误沿用。
+        service.evictHotCache();
+        when(ledger.briefing(ANCHOR)).thenReturn(record("0".repeat(64), validBriefingJson()));
+        var notInherited = service.query(new TrendBriefingQueryDTO(freezeAnchor.toString()));
+        assertThat(notInherited.status()).isEqualTo("ABSENT");
+        assertThat(notInherited.inheritedFromDate()).isNull();
+    }
+
     private void grantReservation(TrendBriefingInputBuilder.BriefingInput input) {
         when(ledger.reserve(anyString(), eq(ANCHOR), eq(input.sourceFingerprint()), anyInt(), anyInt(), isNull()))
                 .thenAnswer(inv -> new TrendBriefingLedger.Decision("GRANTED",

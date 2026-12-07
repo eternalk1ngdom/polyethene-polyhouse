@@ -1,5 +1,7 @@
 package com.polyethene.polyhouse.model.vo;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -10,11 +12,11 @@ import java.util.List;
  * @param anchorDate 观察窗口锚点日期（北京时间）
  * @param windowStart 覆盖窗口起始自然日
  * @param windowEnd 覆盖窗口结束自然日（等于 anchorDate）
- * @param coveredDays 简报生成时覆盖的日报天数（ABSENT 时为当前窗口覆盖天数）
- * @param sampleStatus 简报样本档位：LIMITED（3～4 天）、SUFFICIENT（>=5 天）或 ABSENT 时的 INSUFFICIENT
- * @param currentCoveredDays 当前 7 日窗口实际已发布日报天数，供发布台核对门槛
- * @param radar3ReadyCount 当前 7 日窗口含 radar-3/radar-4 风向观察的独立仓库数，供发布台核对门槛
- * @param eligible 当前窗口是否同时满足 >=3 天且 >=5 个含风向观察仓库的硬门槛
+ * @param coveredDays 简报生成时纳入的独立有效更新份数（ABSENT 时为当前窗口有效更新份数）
+ * @param sampleStatus 简报样本档位：LIMITED（3～4 份）、SUFFICIENT（>=5 份）或 ABSENT 时的 INSUFFICIENT
+ * @param currentCoveredDays 当前窗口实际纳入的独立有效更新份数，供发布台核对门槛
+ * @param radar3ReadyCount 当前窗口含 radar-3/radar-4 风向观察的独立仓库数，供发布台核对门槛
+ * @param eligible 当前窗口是否同时满足 >=3 份有效更新且 >=5 个含风向观察仓库的硬门槛
  * @param ineligibleReason 未达硬门槛时的固定诊断码，达标时为 null
  * @param stale 若为 READY 且当期日报快照指纹或模型规则已变化则为 true，前端柔和提示“基于较早日报快照生成”
  * @param generatedAt 有效简报生成时间（UTC），ABSENT 时为 null
@@ -24,16 +26,29 @@ import java.util.List;
  * @param overview 客观导语，ABSENT 时为 null
  * @param themes 2～3 条跨项目风口主题（含可点击的证据仓库跳转元数据），ABSENT 时为空列表
  * @param watchouts 1～2 条冷静边界提醒，ABSENT 时为空列表
+ * @param inheritedFromDate 仅当期冻榜且有效样本集合与上一有效日一致而无缝沿用时非空，指向被沿用简报的锚点日期
  */
 public record TrendBriefingVO(String status, LocalDate anchorDate, LocalDate windowStart, LocalDate windowEnd,
                               int coveredDays, String sampleStatus, int currentCoveredDays, int radar3ReadyCount,
                               boolean eligible, String ineligibleReason, boolean stale, Instant generatedAt,
                               String model, String ruleVersion, String headline, String overview,
-                              List<ThemeView> themes, List<String> watchouts) {
+                              List<ThemeView> themes, List<String> watchouts,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate inheritedFromDate) {
     /** 冻结集合字段，防止序列化前在内存中被修改。 */
     public TrendBriefingVO {
         themes = List.copyOf(themes);
         watchouts = List.copyOf(watchouts);
+    }
+
+    /** 保留既有 18 参构造兼容历史测试与自有简报视图构建。 */
+    public TrendBriefingVO(String status, LocalDate anchorDate, LocalDate windowStart, LocalDate windowEnd,
+                           int coveredDays, String sampleStatus, int currentCoveredDays, int radar3ReadyCount,
+                           boolean eligible, String ineligibleReason, boolean stale, Instant generatedAt,
+                           String model, String ruleVersion, String headline, String overview,
+                           List<ThemeView> themes, List<String> watchouts) {
+        this(status, anchorDate, windowStart, windowEnd, coveredDays, sampleStatus, currentCoveredDays,
+                radar3ReadyCount, eligible, ineligibleReason, stale, generatedAt, model, ruleVersion,
+                headline, overview, themes, watchouts, null);
     }
 
     /**

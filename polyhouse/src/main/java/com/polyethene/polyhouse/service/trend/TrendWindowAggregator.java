@@ -12,57 +12,46 @@ import java.util.*;
 
 /**
  * 7 日榜内风向确定性聚合器：无状态纯计算，不访问数据库、缓存或网络，所有指标均可逐项手算复核。
+ * 采用「收齐 7 份独立有效更新、最长回溯 10 个自然日硬刹车」有界弹性窗，自动剔除严格同榜冻榜日，防止样本虚增。
  */
 public final class TrendWindowAggregator {
-    /** 固定观察 7 个连续自然日（含锚点日），不回溯猜造未采集日期。 */
+    /** 目标有效更新份数（正常无冻榜无缺采时精准对应 7 个连续自然日）。 */
     public static final int WINDOW_DAYS = 7;
-    /** 单类去重仓库上限：7 日窗口单类通常仅十余条，返回最多 50 条供前端默认看前 3 并按需展开全部。 */
+    /** 有界弹性窗最长回溯自然日数硬刹车（含锚点日，即 [anchorDate - 9, anchorDate]），超限即停保时效。 */
+    public static final int MAX_LOOKBACK_DAYS = 10;
+    /** 单类去重仓库上限：窗口单类通常仅十余条，返回最多 50 条供前端默认看前 3 并按需展开全部。 */
     private static final int MAX_SAMPLE_REPOS = 50;
     private static final int MAX_RECURRING_REPOS = 15;
 
     private TrendWindowAggregator() { }
 
     /**
-     * 基于窗口内已发布的日报快照生成 7 日榜内风向统计。
+     * 基于有界弹性窗内的已发布日报快照生成确定性风向统计。
      * @param anchorDate 观察窗口锚点日期（北京时间）
-     * @param reports 窗口内已发布日报列表（调用方应已校验完整性）
-     * @return 冻结的 7 日确定性统计结果
+     * @param reports 最长 10 个自然日内已发布日报候选列表（调用方应已校验完整性）
+     * @return 冻结的确定性风向统计结果
      */
     public static TrendWindowStatsVO aggregate(LocalDate anchorDate, List<TrendReportVO> reports) {
-        Objects.requireNonNull(anchorDate, "anchorDate");
-        Objects.requireNonNull(reports, "reports");
-        LocalDate windowStart = anchorDate.minusDays(WINDOW_DAYS - 1);
+        return aggregate(selectWindow(anchorDate, reports));
+    }
 
-        // 防御性按日期去重（若同日有多条记录，仅保留采集时间最新的一份）并限定在 7 日闭区间内。
-        Map<LocalDate, TrendReportVO> byDate = TrendWindowIdentity.latestByDateInWindow(anchorDate, windowStart, reports);
-        var anchorReport = byDate.get(anchorDate);
-        if (anchorReport == null) {
-            throw new IllegalArgumentException("锚点日期缺少已发布日报: " + anchorDate);
-        }
+    /**
+     * 按已切分并去重的弹性窗口快照执行聚合，供 2B 简报输入构造复用同一切片结果，避免重复扫描。
+     */
+    static TrendWindowStatsVO aggregate(WindowSelection selection) {
+        LocalDate anchorDate = selection.anchorDate();
+        List<TrendReportVO> effectiveReports = selection.effectiveReports();
+        TrendReportVO latestEffectiveReport = effectiveReports.getFirst();
+        LocalDate latestEffectiveDate = latestEffectiveReport.periodKey();
+        Map<String, Set<String>> idsByName = selection.idsByName();
+        Set<LocalDate> duplicateDateSet = new HashSet<>(selection.duplicateDates());
 
-        List<LocalDate> coveredDates = new ArrayList<>();
-        List<LocalDate> missingDates = new ArrayList<>();
-        List<TrendReportVO> orderedReports = new ArrayList<>();
-        for (int offset = 0; offset < WINDOW_DAYS; offset++) {
-            LocalDate day = anchorDate.minusDays(offset);
-            var report = byDate.get(day);
-            if (report != null) {
-                coveredDates.add(day);
-                orderedReports.add(report);
-            } else {
-                missingDates.add(day);
-            }
-        }
-
-        // 与 2B 共用「仓库名 -> 稳定仓库 ID」索引规则，仅在无歧义指向唯一 ID 时合并缺元数据的退化条目。
-        Map<String, Set<String>> idsByName = TrendWindowIdentity.indexRepositoryIds(orderedReports);
-
-        // 1. 锚点当日分母与分类计数
+        // 1. 最新有效日榜（若锚点日为冻榜日，则等价于其同榜首发日）分母与分类计数
         int anchorClassified = 0;
         int anchorDocList = 0;
         int anchorMissingInsight = 0;
         Map<String, Integer> anchorCategoryCounts = new HashMap<>();
-        for (var item : anchorReport.items()) {
+        for (var item : latestEffectiveReport.items()) {
             String category = TrendWindowIdentity.validCategory(item);
             if (category != null) {
                 anchorClassified++;
@@ -74,30 +63,30 @@ public final class TrendWindowAggregator {
             }
         }
         var anchorSummary = new TrendWindowStatsVO.AnchorSummary(
-                anchorReport.items().size(), anchorClassified, anchorDocList + anchorMissingInsight,
+                latestEffectiveReport.items().size(), anchorClassified, anchorDocList + anchorMissingInsight,
                 anchorDocList, anchorMissingInsight);
 
-        // 2. 7 日去重仓库池聚合（按日期降序遍历，首次出现即窗口内最新快照）
+        // 2. 有效更新去重仓库池聚合（按有效更新日降序遍历，首次出现即窗口内最新有效快照）
         Map<String, RepoAccumulator> repos = new LinkedHashMap<>();
         int totalAppearances = 0;
-        for (var report : orderedReports) {
+        for (var report : effectiveReports) {
             LocalDate day = report.periodKey();
             for (var item : report.items()) {
                 totalAppearances++;
                 String resolvedId = TrendWindowIdentity.resolveStableId(item, idsByName);
                 String key = TrendWindowIdentity.repoKey(item, resolvedId);
                 var acc = repos.computeIfAbsent(key, k -> new RepoAccumulator(resolvedId, item));
-                acc.record(day, anchorDate, item);
+                acc.record(day, latestEffectiveDate, item);
             }
         }
 
-        // 3. 锚点日之前的前序日期去重分类基准，用于计算 shareDelta（避免拿包含锚点日自身的数据自比）
+        // 3. 除去最新有效日榜之外的前序有效日去重分类基准，用于计算 shareDelta（避免与自身比对）
         Map<String, Integer> previousCategoryCounts = new HashMap<>();
         int previousClassifiedCount = 0;
-        if (orderedReports.size() >= 2) {
+        if (effectiveReports.size() >= 2) {
             Map<String, String> previousRepoCategory = new LinkedHashMap<>();
-            for (int i = 1; i < orderedReports.size(); i++) {
-                for (var item : orderedReports.get(i).items()) {
+            for (int i = 1; i < effectiveReports.size(); i++) {
+                for (var item : effectiveReports.get(i).items()) {
                     String resolvedId = TrendWindowIdentity.resolveStableId(item, idsByName);
                     String key = TrendWindowIdentity.repoKey(item, resolvedId);
                     String category = TrendWindowIdentity.validCategory(item);
@@ -112,7 +101,7 @@ public final class TrendWindowAggregator {
             }
         }
 
-        // 4. 汇总 7 日去重分母与分类桶
+        // 4. 汇总去重分母与分类桶
         int classifiedRepos = 0;
         int docListRepos = 0;
         int missingInsightRepos = 0;
@@ -156,7 +145,7 @@ public final class TrendWindowAggregator {
             int windowUnique = members.size();
             int windowApps = members.stream().mapToInt(RepoAccumulator::appearanceDays).sum();
             Double windowShare = share(windowUnique, classifiedRepos);
-            Double shareDelta = (orderedReports.size() >= 2 && anchorClassified > 0 && previousClassifiedCount > 0)
+            Double shareDelta = (effectiveReports.size() >= 2 && anchorClassified > 0 && previousClassifiedCount > 0)
                     ? delta(anchorCount, anchorClassified, previousCategoryCounts.getOrDefault(category, 0), previousClassifiedCount)
                     : null;
 
@@ -192,10 +181,10 @@ public final class TrendWindowAggregator {
                 .thenComparing(Comparator.comparingInt(TrendWindowStatsVO.CategoryStat::windowAppearances).reversed())
                 .thenComparing(TrendWindowStatsVO.CategoryStat::category));
 
-        // 6. 生成多日上榜仓库列表（>= 2 天）
+        // 6. 生成多日上榜仓库列表（>= 2 份有效更新日）
         List<TrendWindowStatsVO.RecurringRepo> recurring = repos.values().stream()
                 .filter(repo -> repo.appearanceDays() >= 2)
-                .map(repo -> repo.toRecurring(anchorDate))
+                .map(repo -> repo.toRecurring(latestEffectiveDate, duplicateDateSet))
                 .sorted(Comparator.comparingInt(TrendWindowStatsVO.RecurringRepo::appearanceDays).reversed()
                         .thenComparing(Comparator.comparingInt(TrendWindowStatsVO.RecurringRepo::consecutiveDays).reversed())
                         .thenComparing(Comparator.comparingInt(TrendWindowStatsVO.RecurringRepo::anchorStreakDays).reversed())
@@ -204,10 +193,118 @@ public final class TrendWindowAggregator {
                 .limit(MAX_RECURRING_REPOS)
                 .toList();
 
-        int coveredDays = coveredDates.size();
-        String sampleStatus = coveredDays < 3 ? "INSUFFICIENT" : coveredDays < 5 ? "LIMITED" : "SUFFICIENT";
-        return new TrendWindowStatsVO("DAILY", anchorDate, windowStart, anchorDate, WINDOW_DAYS, coveredDays,
-                coveredDates, missingDates, sampleStatus, anchorSummary, windowSummary, categories, recurring);
+        int effectiveDays = selection.effectiveDates().size();
+        String sampleStatus = effectiveDays < 3 ? "INSUFFICIENT" : effectiveDays < 5 ? "LIMITED" : "SUFFICIENT";
+        return new TrendWindowStatsVO(
+                "DAILY", anchorDate, selection.windowStart(), anchorDate, WINDOW_DAYS,
+                effectiveDays, selection.effectiveDates(), selection.missingDates(), sampleStatus,
+                anchorSummary, windowSummary, categories, recurring,
+                effectiveDays, selection.naturalSpanDays(),
+                selection.effectiveDates(), selection.duplicateDates(), selection.dailyPulse());
+    }
+
+    /**
+     * 执行「收齐 7 份独立有效更新 · 最长回溯 10 个自然日硬刹车」有界弹性窗选择与去重，供 2A 统计与 2B 简报共用。
+     */
+    static WindowSelection selectWindow(LocalDate anchorDate, List<TrendReportVO> reports) {
+        Objects.requireNonNull(anchorDate, "anchorDate");
+        Objects.requireNonNull(reports, "reports");
+        LocalDate maxStart = anchorDate.minusDays(MAX_LOOKBACK_DAYS - 1);
+
+        // 先在最长 10 个自然日闭区间内按日期保留最新采集快照，绝不越过 10 日硬刹车纳入更早历史。
+        Map<LocalDate, TrendReportVO> byDate = TrendWindowIdentity.latestByDateInWindow(anchorDate, maxStart, reports);
+        if (!byDate.containsKey(anchorDate)) {
+            throw new IllegalArgumentException("锚点日期缺少已发布日报: " + anchorDate);
+        }
+
+        List<TrendReportVO> ascAvailable = new ArrayList<>();
+        for (int offset = MAX_LOOKBACK_DAYS - 1; offset >= 0; offset--) {
+            TrendReportVO report = byDate.get(anchorDate.minusDays(offset));
+            if (report != null) {
+                ascAvailable.add(report);
+            }
+        }
+        Map<String, Set<String>> scanIdsByName = TrendWindowIdentity.indexRepositoryIds(ascAvailable);
+        var analysis = TrendSnapshotDiffer.resolveSequence(ascAvailable, scanIdsByName);
+
+        // 从锚点日向过去倒序收集独立有效更新，收满 7 份或触达 10 日硬刹车即停止。
+        // 若锚点日为冻榜日，其首发有效更新日必然在 [maxStart, anchorDate] 之内并归并计为第 1 份有效更新。
+        List<TrendReportVO> effectiveReports = new ArrayList<>();
+        for (int offset = 0; offset < MAX_LOOKBACK_DAYS && effectiveReports.size() < WINDOW_DAYS; offset++) {
+            LocalDate day = anchorDate.minusDays(offset);
+            var cls = analysis.of(day);
+            if (cls != null && !cls.isUnchanged()) {
+                effectiveReports.add(cls.report());
+            }
+        }
+        if (effectiveReports.isEmpty()) {
+            throw new IllegalStateException("弹性窗口未能解析出任何有效更新日: " + anchorDate);
+        }
+
+        LocalDate windowStart = effectiveReports.getLast().periodKey();
+        int naturalSpanDays = (int) (anchorDate.toEpochDay() - windowStart.toEpochDay()) + 1;
+        Map<String, Set<String>> windowIdsByName = TrendWindowIdentity.indexRepositoryIds(effectiveReports);
+
+        // 升序构建实际窗口 [windowStart, anchorDate] 内的样本脉搏节点，同时收集降序有效日、同榜日与缺采日。
+        List<TrendWindowStatsVO.DailyPulse> dailyPulse = new ArrayList<>(naturalSpanDays);
+        List<LocalDate> effectiveDatesDesc = new ArrayList<>(effectiveReports.size());
+        List<LocalDate> duplicateDatesAsc = new ArrayList<>();
+        List<LocalDate> missingDatesAsc = new ArrayList<>();
+
+        Set<String> prevEffectiveKeys = null;
+        for (LocalDate day = windowStart; !day.isAfter(anchorDate); day = day.plusDays(1)) {
+            var cls = analysis.of(day);
+            if (cls == null) {
+                missingDatesAsc.add(day);
+                dailyPulse.add(new TrendWindowStatsVO.DailyPulse(day, "MISSING", null, 0, null));
+            } else if (cls.isUnchanged()) {
+                duplicateDatesAsc.add(day);
+                dailyPulse.add(new TrendWindowStatsVO.DailyPulse(
+                        day, TrendSnapshotDiffer.STATUS_UNCHANGED, cls.duplicateOfDate(),
+                        cls.report().items().size(), null));
+            } else {
+                Set<String> currentKeys = repoKeySet(cls.report(), windowIdsByName);
+                Integer newFaceCount = null;
+                if (prevEffectiveKeys != null) {
+                    int freshCount = 0;
+                    for (String key : currentKeys) {
+                        if (!prevEffectiveKeys.contains(key)) {
+                            freshCount++;
+                        }
+                    }
+                    newFaceCount = freshCount;
+                }
+                prevEffectiveKeys = currentKeys;
+                dailyPulse.add(new TrendWindowStatsVO.DailyPulse(
+                        day, TrendSnapshotDiffer.STATUS_UPDATED, null,
+                        cls.report().items().size(), newFaceCount));
+            }
+        }
+        for (var report : effectiveReports) {
+            effectiveDatesDesc.add(report.periodKey());
+        }
+        List<LocalDate> duplicateDatesDesc = new ArrayList<>(duplicateDatesAsc);
+        Collections.reverse(duplicateDatesDesc);
+        List<LocalDate> missingDatesDesc = new ArrayList<>(missingDatesAsc);
+        Collections.reverse(missingDatesDesc);
+
+        var anchorCls = analysis.of(anchorDate);
+        LocalDate anchorDuplicateOfDate = anchorCls != null && anchorCls.isUnchanged()
+                ? anchorCls.duplicateOfDate() : null;
+
+        return new WindowSelection(
+                anchorDate, windowStart, naturalSpanDays, anchorDuplicateOfDate,
+                effectiveReports, effectiveDatesDesc, duplicateDatesDesc, missingDatesDesc,
+                dailyPulse, windowIdsByName);
+    }
+
+    private static Set<String> repoKeySet(TrendReportVO report, Map<String, Set<String>> idsByName) {
+        Set<String> keys = new HashSet<>(report.items().size() * 2);
+        for (var item : report.items()) {
+            String resolvedId = TrendWindowIdentity.resolveStableId(item, idsByName);
+            keys.add(TrendWindowIdentity.repoKey(item, resolvedId));
+        }
+        return keys;
     }
 
     private static Instant earlier(Instant current, Instant candidate) {
@@ -240,13 +337,18 @@ public final class TrendWindowAggregator {
         return (sorted.get(mid - 1) + sorted.get(mid)) / 2.0;
     }
 
-    /** 计算降序不重复日期序列中的最长连续自然日跨度，缺采日自然断开连榜。 */
+    /** 计算降序不重复日期序列中的最长连续自然日跨度（无冻榜兼容入口）。 */
     static int longestConsecutiveDays(List<LocalDate> descDates) {
+        return longestConsecutiveDays(descDates, Set.of());
+    }
+
+    /** 计算降序有效更新日期序列中的最长连续期数：中间若仅隔冻榜同榜日仍视为连续，遇缺采日自然断开。 */
+    static int longestConsecutiveDays(List<LocalDate> descDates, Set<LocalDate> duplicateDateSet) {
         if (descDates.isEmpty()) return 0;
         int best = 1;
         int current = 1;
         for (int i = 1; i < descDates.size(); i++) {
-            if (descDates.get(i).plusDays(1).equals(descDates.get(i - 1))) {
+            if (isAdjacentEffective(descDates.get(i), descDates.get(i - 1), duplicateDateSet)) {
                 current++;
                 if (current > best) best = current;
             } else {
@@ -256,19 +358,58 @@ public final class TrendWindowAggregator {
         return best;
     }
 
-    /** 计算截至锚点日的连续自然日上榜天数；若锚点日未上榜则为 0。 */
+    /** 计算截至目标日的连续自然日上榜天数（无冻榜兼容入口）。 */
     static int anchorStreakDays(List<LocalDate> descDates, LocalDate anchorDate) {
-        int streak = 0;
-        LocalDate expected = anchorDate;
-        for (var day : descDates) {
-            if (day.equals(expected)) {
+        return anchorStreakDays(descDates, anchorDate, Set.of());
+    }
+
+    /** 计算截至最新有效更新日的连续上榜有效期数：中间跳过冻榜同榜日而不虚增天数，遇缺采或未上榜即停。 */
+    static int anchorStreakDays(List<LocalDate> descDates, LocalDate latestEffectiveDate,
+                                Set<LocalDate> duplicateDateSet) {
+        if (descDates.isEmpty() || !descDates.getFirst().equals(latestEffectiveDate)) {
+            return 0;
+        }
+        int streak = 1;
+        for (int i = 1; i < descDates.size(); i++) {
+            if (isAdjacentEffective(descDates.get(i), descDates.get(i - 1), duplicateDateSet)) {
                 streak++;
-                expected = expected.minusDays(1);
-            } else if (day.isBefore(expected)) {
+            } else {
                 break;
             }
         }
         return streak;
+    }
+
+    /** 判断两个有效更新日之间是否仅间隔冻榜同榜日（无缺采日），从而不因冻榜误断连榜也不虚增天数。 */
+    private static boolean isAdjacentEffective(LocalDate earlier, LocalDate later, Set<LocalDate> duplicateDateSet) {
+        LocalDate cursor = later.minusDays(1);
+        while (duplicateDateSet.contains(cursor)) {
+            cursor = cursor.minusDays(1);
+        }
+        return cursor.equals(earlier);
+    }
+
+    /**
+     * 冻结的弹性窗口选择结果，供 2A 确定性统计与 2B 简报输入组装共用同一套去重切片。
+     */
+    record WindowSelection(
+            LocalDate anchorDate,
+            LocalDate windowStart,
+            int naturalSpanDays,
+            LocalDate anchorDuplicateOfDate,
+            List<TrendReportVO> effectiveReports,
+            List<LocalDate> effectiveDates,
+            List<LocalDate> duplicateDates,
+            List<LocalDate> missingDates,
+            List<TrendWindowStatsVO.DailyPulse> dailyPulse,
+            Map<String, Set<String>> idsByName) {
+        WindowSelection {
+            effectiveReports = List.copyOf(effectiveReports);
+            effectiveDates = List.copyOf(effectiveDates);
+            duplicateDates = List.copyOf(duplicateDates);
+            missingDates = List.copyOf(missingDates);
+            dailyPulse = List.copyOf(dailyPulse);
+        }
     }
 
     private static final class RepoAccumulator {
@@ -300,11 +441,11 @@ public final class TrendWindowAggregator {
             this.latestInsightStatus = latestSnapshot.insightStatus();
         }
 
-        private void record(LocalDate day, LocalDate anchorDate, TrendProjectVO item) {
+        private void record(LocalDate day, LocalDate latestEffectiveDate, TrendProjectVO item) {
             if (appearedDates.isEmpty() || !appearedDates.getLast().equals(day)) {
                 appearedDates.add(day);
             }
-            if (day.equals(anchorDate)) inAnchorDay = true;
+            if (day.equals(latestEffectiveDate)) inAnchorDay = true;
             if (item.rankNum() < bestRank) bestRank = item.rankNum();
             if (item.starsAdded() != null && item.starsAdded() >= 0) {
                 starsHistory.add(item.starsAdded());
@@ -330,10 +471,12 @@ public final class TrendWindowAggregator {
                     inAnchorDay, appearanceDays(), latestRank, latestStarsAdded);
         }
 
-        private TrendWindowStatsVO.RecurringRepo toRecurring(LocalDate anchorDate) {
+        private TrendWindowStatsVO.RecurringRepo toRecurring(LocalDate latestEffectiveDate,
+                                                             Set<LocalDate> duplicateDateSet) {
             return new TrendWindowStatsVO.RecurringRepo(repositoryId, identityVerified(), fullName, repoUrl,
                     inAnchorDay, category, definition, appearanceDays(),
-                    longestConsecutiveDays(appearedDates), anchorStreakDays(appearedDates, anchorDate),
+                    longestConsecutiveDays(appearedDates, duplicateDateSet),
+                    anchorStreakDays(appearedDates, latestEffectiveDate, duplicateDateSet),
                     latestRank, bestRank, latestStarsAdded, median(starsHistory), appearedDates,
                     classifiedStatus != null ? classifiedStatus : latestInsightStatus, classifiedAnalyzedAt);
         }

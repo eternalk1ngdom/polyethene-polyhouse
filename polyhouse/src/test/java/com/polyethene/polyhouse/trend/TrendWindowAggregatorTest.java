@@ -5,13 +5,19 @@ import com.polyethene.polyhouse.model.vo.TrendProjectVO;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.service.trend.GithubTrendingParser;
 import com.polyethene.polyhouse.service.trend.TrendInsightCodec;
+import com.polyethene.polyhouse.service.trend.TrendSnapshotDiffer;
 import com.polyethene.polyhouse.service.trend.TrendWindowAggregator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -64,8 +70,8 @@ class TrendWindowAggregatorTest {
                 project(1, "106", "acme/engine", 500L, "CODE_PROJECT", "ANALYZED", insight("AI_INFRA", fresh, "radar-3", "推理框架下沉"))
         ));
 
-        // 11-16 缺采；11-15 超出 7 日窗口必须被忽略；同日更早采集版本必须被忽略。
-        var outOfWindow = report(LocalDate.of(2026, 11, 15), "2026-11-15T02:10:00Z", List.of(
+        // 11-12 超出 10 日弹性硬刹车必须被忽略；同日更早采集版本必须被忽略。
+        var outOfWindow = report(LocalDate.of(2026, 11, 12), "2026-11-12T02:10:00Z", List.of(
                 project(1, "999", "acme/old", 999L, "CODE_PROJECT", "ANALYZED", insight("OTHER", fresh, "radar-1", null))
         ));
         var earlierSameDay = report(anchor, "2026-11-22T01:00:00Z", List.of(
@@ -77,16 +83,20 @@ class TrendWindowAggregatorTest {
 
         assertThat(stats.periodType()).isEqualTo("DAILY");
         assertThat(stats.anchorDate()).isEqualTo(anchor);
-        assertThat(stats.windowStart()).isEqualTo(LocalDate.of(2026, 11, 16));
+        assertThat(stats.windowStart()).isEqualTo(LocalDate.of(2026, 11, 17));
         assertThat(stats.windowEnd()).isEqualTo(anchor);
         assertThat(stats.windowDays()).isEqualTo(7);
         assertThat(stats.coveredDays()).isEqualTo(5);
+        assertThat(stats.effectiveDays()).isEqualTo(5);
+        assertThat(stats.naturalSpanDays()).isEqualTo(6);
         assertThat(stats.sampleStatus()).isEqualTo("SUFFICIENT");
         assertThat(stats.coveredDates()).containsExactly(
                 LocalDate.of(2026, 11, 22), LocalDate.of(2026, 11, 21),
                 LocalDate.of(2026, 11, 19), LocalDate.of(2026, 11, 18), LocalDate.of(2026, 11, 17));
-        assertThat(stats.missingDates()).containsExactly(
-                LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 16));
+        assertThat(stats.effectiveDates()).containsExactlyElementsOf(stats.coveredDates());
+        assertThat(stats.duplicateDates()).isEmpty();
+        assertThat(stats.missingDates()).containsExactly(LocalDate.of(2026, 11, 20));
+        assertThat(stats.dailyPulse()).hasSize(6);
 
         // 锚点当日分母：4 项 = 2 已分类（DEVTOOLS + AI_INFRA）+ 1 资料清单 + 1 缺解读
         assertThat(stats.anchorSummary().totalItems()).isEqualTo(4);
@@ -177,7 +187,11 @@ class TrendWindowAggregatorTest {
         ));
         var stats = TrendWindowAggregator.aggregate(anchor, List.of(onlyDay));
         assertThat(stats.coveredDays()).isEqualTo(1);
-        assertThat(stats.missingDates()).hasSize(6);
+        assertThat(stats.effectiveDays()).isEqualTo(1);
+        assertThat(stats.naturalSpanDays()).isEqualTo(1);
+        assertThat(stats.windowStart()).isEqualTo(anchor);
+        assertThat(stats.missingDates()).isEmpty();
+        assertThat(stats.dailyPulse()).hasSize(1);
         assertThat(stats.sampleStatus()).isEqualTo("INSUFFICIENT");
         assertThat(stats.categories()).isEmpty();
         assertThat(stats.recurringRepos()).isEmpty();
@@ -220,6 +234,143 @@ class TrendWindowAggregatorTest {
         assertThat(stats.categories().getFirst().sampleRepos())
                 .extracting("fullName")
                 .containsExactly("acme/delta", "acme/alpha", "acme/beta", "acme/gamma");
+    }
+
+    @ParameterizedTest(name = "弹性有效窗场景：{0}")
+    @MethodSource("elasticWindowCases")
+    void enforcesBoundedTenDayElasticWindowAndStrictFreezeDedup(
+            String caseName,
+            LocalDate anchor,
+            List<TrendReportVO> reports,
+            LocalDate expectedStart,
+            int expectedEffectiveDays,
+            int expectedSpanDays,
+            int expectedDuplicateCount,
+            int expectedMissingCount,
+            String expectedSampleStatus) {
+        var stats = TrendWindowAggregator.aggregate(anchor, reports);
+        assertThat(stats.windowStart()).isEqualTo(expectedStart);
+        assertThat(stats.windowEnd()).isEqualTo(anchor);
+        assertThat(stats.coveredDays()).isEqualTo(expectedEffectiveDays);
+        assertThat(stats.effectiveDays()).isEqualTo(expectedEffectiveDays);
+        assertThat(stats.naturalSpanDays()).isEqualTo(expectedSpanDays);
+        assertThat(stats.effectiveDates()).hasSize(expectedEffectiveDays);
+        assertThat(stats.duplicateDates()).hasSize(expectedDuplicateCount);
+        assertThat(stats.missingDates()).hasSize(expectedMissingCount);
+        assertThat(stats.dailyPulse()).hasSize(expectedSpanDays);
+        assertThat(stats.sampleStatus()).isEqualTo(expectedSampleStatus);
+    }
+
+    static Stream<Arguments> elasticWindowCases() {
+        LocalDate anchor = LocalDate.of(2026, 12, 10);
+        Instant now = Instant.parse("2026-12-10T02:00:00Z");
+
+        // 1. 连续 10 天每日更新：凑满 7 份即在 anchor - 6 停止，绝不多收。
+        List<TrendReportVO> tenDistinct = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            tenDistinct.add(distinctReport(anchor.minusDays(i), 100 + i, 200L + i * 10, now));
+        }
+
+        // 2. 锚点日单日冻榜（12-10 同 12-09），往前每日更新：弹性回溯至 12-03（跨 8 天）收齐 7 份有效更新。
+        List<TrendReportVO> anchorFreeze = new ArrayList<>();
+        var d09 = distinctReport(anchor.minusDays(1), 209, 300L, now);
+        var d10Same = report(anchor, "2026-12-10T02:10:00Z", d09.items());
+        anchorFreeze.add(d10Same);
+        anchorFreeze.add(d09);
+        for (int i = 2; i <= 9; i++) {
+            anchorFreeze.add(distinctReport(anchor.minusDays(i), 200 + i, 300L + i * 10, now));
+        }
+
+        // 3. 连续 3 日冻榜（12-10/09/08 全同 12-07），往前每日更新：恰好跨 10 天收齐 7 份有效更新。
+        List<TrendReportVO> threeDayFreeze = new ArrayList<>();
+        var d07 = distinctReport(anchor.minusDays(3), 307, 400L, now);
+        threeDayFreeze.add(report(anchor, "2026-12-10T02:10:00Z", d07.items()));
+        threeDayFreeze.add(report(anchor.minusDays(1), "2026-12-09T02:10:00Z", d07.items()));
+        threeDayFreeze.add(report(anchor.minusDays(2), "2026-12-08T02:10:00Z", d07.items()));
+        threeDayFreeze.add(d07);
+        for (int i = 4; i <= 10; i++) {
+            threeDayFreeze.add(distinctReport(anchor.minusDays(i), 300 + i, 400L + i * 10, now));
+        }
+
+        // 4. 冻榜 3 天 + 缺采 2 天混合触发 10 日硬刹车：10 天内仅 5 份有效更新，anchor-10（第 11 天）必须被拦截。
+        List<TrendReportVO> mixedHardBrake = new ArrayList<>();
+        mixedHardBrake.add(report(anchor, "2026-12-10T02:10:00Z", d07.items()));
+        mixedHardBrake.add(report(anchor.minusDays(1), "2026-12-09T02:10:00Z", d07.items()));
+        mixedHardBrake.add(report(anchor.minusDays(2), "2026-12-08T02:10:00Z", d07.items()));
+        mixedHardBrake.add(d07);
+        // 12-06、12-05 缺采；12-04/03/02/01 为有效更新（共 5 份）；11-30（anchor-10）超界必须忽略。
+        mixedHardBrake.add(distinctReport(anchor.minusDays(6), 406, 510L, now));
+        mixedHardBrake.add(distinctReport(anchor.minusDays(7), 407, 520L, now));
+        mixedHardBrake.add(distinctReport(anchor.minusDays(8), 408, 530L, now));
+        mixedHardBrake.add(distinctReport(anchor.minusDays(9), 409, 540L, now));
+        mixedHardBrake.add(distinctReport(anchor.minusDays(10), 410, 550L, now));
+
+        // 5. 成员与排名相同但每日 starsAdded 均刷新：绝不误杀为冻榜，精准 7 天收满 7 份有效更新。
+        List<TrendReportVO> starsOnlyRefresh = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            starsOnlyRefresh.add(report(anchor.minusDays(i), "2026-12-10T02:10:00Z", List.of(
+                    project(1, "701", "acme/steady", 500L - i * 10, "CODE_PROJECT", "ANALYZED",
+                            insight("DEVTOOLS", now, "radar-3", "稳定增长"))
+            )));
+        }
+
+        return Stream.of(
+                Arguments.of("正常 7 天满勤精准停在 anchor-6", anchor, tenDistinct,
+                        anchor.minusDays(6), 7, 7, 0, 0, "SUFFICIENT"),
+                Arguments.of("单日锚点冻榜弹性回溯至 8 天收齐 7 份", anchor, anchorFreeze,
+                        anchor.minusDays(7), 7, 8, 1, 0, "SUFFICIENT"),
+                Arguments.of("连冻 3 天跨 10 天收齐 7 份有效更新", anchor, threeDayFreeze,
+                        anchor.minusDays(9), 7, 10, 3, 0, "SUFFICIENT"),
+                Arguments.of("冻榜加缺采触发 10 日硬刹车不越界", anchor, mixedHardBrake,
+                        anchor.minusDays(9), 5, 10, 3, 2, "SUFFICIENT"),
+                Arguments.of("仅 starsAdded 刷新不误杀为冻榜", anchor, starsOnlyRefresh,
+                        anchor.minusDays(6), 7, 7, 0, 0, "SUFFICIENT")
+        );
+    }
+
+    @Test void freezeDaysDoNotInflateAppearanceOrBreakEffectiveStreakWhileMissingDayBreaksIt() {
+        LocalDate d1 = LocalDate.of(2026, 12, 5);
+        LocalDate d2 = LocalDate.of(2026, 12, 6);
+        LocalDate d3 = LocalDate.of(2026, 12, 7);
+        Instant now = Instant.parse("2026-12-07T02:00:00Z");
+
+        // 12-05 与 12-06 仅仓库改名（同稳定 ID=901、同排名与涨星），严格同榜归并为 1 份有效更新；12-07 涨星刷新为第 2 份有效更新。
+        var r1 = report(d1, "2026-12-05T02:00:00Z", List.of(
+                project(1, "901", "acme/rename-old", 200L, "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "信号"))
+        ));
+        var r2 = report(d2, "2026-12-06T02:00:00Z", List.of(
+                project(1, "901", "acme/rename-new", 200L, "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "信号"))
+        ));
+        var r3 = report(d3, "2026-12-07T02:00:00Z", List.of(
+                project(1, "901", "acme/rename-new", 350L, "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "信号")),
+                project(2, "902", "acme/fresh-entry", 120L, "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "新工具"))
+        ));
+
+        var stats = TrendWindowAggregator.aggregate(d3, List.of(r1, r2, r3));
+        assertThat(stats.effectiveDays()).isEqualTo(2);
+        assertThat(stats.duplicateDates()).containsExactly(d2);
+        assertThat(stats.recurringRepos()).hasSize(1);
+        var recurring = stats.recurringRepos().getFirst();
+        assertThat(recurring.appearanceDays()).isEqualTo(2);
+        assertThat(recurring.consecutiveDays()).isEqualTo(2);
+        assertThat(recurring.anchorStreakDays()).isEqualTo(2);
+        assertThat(recurring.appearedDates()).containsExactly(d3, d1);
+
+        // 脉搏条按升序对齐 3 个自然日：12-05 UPDATED(null) -> 12-06 UNCHANGED(dup=12-05) -> 12-07 UPDATED(+1 新面孔)
+        assertThat(stats.dailyPulse()).hasSize(3);
+        assertThat(stats.dailyPulse().get(0).status()).isEqualTo(TrendSnapshotDiffer.STATUS_UPDATED);
+        assertThat(stats.dailyPulse().get(0).newFaceCount()).isNull();
+        assertThat(stats.dailyPulse().get(1).status()).isEqualTo(TrendSnapshotDiffer.STATUS_UNCHANGED);
+        assertThat(stats.dailyPulse().get(1).duplicateOfDate()).isEqualTo(d1);
+        assertThat(stats.dailyPulse().get(2).status()).isEqualTo(TrendSnapshotDiffer.STATUS_UPDATED);
+        assertThat(stats.dailyPulse().get(2).newFaceCount()).isEqualTo(1);
+    }
+
+    private static TrendReportVO distinctReport(LocalDate date, int idSeed, long stars, Instant now) {
+        return report(date, date + "T02:10:00Z", List.of(
+                project(1, String.valueOf(idSeed), "acme/repo-" + idSeed, stars,
+                        "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "信号"))
+        ));
     }
 
     private static TrendReportVO report(LocalDate date, String capturedAt, List<TrendProjectVO> items) {

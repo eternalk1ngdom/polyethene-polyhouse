@@ -620,16 +620,23 @@ class TrendAutomationTest {
                 "AI_AGENT", "定义", "痛点", null, List.of("亮点"), List.of("限制"), List.of("风险"),
                 "风向信号", null, now, "sha", "deepseek-flash",
                 com.polyethene.polyhouse.service.trend.TrendInsightCodec.RULE);
-        List<com.polyethene.polyhouse.model.vo.TrendProjectVO> items = java.util.stream.IntStream.rangeClosed(1, 5)
+        return List.of(
+                new TrendReportVO("00000000-0000-0000-0000-000000000026", "DAILY", ANCHOR, now, now,
+                        "https://github.com/trending?since=daily", true, itemsWithStars(insight, 220L)),
+                new TrendReportVO("00000000-0000-0000-0000-000000000025", "DAILY", ANCHOR.minusDays(1), now.minusSeconds(86400), now,
+                        "https://github.com/trending?since=daily", true, itemsWithStars(insight, 210L)),
+                new TrendReportVO("00000000-0000-0000-0000-000000000024", "DAILY", ANCHOR.minusDays(2), now.minusSeconds(172800), now,
+                        "https://github.com/trending?since=daily", true, itemsWithStars(insight, 200L))
+        );
+    }
+
+    private static List<com.polyethene.polyhouse.model.vo.TrendProjectVO> itemsWithStars(
+            com.polyethene.polyhouse.model.vo.TrendInsightVO insight, long starsAdded) {
+        return java.util.stream.IntStream.rangeClosed(1, 5)
                 .mapToObj(i -> new com.polyethene.polyhouse.model.vo.TrendProjectVO(
                         i, String.valueOf(100 + i), "org/repo-" + i, "https://github.com/org/repo-" + i,
-                        "desc", "Python", 1000L, 200L, 50L, "MIT", false, "CODE_PROJECT",
+                        "desc", "Python", 1000L, starsAdded, 50L, "MIT", false, "CODE_PROJECT",
                         "HAS_LANGUAGE", "AVAILABLE", "AVAILABLE", "ANALYZED", insight))
                 .toList();
-        return List.of(
-                new TrendReportVO("00000000-0000-0000-0000-000000000026", "DAILY", ANCHOR, now, now, "https://github.com/trending?since=daily", true, items),
-                new TrendReportVO("00000000-0000-0000-0000-000000000025", "DAILY", ANCHOR.minusDays(1), now.minusSeconds(86400), now, "https://github.com/trending?since=daily", true, items),
-                new TrendReportVO("00000000-0000-0000-0000-000000000024", "DAILY", ANCHOR.minusDays(2), now.minusSeconds(172800), now, "https://github.com/trending?since=daily", true, items)
-        );
     }
 }

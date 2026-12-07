@@ -110,7 +110,7 @@ class TrendHotCacheTest {
         when(mapper.latestHeader()).thenReturn(header);
         when(mapper.publishedHeader(anchor)).thenReturn(header);
         when(mapper.publishedRange(anchor.minusDays(7), anchor.minusDays(1))).thenReturn(List.of());
-        when(mapper.publishedRange(anchor.minusDays(6), anchor)).thenReturn(List.of(record));
+        when(mapper.publishedRange(anchor.minusDays(9), anchor)).thenReturn(List.of(record));
         when(mapper.periodBounds()).thenReturn(new TrendPeriodBounds(anchor.minusDays(3), anchor));
         when(mapper.periods(null, 15)).thenReturn(List.of(anchor));
         when(mapper.periodsInMonth(anchor.withDayOfMonth(1), anchor.withDayOfMonth(anchor.lengthOfMonth())))
@@ -128,7 +128,7 @@ class TrendHotCacheTest {
         assertThat(service.window(new TrendWindowQueryDTO("DAILY", null)).anchorDate()).isEqualTo(anchor);
         assertThat(service.window(new TrendWindowQueryDTO("DAILY", anchor.toString())).anchorDate()).isEqualTo(anchor);
         verify(mapper, times(1)).latestHeader();
-        verify(mapper, times(1)).publishedRange(anchor.minusDays(6), anchor);
+        verify(mapper, times(1)).publishedRange(anchor.minusDays(9), anchor);
 
         // 3. periods：分页与按月查询均命中 60s 热点缓存。
         assertThat(service.periods(new TrendPeriodsQueryDTO("DAILY", null, 14, null)).items()).containsExactly(anchor);
@@ -214,7 +214,7 @@ class TrendHotCacheTest {
         var header = new TrendReportRecord(snapshotReports.getFirst().reportId(), anchor, null, null);
         when(mapper.latestHeader()).thenReturn(header);
         when(mapper.publishedHeader(anchor)).thenReturn(header);
-        when(mapper.publishedRange(anchor.minusDays(6), anchor)).thenReturn(records);
+        when(mapper.publishedRange(anchor.minusDays(9), anchor)).thenReturn(records);
 
         var briefingService = new TrendBriefingService(reports, ledger, codec, gateway, owners,
                 new TrendProperties(true, null), TrendAiFixture.settings(), clock, noOpTxManager());
@@ -297,7 +297,7 @@ class TrendHotCacheTest {
                     List.of("亮点" + n), List.of(), List.of(), "风向信号" + n, "简明中文说明" + n,
                     captured, "a".repeat(40), TrendAiFixture.settings().model(), TrendInsightCodec.RULE);
             return new TrendProjectVO(i + 1, String.valueOf(100 + n), "org/repo-" + n,
-                    "https://github.com/org/repo-" + n, "desc", "Python", 1000L + n, 100L + n,
+                    "https://github.com/org/repo-" + n, "desc", "Python", 1000L + n, 100L + n + date.getDayOfMonth(),
                     50L, "MIT", false, "CODE_PROJECT", "HAS_LANGUAGE", "AVAILABLE", "AVAILABLE",
                     "ANALYZED", insight);
         }).toList();
