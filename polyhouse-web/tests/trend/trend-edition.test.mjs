@@ -1103,3 +1103,74 @@ test('首屏目录失败后先按月加载历史月，再重试首页目录时�
   assert.equal(state.loadedMonths.value.has('2026-08'), true)
   assert.deepEqual(state.dates.value, ['2026-11-25', '2026-11-24', '2026-08-18', '2026-08-05'])
 })
+
+test('useTrendEdition 合并首屏、按月与单日日报中的逐期变动状态 periodStatuses', async (t) => {
+  t.after(resetHandlers)
+  handlers.getTrendReport = async (day) => ({
+    reportId: '11111111-1111-1111-1111-111111111111',
+    periodType: 'DAILY',
+    periodKey: day ?? '2026-12-06',
+    capturedAt: '2026-12-06T00:05:00Z',
+    publishedAt: '2026-12-06T00:06:00Z',
+    sourceUrl: 'https://github.com/trending?since=daily',
+    insightComplete: true,
+    items: [],
+    presenceSummary: null,
+    boardStatus: 'UNCHANGED',
+    duplicateOfDate: '2026-12-05',
+  })
+  handlers.getTrendPeriods = async () => ({
+    periodType: 'DAILY',
+    items: ['2026-12-06', '2026-12-05'],
+    nextBefore: null,
+    earliestDate: '2026-11-29',
+    latestDate: '2026-12-06',
+    periodStatuses: [
+      { date: '2026-12-06', status: 'UNCHANGED', duplicateOfDate: '2026-12-05' },
+      { date: '2026-12-05', status: 'UPDATED', duplicateOfDate: null },
+    ],
+  })
+  handlers.getTrendPeriodsByMonth = async (month) => {
+    assert.equal(month, '2026-11')
+    return {
+      periodType: 'DAILY',
+      items: ['2026-11-30', '2026-11-29'],
+      nextBefore: null,
+      earliestDate: '2026-11-29',
+      latestDate: '2026-12-06',
+      periodStatuses: [
+        { date: '2026-11-30', status: 'UNCHANGED', duplicateOfDate: '2026-11-29' },
+        { date: '2026-11-29', status: 'UPDATED', duplicateOfDate: null },
+      ],
+    }
+  }
+
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const state = scope.run(() =>
+    useTrendEdition(
+      computed(() => undefined),
+      computed(() => true),
+      computed(() => false),
+    ),
+  )
+
+  await flushMicrotasks()
+  assert.deepEqual(state.periodStatuses.value.get('2026-12-06'), {
+    date: '2026-12-06',
+    status: 'UNCHANGED',
+    duplicateOfDate: '2026-12-05',
+  })
+  assert.deepEqual(state.periodStatuses.value.get('2026-12-05'), {
+    date: '2026-12-05',
+    status: 'UPDATED',
+    duplicateOfDate: null,
+  })
+
+  await state.loadMonth('2026-11')
+  assert.deepEqual(state.periodStatuses.value.get('2026-11-30'), {
+    date: '2026-11-30',
+    status: 'UNCHANGED',
+    duplicateOfDate: '2026-11-29',
+  })
+})

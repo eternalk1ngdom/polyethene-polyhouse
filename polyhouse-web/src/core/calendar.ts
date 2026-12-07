@@ -30,6 +30,17 @@ export interface DateRange {
   end: string
 }
 
+/** 日期标记形态：solid 实心圆点（默认主状态）、hollow 空心细环（次要/未刷新等柔化状态） */
+export type ArchiveDateMarkerTone = 'solid' | 'hollow'
+
+/** 单个有归档日期的附加视觉与无障碍标记（零业务耦合） */
+export interface ArchiveDateMarker {
+  /** 标记圆点形态 */
+  tone: ArchiveDateMarkerTone
+  /** 附加无障碍与悬停语义说明 */
+  label?: string
+}
+
 /** 42 格标准月历中的单个日期格模型 */
 export interface CalendarDayCell {
   /** ISO 日期字符串（YYYY-MM-DD） */
@@ -42,6 +53,10 @@ export interface CalendarDayCell {
   inCurrentMonth: boolean
   /** 该日是否存在可访问的归档内容 */
   available: boolean
+  /** 有归档日期的标记圆点形态（无归档为 null；默认 solid） */
+  markerTone: ArchiveDateMarkerTone | null
+  /** 有归档日期的附加语义说明（无附加说明或无归档为 null） */
+  markerLabel: string | null
   /** 是否为当前选中日期 */
   selected: boolean
   /** 是否为最新一期 */
@@ -64,6 +79,8 @@ export interface MonthGridOptions {
   latestDate?: string | null
   /** 有归档内容的日期集合或数组 */
   availableDates?: ReadonlySet<string> | readonly string[]
+  /** 可选逐日视觉与无障碍标记映射（key 为 YYYY-MM-DD） */
+  dateMarkers?: ReadonlyMap<string, ArchiveDateMarker> | null
   /** 可选闭区间高亮带（如近 7 日观察窗口） */
   highlightRange?: DateRange | null
 }
@@ -82,6 +99,10 @@ export interface MonthGridResult {
   daysInMonth: number
   /** 当月有归档内容的天数 */
   availableCount: number
+  /** 当月有归档且采用实心主形态的天数 */
+  solidCount: number
+  /** 当月有归档且采用空心次形态的天数 */
+  hollowCount: number
   /** 当月缺采天数（若存在 latestDate 且晚于该日期的自然日不计入缺采） */
   missingCount: number
 }
@@ -276,7 +297,10 @@ export function buildMonthGrid(yearMonth: string, options: MonthGridOptions = {}
       : null
 
   const cells: CalendarDayCell[] = []
+  const markers = options.dateMarkers ?? null
   let availableCount = 0
+  let solidCount = 0
+  let hollowCount = 0
   let missingCount = 0
 
   for (let index = 0; index < 42; index += 1) {
@@ -285,11 +309,17 @@ export function buildMonthGrid(yearMonth: string, options: MonthGridOptions = {}
     const cellYm = formatYearMonth(current.year, current.month)
     const inCurrentMonth = cellYm === normalizedYm
     const available = availableSet.has(iso)
+    const marker = available && markers ? (markers.get(iso) ?? null) : null
+    const markerTone: ArchiveDateMarkerTone | null = available ? (marker?.tone ?? 'solid') : null
+    const trimmedLabel = marker?.label?.trim() ?? ''
+    const markerLabel = available && trimmedLabel ? trimmedLabel : null
     const inRange = validRange ? iso >= validRange.start && iso <= validRange.end : false
 
     if (inCurrentMonth) {
       if (available) {
         availableCount += 1
+        if (markerTone === 'hollow') hollowCount += 1
+        else solidCount += 1
       } else if ((!earliest || iso >= earliest) && (!latest || iso <= latest)) {
         // 建档前（早于 earliestDate）与未来（晚于 latestDate）的自然日均不算缺采，避免首月/当月误报大量缺采。
         missingCount += 1
@@ -302,6 +332,8 @@ export function buildMonthGrid(yearMonth: string, options: MonthGridOptions = {}
       yearMonth: cellYm,
       inCurrentMonth,
       available,
+      markerTone,
+      markerLabel,
       selected: selected === iso,
       isLatest: latest === iso,
       inRange,
@@ -317,6 +349,8 @@ export function buildMonthGrid(yearMonth: string, options: MonthGridOptions = {}
     cells,
     daysInMonth: totalDays,
     availableCount,
+    solidCount,
+    hollowCount,
     missingCount,
   }
 }

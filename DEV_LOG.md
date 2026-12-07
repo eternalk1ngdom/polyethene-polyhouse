@@ -4,7 +4,7 @@
 
 ## 当前焦点
 
-- **dev.37（星潮 v1.1.2）**：M0（`v1.1.1` 归档与[计划](docs/plans/startide-v1.1.2-sample-dedup-and-window.md)）及 M1（后端冻榜去重与 10 日弹性窗）已合本地 `dev`，下一步推进 M2。
+- **dev.37（星潮 v1.1.2）**：M0～M2（冻榜去重、`004` 迁移、日历双形态与零跳动提示）已验完合入本地 `dev`，下一步推进 M3（见[计划](docs/plans/startide-v1.1.2-sample-dedup-and-window.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 

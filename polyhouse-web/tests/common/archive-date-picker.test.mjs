@@ -551,3 +551,62 @@ test('跨年月份面板翻年后按 Esc 或收起不改写浏览月份，避免
   await nextTick()
   assert.deepEqual(monthChanges, ['2026-11', '2025-06'])
 })
+
+test('日历双形态标记按需展示空心环与底栏图例，无空心日保持零噪音且同榜日仍完整可点', async (t) => {
+  const legendItems = [
+    { tone: 'solid', label: '更新' },
+    { tone: 'hollow', label: '同榜' },
+  ]
+
+  // 1. 当月无 hollow 日：维持原样“本月 N 期有日报”，不渲染图例噪音。
+  const plain = mountHeadless(t, ArchiveDatePicker, {
+    modelValue: '2026-12-05',
+    latestDate: '2026-12-05',
+    earliestDate: '2026-12-03',
+    availableDates: ['2026-12-03', '2026-12-04', '2026-12-05'],
+    unitLabel: '期有日报',
+    legendItems,
+  })
+  findCalendarToggleButton(plain.root).props.onClick()
+  await nextTick()
+  const plainFooter = collectText(findAll(plain.root, (n) => hasClass(n, 'adp-footer'))[0])
+  assert.ok(plainFooter.includes('本月 3 期有日报'))
+  assert.equal(findAll(plain.root, (n) => hasClass(n, 'adp-legend')).length, 0)
+
+  // 2. 当月存在 hollow 日：空心日挂 is-marker-hollow 与完整语义，底栏自动展示分形态计数与图例，且点击正常触发选中。
+  const picked = []
+  const markers = new Map([
+    ['2026-12-06', { tone: 'hollow', label: '与 12-05 榜单一致（未刷新）' }],
+  ])
+  const dual = mountHeadless(t, ArchiveDatePicker, {
+    modelValue: '2026-12-05',
+    latestDate: '2026-12-06',
+    earliestDate: '2026-12-04',
+    availableDates: ['2026-12-04', '2026-12-05', '2026-12-06'],
+    dateMarkers: markers,
+    legendItems,
+    unitLabel: '期有日报',
+    'onUpdate:modelValue': (v) => picked.push(v),
+  })
+  findCalendarToggleButton(dual.root).props.onClick()
+  await nextTick()
+
+  const hollowBtn = findDayButton(dual.root, '2026-12-06')
+  const solidBtn = findDayButton(dual.root, '2026-12-05')
+  assert.equal(hasClass(hollowBtn, 'is-marker-hollow'), true)
+  assert.equal(hollowBtn.props['data-marker-tone'], 'hollow')
+  assert.ok(hollowBtn.props['aria-label'].includes('与 12-05 榜单一致（未刷新）'))
+  assert.equal(hollowBtn.props.disabled, false)
+  assert.equal(hasClass(solidBtn, 'is-marker-hollow'), false)
+  assert.equal(solidBtn.props['data-marker-tone'], 'solid')
+
+  const dualFooter = collectText(findAll(dual.root, (n) => hasClass(n, 'adp-footer'))[0])
+  assert.ok(dualFooter.includes('本月 3 期'))
+  assert.ok(dualFooter.includes('2 更新'))
+  assert.ok(dualFooter.includes('1 同榜'))
+  assert.equal(findAll(dual.root, (n) => hasClass(n, 'adp-legend')).length, 1)
+
+  hollowBtn.props.onClick()
+  await nextTick()
+  assert.deepEqual(picked, ['2026-12-06'])
+})

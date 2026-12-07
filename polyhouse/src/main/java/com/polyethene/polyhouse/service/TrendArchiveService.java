@@ -10,7 +10,11 @@ import com.polyethene.polyhouse.model.entity.TrendReportRecord;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.model.vo.TrendPublicationSummaryVO;
 import com.polyethene.polyhouse.service.trend.GithubTrendingParser;
+import com.polyethene.polyhouse.service.trend.TrendSnapshotDiffer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -23,6 +27,10 @@ import java.util.*;
 /** 供受控任务内部发布不可变日报，公开阅读不触发生成；归档不承担任务身份和网络职责。 */
 @Service
 public class TrendArchiveService {
+    private static final Logger LOGGER = LoggerFactory.getLogger(TrendArchiveService.class);
+    /** 单次历史指纹回填硬上限，防止单批占用过多连接或内存。 */
+    public static final int MAX_BACKFILL_BATCH = 200;
+
     private final TrendMapper mapper;
     private final TrendReportService reports;
     private final ObjectMapper json;
@@ -81,6 +89,7 @@ public class TrendArchiveService {
         try { payload = json.writeValueAsString(view); }
         catch (JsonProcessingException failure) { throw new BusinessException(ErrorCode.INTERNAL_ERROR); }
         if (payload.length() > 256 * 1024) throw new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE);
+        final String fingerprint = TrendSnapshotDiffer.boardFingerprint(view);
         boolean[] evictionRegistered = {false};
         boolean[] newlyPublished = {false};
         TrendReportVO published = transaction.execute(status -> {
@@ -98,6 +107,12 @@ public class TrendArchiveService {
             }
             mapper.insertVersion(new TrendReportRecord(publicationId, date, utc(collection.capturedAt()), payload));
             if (mapper.publish(date, publicationId) != 1) throw new BusinessException(ErrorCode.CONFLICT);
+            try {
+                mapper.updateFingerprint(date, publicationId, fingerprint);
+            } catch (BadSqlGrammarException unmigrated) {
+                // 004 轻量指纹列尚未迁移时静默跳过，绝不阻断日报主发布。
+                LOGGER.debug("004 榜单指纹列尚未迁移，跳过发布期指纹落库：periodDate={}", date);
+            }
             newlyPublished[0] = true;
             // 在外层或本层事务真正提交后再清理热点缓存，防止并发读线程在提交前把旧数据回填进缓存。
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -115,6 +130,42 @@ public class TrendArchiveService {
             reports.evictHotCache();
         }
         return published;
+    }
+
+    /**
+     * 幂等回填历史已发布日报缺失的 004 榜单指纹（仅处理 board_fingerprint IS NULL 的旧行，绝不覆盖并发新版本）。
+     * 旧库尚未执行 004 迁移时优雅返回 0，损坏的历史快照安全跳过不中断整批。
+     * @param batchLimit 单批最多处理的期数（自动钳位到 1～MAX_BACKFILL_BATCH）
+     * @return 本批实际成功回填的行数
+     */
+    public int backfillMissingFingerprints(int batchLimit) {
+        int safeLimit = Math.max(1, Math.min(batchLimit, MAX_BACKFILL_BATCH));
+        List<TrendReportRecord> missing;
+        try {
+            missing = mapper.missingFingerprintVersions(safeLimit);
+        } catch (BadSqlGrammarException unmigrated) {
+            LOGGER.debug("004 榜单指纹列尚未迁移，跳过历史指纹回填");
+            return 0;
+        }
+        if (missing == null || missing.isEmpty()) {
+            return 0;
+        }
+        int updated = 0;
+        for (var record : missing) {
+            final TrendReportVO decoded;
+            try {
+                decoded = reports.decode(record);
+            } catch (BusinessException damaged) {
+                LOGGER.warn("星潮历史快照损坏，跳过指纹回填：periodDate={}", record.periodDate());
+                continue;
+            }
+            String fp = TrendSnapshotDiffer.boardFingerprint(decoded);
+            updated += mapper.fillMissingFingerprint(record.periodDate(), record.id(), fp);
+        }
+        if (updated > 0) {
+            reports.evictHotCache();
+        }
+        return updated;
     }
 
     private static LocalDateTime utc(Instant instant) {

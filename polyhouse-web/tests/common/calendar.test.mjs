@@ -255,3 +255,31 @@ test('最近有值日期查找按自然日距离择优，同距优先向前取�
     assert.equal(calendar.findNearestAvailableDate('2026-11-20', []), null)
   })
 })
+
+test('月历支持双形态 dateMarkers 统计，且仅对有归档日期生效不污染无归档格', () => {
+  const markers = new Map([
+    ['2026-12-06', { tone: 'hollow', label: '与 12-05 榜单一致（未刷新）' }],
+    ['2026-12-07', { tone: 'hollow', label: '  与 12-05 榜单一致（未刷新）  ' }],
+    // 缺采日即使传入 marker 也必须忽略，不得误渲染圆点或统计
+    ['2026-12-04', { tone: 'hollow', label: '应被忽略' }],
+  ])
+  const grid = calendar.buildMonthGrid('2026-12', {
+    availableDates: ['2026-12-05', '2026-12-06', '2026-12-07'],
+    earliestDate: '2026-12-05',
+    latestDate: '2026-12-07',
+    dateMarkers: markers,
+  })
+  assert.equal(grid.availableCount, 3)
+  assert.equal(grid.solidCount, 1)
+  assert.equal(grid.hollowCount, 2)
+
+  const cell05 = grid.cells.find((c) => c.date === '2026-12-05')
+  const cell06 = grid.cells.find((c) => c.date === '2026-12-06')
+  const cell04 = grid.cells.find((c) => c.date === '2026-12-04')
+  assert.equal(cell05.markerTone, 'solid')
+  assert.equal(cell05.markerLabel, null)
+  assert.equal(cell06.markerTone, 'hollow')
+  assert.equal(cell06.markerLabel, '与 12-05 榜单一致（未刷新）')
+  assert.equal(cell04.markerTone, null)
+  assert.equal(cell04.markerLabel, null)
+})

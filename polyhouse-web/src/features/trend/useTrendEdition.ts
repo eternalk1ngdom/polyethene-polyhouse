@@ -8,6 +8,7 @@ import {
   getTrendWindow,
   isTrendDate,
   type TrendBriefing,
+  type TrendPeriodStatus,
   type TrendPeriods,
   type TrendReport,
   type TrendWindowStats,
@@ -119,6 +120,7 @@ export function useTrendEdition(
   const loadingReport = ref(false)
   const noReport = ref(false)
   const dates = ref<string[]>([])
+  const periodStatuses = ref<ReadonlyMap<string, TrendPeriodStatus>>(new Map())
   const earliestDate = ref<string | null>(null)
   const latestDate = ref<string | null>(null)
   const cursor = ref<string | null>(null)
@@ -224,6 +226,31 @@ export function useTrendEdition(
   function mergeDates(incoming: readonly string[]) {
     if (!incoming.length) return
     dates.value = [...new Set([...dates.value, ...incoming])].sort().reverse()
+  }
+
+  function mergePeriodStatuses(incoming?: readonly TrendPeriodStatus[]) {
+    if (!incoming?.length) return
+    const next = new Map(periodStatuses.value)
+    let changed = false
+    for (const item of incoming) {
+      const prev = next.get(item.date)
+      if (!prev || prev.status !== item.status || prev.duplicateOfDate !== item.duplicateOfDate) {
+        next.set(item.date, item)
+        changed = true
+      }
+    }
+    if (changed) periodStatuses.value = next
+  }
+
+  function syncReportBoardStatus(view: TrendReport) {
+    if (!view.boardStatus) return
+    mergePeriodStatuses([
+      {
+        date: view.periodKey,
+        status: view.boardStatus,
+        duplicateOfDate: view.duplicateOfDate,
+      },
+    ])
   }
 
   function applyBounds(earliest?: string | null, latest?: string | null) {
@@ -369,6 +396,7 @@ export function useTrendEdition(
           }
           report.value = cached.value
           mergeDates([cached.value.periodKey])
+          syncReportBoardStatus(cached.value)
           if (!day) latestDate.value = cached.value.periodKey
           return
         }
@@ -391,6 +419,7 @@ export function useTrendEdition(
         report.value = result
         reportCache.set(result.periodKey, result, EDITION_CACHE_TTL_MS)
         mergeDates([result.periodKey])
+        syncReportBoardStatus(result)
         if (!day) {
           const previousLatest = sharedLatestKeyCache.get(LATEST_EDITION_KEY)
           sharedLatestKeyCache.set(LATEST_EDITION_KEY, result.periodKey, EDITION_CACHE_TTL_MS)
@@ -462,6 +491,7 @@ export function useTrendEdition(
       if (cached.hit) {
         dateError.value = false
         dates.value = [...new Set([...dates.value, ...cached.value.items])].sort().reverse()
+        mergePeriodStatuses(cached.value.periodStatuses)
         cursor.value = cached.value.nextBefore
         applyBounds(cached.value.earliestDate, cached.value.latestDate)
         markCoveredMonthsFromInitialPage(
@@ -485,6 +515,7 @@ export function useTrendEdition(
         if (request.signal.aborted) return
         // 统一按降序去重合并，避免首屏目录晚到或重试成功时擦除已按月加载的历史日期。
         mergeDates(result.items)
+        mergePeriodStatuses(result.periodStatuses)
         cursor.value = result.nextBefore
         applyBounds(result.earliestDate, result.latestDate)
         if (!append) {
@@ -541,6 +572,7 @@ export function useTrendEdition(
         if (controller.signal.aborted) return []
         markMonthsLoaded([yearMonth])
         mergeDates(result.items)
+        mergePeriodStatuses(result.periodStatuses)
         applyBounds(result.earliestDate, result.latestDate)
         return result.items
       } catch (failure: unknown) {
@@ -699,6 +731,7 @@ export function useTrendEdition(
     noReport,
     loadReport,
     dates,
+    periodStatuses,
     earliestDate,
     latestDate,
     loadedMonths,

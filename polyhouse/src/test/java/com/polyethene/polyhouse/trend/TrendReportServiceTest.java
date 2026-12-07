@@ -6,6 +6,7 @@ import com.polyethene.polyhouse.config.TrendProperties;
 import com.polyethene.polyhouse.mapper.TrendMapper;
 import com.polyethene.polyhouse.model.dto.*;
 import com.polyethene.polyhouse.model.entity.TrendPeriodBounds;
+import com.polyethene.polyhouse.model.entity.TrendPeriodDigest;
 import com.polyethene.polyhouse.model.entity.TrendReportRecord;
 import com.polyethene.polyhouse.service.TrendReportService;
 import org.junit.jupiter.api.Test;
@@ -13,7 +14,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.jdbc.BadSqlGrammarException;
 
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -26,7 +29,7 @@ class TrendReportServiceTest {
 
     @Test void latestMissingIs404WhileHistoryCanBeEmpty() {
         assertCode(() -> service.report(new TrendReportQueryDTO(null, null)), ErrorCode.NOT_FOUND);
-        when(mapper.periods(null, 15)).thenReturn(List.of());
+        when(mapper.periodDigests(null, 15)).thenReturn(List.of());
         assertThat(service.periods(new TrendPeriodsQueryDTO(null, null, null, null)).items()).isEmpty();
     }
 
@@ -39,28 +42,76 @@ class TrendReportServiceTest {
 
     @Test void keysetPageHasExclusiveCursorAndNoUnboundedCount() {
         LocalDate today = LocalDate.of(2026, 11, 16);
-        when(mapper.periods(today, 3)).thenReturn(List.of(today.minusDays(1), today.minusDays(2), today.minusDays(3)));
+        when(mapper.periodDigests(today, 3)).thenReturn(List.of(
+                new TrendPeriodDigest(today.minusDays(1), null),
+                new TrendPeriodDigest(today.minusDays(2), null),
+                new TrendPeriodDigest(today.minusDays(3), null)));
         when(mapper.periodBounds()).thenReturn(new TrendPeriodBounds(LocalDate.of(2026, 10, 1), today));
         var result = service.periods(new TrendPeriodsQueryDTO(null, today.toString(), 2, null));
         assertThat(result.items()).containsExactly(today.minusDays(1), today.minusDays(2));
         assertThat(result.nextBefore()).isEqualTo(today.minusDays(2));
         assertThat(result.earliestDate()).isEqualTo(LocalDate.of(2026, 10, 1));
         assertThat(result.latestDate()).isEqualTo(today);
-        verify(mapper).periods(today, 3);
+        assertThat(result.periodStatuses()).isEmpty();
+        verify(mapper).periodDigests(today, 3);
     }
 
     @Test void monthQueryReturnsAllPublishedDaysInMonthWithBoundsAndNullCursor() {
         var bounds = new TrendPeriodBounds(LocalDate.of(2026, 1, 15), LocalDate.of(2026, 11, 27));
         when(mapper.periodBounds()).thenReturn(bounds);
-        when(mapper.periodsInMonth(LocalDate.of(2024, 2, 1), LocalDate.of(2024, 2, 29)))
-                .thenReturn(List.of(LocalDate.of(2024, 2, 29), LocalDate.of(2024, 2, 14)));
+        when(mapper.periodDigestsInMonth(LocalDate.of(2024, 2, 1), LocalDate.of(2024, 2, 29)))
+                .thenReturn(List.of(
+                        new TrendPeriodDigest(LocalDate.of(2024, 2, 29), "b".repeat(64)),
+                        new TrendPeriodDigest(LocalDate.of(2024, 2, 14), "a".repeat(64))));
+        when(mapper.latestDigestsBefore(LocalDate.of(2024, 2, 14), 10)).thenReturn(List.of());
         var result = service.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2024-02"));
         assertThat(result.items()).containsExactly(LocalDate.of(2024, 2, 29), LocalDate.of(2024, 2, 14));
         assertThat(result.nextBefore()).isNull();
         assertThat(result.earliestDate()).isEqualTo(LocalDate.of(2026, 1, 15));
         assertThat(result.latestDate()).isEqualTo(LocalDate.of(2026, 11, 27));
-        verify(mapper).periodsInMonth(LocalDate.of(2024, 2, 1), LocalDate.of(2024, 2, 29));
-        verify(mapper, never()).periods(any(), anyInt());
+        assertThat(result.periodStatuses()).hasSize(2);
+        assertThat(result.periodStatuses()).allSatisfy(s -> assertThat(s.status()).isEqualTo("UPDATED"));
+        verify(mapper).periodDigestsInMonth(LocalDate.of(2024, 2, 1), LocalDate.of(2024, 2, 29));
+        verify(mapper, never()).periodDigests(any(), anyInt());
+    }
+
+    @Test void monthQueryResolvesCrossMonthFreezeChainAndFallsBackCleanlyWhen004Unmigrated() {
+        String fpA = "a".repeat(64);
+        String fpB = "b".repeat(64);
+        LocalDate dec01 = LocalDate.of(2026, 12, 1);
+        LocalDate dec02 = LocalDate.of(2026, 12, 2);
+        LocalDate dec03 = LocalDate.of(2026, 12, 3);
+        LocalDate nov30 = LocalDate.of(2026, 11, 30);
+        LocalDate nov29 = LocalDate.of(2026, 11, 29);
+
+        when(mapper.periodBounds()).thenReturn(new TrendPeriodBounds(nov29, dec03));
+        // 12-01 与上月 11-30/11-29 连续同榜，12-02 为有效更新，12-03 为历史未回填（null，必须保守判 UPDATED）。
+        when(mapper.periodDigestsInMonth(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31)))
+                .thenReturn(List.of(
+                        new TrendPeriodDigest(dec03, null),
+                        new TrendPeriodDigest(dec02, fpB),
+                        new TrendPeriodDigest(dec01, fpA)));
+        when(mapper.latestDigestsBefore(dec01, 10)).thenReturn(List.of(
+                new TrendPeriodDigest(nov30, fpA),
+                new TrendPeriodDigest(nov29, fpA)));
+
+        var result = service.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2026-12"));
+        assertThat(result.periodStatuses()).hasSize(3);
+        assertThat(result.periodStatuses().get(0).status()).isEqualTo("UPDATED");
+        assertThat(result.periodStatuses().get(1).status()).isEqualTo("UPDATED");
+        assertThat(result.periodStatuses().get(2).date()).isEqualTo(dec01);
+        assertThat(result.periodStatuses().get(2).status()).isEqualTo("UNCHANGED");
+        assertThat(result.periodStatuses().get(2).duplicateOfDate()).isEqualTo(nov29);
+
+        // 旧库尚未执行 004 迁移：捕获 BadSqlGrammarException 自动回退纯日期查询，零报错降级。
+        service.evictHotCache();
+        when(mapper.periodDigestsInMonth(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31)))
+                .thenThrow(new BadSqlGrammarException("digest", "SELECT ...", new SQLException("Unknown column 'board_fingerprint'")));
+        when(mapper.periodsInMonth(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31)))
+                .thenReturn(List.of(dec03, dec02, dec01));
+        var fallback = service.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2026-12"));
+        assertThat(fallback.items()).containsExactly(dec03, dec02, dec01);
+        assertThat(fallback.periodStatuses()).isEmpty();
     }
 
     @ParameterizedTest(name = "拒绝非法或互斥的按月查询参数：before={0}, month={1}")

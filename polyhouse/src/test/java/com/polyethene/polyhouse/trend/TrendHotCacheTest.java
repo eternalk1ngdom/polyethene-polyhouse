@@ -112,9 +112,10 @@ class TrendHotCacheTest {
         when(mapper.publishedRange(anchor.minusDays(7), anchor.minusDays(1))).thenReturn(List.of());
         when(mapper.publishedRange(anchor.minusDays(9), anchor)).thenReturn(List.of(record));
         when(mapper.periodBounds()).thenReturn(new TrendPeriodBounds(anchor.minusDays(3), anchor));
-        when(mapper.periods(null, 15)).thenReturn(List.of(anchor));
-        when(mapper.periodsInMonth(anchor.withDayOfMonth(1), anchor.withDayOfMonth(anchor.lengthOfMonth())))
-                .thenReturn(List.of(anchor));
+        when(mapper.periodDigests(null, 15))
+                .thenReturn(List.of(new com.polyethene.polyhouse.model.entity.TrendPeriodDigest(anchor, null)));
+        when(mapper.periodDigestsInMonth(anchor.withDayOfMonth(1), anchor.withDayOfMonth(anchor.lengthOfMonth())))
+                .thenReturn(List.of(new com.polyethene.polyhouse.model.entity.TrendPeriodDigest(anchor, null)));
 
         // 1. report：最新一期命中 60s 热点缓存并顺手预热具体日期槽（5 分钟），零重复回源。
         assertThat(service.report(new TrendReportQueryDTO(null, null)).reportId()).isEqualTo(view.reportId());
@@ -136,8 +137,8 @@ class TrendHotCacheTest {
         String ym = anchor.toString().substring(0, 7);
         assertThat(service.periods(new TrendPeriodsQueryDTO("DAILY", null, null, ym)).items()).containsExactly(anchor);
         assertThat(service.periods(new TrendPeriodsQueryDTO("DAILY", null, null, ym)).items()).containsExactly(anchor);
-        verify(mapper, times(1)).periods(null, 15);
-        verify(mapper, times(1)).periodsInMonth(anchor.withDayOfMonth(1), anchor.withDayOfMonth(anchor.lengthOfMonth()));
+        verify(mapper, times(1)).periodDigests(null, 15);
+        verify(mapper, times(1)).periodDigestsInMonth(anchor.withDayOfMonth(1), anchor.withDayOfMonth(anchor.lengthOfMonth()));
 
         // 4. 59 秒内仍命中最新缓存；满 60 秒最新槽过期重查，而具体日期槽（5 分钟 TTL）依然命中。
         now.set(START.plusSeconds(59));
@@ -167,7 +168,7 @@ class TrendHotCacheTest {
         service.periods(new TrendPeriodsQueryDTO("DAILY", null, 14, null));
         verify(mapper, times(3)).latest();
         verify(mapper, times(2)).latestHeader();
-        verify(mapper, times(2)).periods(null, 15);
+        verify(mapper, times(2)).periodDigests(null, 15);
     }
 
     @Test

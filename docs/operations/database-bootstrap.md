@@ -10,6 +10,19 @@
 
 已有 `001+002` 库上线自定义登录账号改名审核前，先备份目标库并确认 `tidb_enable_check_constraint` 开启，再按序执行 [003_username_moderation.sql](../../polyhouse/sql/003_username_moderation.sql)：采用 TiDB 兼容的“先加新 `CHECK` 约束再删旧 `CHECK` 约束”顺序，将 `sys_profile_field.kind` 与 `sys_profile_submission.kind` 放开至 `('NICKNAME','AVATAR','USERNAME')`，并补充抢注查询索引 `idx_profile_kind_value`。回退前须停写并确认两表无 `kind='USERNAME'` 行，再按脚本注释中的“先加旧约束再删新约束与索引”顺序恢复。
 
+## 星潮日历轻量榜单指纹增量迁移（004）
+
+已有 `001+002` 库上线星潮 v1.1.2 选日期变动标识前，先备份目标库并执行 [004_trend_period_digest.sql](../../polyhouse/sql/004_trend_period_digest.sql)：仅在 `tool_trend_daily` 追加 1 个可空列 `board_fingerprint CHAR(64) NULL`。旧库未执行该迁移时应用会自动降级为纯日期模式且零报错。
+
+迁移完成后，新发布的日报会自动写入指纹；如需补齐此前历史旧行，可在 `polyhouse/` 下以私有环境变量提供 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` 幂等运行（先 `--dry-run` 盘点再 `--apply`）：
+
+```powershell
+java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand --dry-run
+java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand --apply
+```
+
+需要回退时，直接执行 `ALTER TABLE tool_trend_daily DROP COLUMN board_fingerprint;` 即可无损恢复，不影响历史不可变日报 `payload`。
+
 ## 建库与核对
 
 1. 本机停写并备份后，在 MySQL 客户端执行 `CREATE DATABASE polyhouse_db CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;`。使用 `USE polyhouse_db;` 选中目标。TiDB Cloud 使用控制台给出的 TLS 参数连接并明确选中目标空库。

@@ -42,6 +42,8 @@ import {
   parseYearMonth,
   shiftIsoDate,
   shiftMonth,
+  type ArchiveDateMarker,
+  type ArchiveDateMarkerTone,
   type CalendarDayCell,
   type DateRange,
 } from '../core/calendar'
@@ -50,7 +52,15 @@ import {
   type ArchiveDateResolveResult,
 } from './archive-date-picker/useArchiveDateInput'
 
-export type { ArchiveDateResolveResult }
+export type { ArchiveDateMarker, ArchiveDateMarkerTone, ArchiveDateResolveResult }
+
+/** 底栏按需图例项配置（零业务耦合） */
+export interface ArchiveDateLegendItem {
+  /** 标记圆点形态 */
+  tone: ArchiveDateMarkerTone
+  /** 图例短标签（如“更新”“同榜”） */
+  label: string
+}
 
 /** 快捷跳转胶囊配置项 */
 export interface ArchiveDateShortcut {
@@ -82,6 +92,10 @@ export interface ArchiveDatePickerProps {
   monthError?: string
   /** 可选闭区间高亮带（如近 7 日观察窗口） */
   highlightRange?: DateRange | null
+  /** 可选逐日双形态标记映射（solid 实心点 / hollow 空心环），未指定日期默认 solid */
+  dateMarkers?: ReadonlyMap<string, ArchiveDateMarker> | null
+  /** 可选底栏图例项：仅当当月实际出现 hollow 日时自动展示图例与分形态计数，平时零噪音 */
+  legendItems?: readonly ArchiveDateLegendItem[]
   /** 可选快捷跳转胶囊列表 */
   shortcuts?: readonly ArchiveDateShortcut[]
   /** 是否展示左右快速切期箭头（默认 true；整站仅 1 期时仍会自动隐藏） */
@@ -112,6 +126,8 @@ const props = withDefaults(defineProps<ArchiveDatePickerProps>(), {
   loadingMonth: false,
   monthError: '',
   highlightRange: null,
+  dateMarkers: null,
+  legendItems: () => [],
   shortcuts: () => [],
   showStepButtons: true,
   disabled: false,
@@ -235,9 +251,30 @@ const monthGrid = computed(() =>
     earliestDate: props.earliestDate,
     latestDate: props.latestDate,
     availableDates: props.availableDates,
+    dateMarkers: props.dateMarkers,
     highlightRange: props.highlightRange,
   }),
 )
+
+/** 仅当当月存在空心次形态日期且调用方提供了图例文案时才激活分形态底栏与图例，平时零噪音。 */
+const showMarkerLegend = computed(
+  () => monthGrid.value.hollowCount > 0 && props.legendItems.length > 0,
+)
+const solidLegendLabel = computed(
+  () => props.legendItems.find((item) => item.tone === 'solid')?.label ?? '',
+)
+const hollowLegendLabel = computed(
+  () => props.legendItems.find((item) => item.tone === 'hollow')?.label ?? '',
+)
+
+function dayCellAriaLabel(cell: CalendarDayCell): string {
+  const parts = [cell.date]
+  if (cell.isLatest) parts.push('最新一期')
+  if (!cell.available) parts.push('无归档内容')
+  else if (cell.markerLabel) parts.push(cell.markerLabel)
+  else parts.push('有归档内容')
+  return parts.join('，')
+}
 
 const isViewMonthLoaded = computed(
   () => !props.loadedMonths || props.loadedMonths.has(viewYearMonth.value),
@@ -1091,17 +1128,25 @@ onBeforeUnmount(() => {
               'is-in-range': cell.inRange,
               'is-range-start': cell.isRangeStart,
               'is-range-end': cell.isRangeEnd,
+              'is-marker-hollow': cell.available && cell.markerTone === 'hollow',
             }"
             :data-date="cell.date"
+            :data-marker-tone="cell.markerTone ?? undefined"
             :disabled="!cell.available"
             :aria-disabled="!cell.available ? 'true' : undefined"
             :aria-pressed="cell.selected"
-            :aria-label="`${cell.date}${cell.isLatest ? '，最新一期' : ''}${cell.available ? '，有归档内容' : '，无归档内容'}`"
+            :aria-label="dayCellAriaLabel(cell)"
+            :title="cell.markerLabel ? `${cell.date}，${cell.markerLabel}` : undefined"
             @click="selectDay(cell)"
             @keydown="onDayKeydown($event, cell)"
           >
             <span class="adp-day-num">{{ cell.day }}</span>
-            <span v-if="cell.available" class="adp-day-dot" aria-hidden="true" />
+            <span
+              v-if="cell.available"
+              class="adp-day-dot"
+              :class="{ 'is-hollow': cell.markerTone === 'hollow' }"
+              aria-hidden="true"
+            />
           </button>
         </div>
       </template>
@@ -1167,10 +1212,28 @@ onBeforeUnmount(() => {
         </template>
         <template v-else>
           <span class="adp-status-text">
-            本月 {{ monthGrid.availableCount }} {{ unitLabel }}
+            <template v-if="showMarkerLegend">
+              本月 {{ monthGrid.availableCount }} 期
+              <template v-if="solidLegendLabel">
+                · {{ monthGrid.solidCount }} {{ solidLegendLabel }}</template
+              >
+              <template v-if="hollowLegendLabel">
+                · {{ monthGrid.hollowCount }} {{ hollowLegendLabel }}</template
+              >
+            </template>
+            <template v-else> 本月 {{ monthGrid.availableCount }} {{ unitLabel }} </template>
             <template v-if="monthGrid.missingCount > 0">
               · 缺采 {{ monthGrid.missingCount }} 天</template
             >
+          </span>
+          <span v-if="showMarkerLegend" class="adp-legend" aria-hidden="true">
+            <span v-for="item in legendItems" :key="item.tone" class="adp-legend-item">
+              <span
+                class="adp-legend-dot"
+                :class="{ 'is-hollow': item.tone === 'hollow' }"
+              />
+              <span>{{ item.label }}</span>
+            </span>
           </span>
         </template>
       </footer>
@@ -1722,16 +1785,33 @@ onBeforeUnmount(() => {
   line-height: 1.2;
 }
 
+.adp-day-cell.is-marker-hollow:not(.is-selected) .adp-day-num {
+  opacity: 0.78;
+}
+
 .adp-day-dot {
-  width: 4px;
-  height: 4px;
+  width: 4.5px;
+  height: 4.5px;
   margin-top: 2px;
   border-radius: 50%;
   background: var(--adp-accent);
+  box-sizing: border-box;
+}
+
+.adp-day-dot.is-hollow {
+  width: 5.5px;
+  height: 5.5px;
+  border: 1.5px solid var(--adp-ink-muted);
+  background: transparent;
 }
 
 .adp-day-cell.is-selected .adp-day-dot {
   background: var(--adp-on-accent);
+}
+
+.adp-day-cell.is-selected .adp-day-dot.is-hollow {
+  background: transparent;
+  border-color: var(--adp-on-accent);
 }
 
 .adp-pick-grid {
@@ -1790,9 +1870,10 @@ onBeforeUnmount(() => {
 
 .adp-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 10px;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--adp-border);
@@ -1801,6 +1882,36 @@ onBeforeUnmount(() => {
 
 .adp-status-text {
   color: var(--adp-ink-muted);
+}
+
+.adp-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--adp-ink-muted);
+  white-space: nowrap;
+}
+
+.adp-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.adp-legend-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--adp-accent);
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
+.adp-legend-dot.is-hollow {
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--adp-ink-muted);
+  background: transparent;
 }
 
 .adp-status-error {

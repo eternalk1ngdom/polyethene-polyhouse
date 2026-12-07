@@ -178,6 +178,54 @@ class TrendArchiveIntegrationTest {
         assertThat(frozenDaily.presenceSummary()).isNull();
     }
 
+    @Test void migration004SupportsUnmigratedGracefulDegradationIdempotentBackfillCrossMonthMarkersAndCleanRollback() throws Exception {
+        // 1. 未执行 004 迁移前：发布、按月查询与回填均零报错优雅降级。
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-29T02:00:00Z"));
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-30T02:00:00Z"));
+        var unmigratedNov = reports.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2026-11"));
+        assertThat(unmigratedNov.items()).containsExactly(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 29));
+        assertThat(unmigratedNov.periodStatuses()).isEmpty();
+        assertThat(archive.backfillMissingFingerprints(50)).isZero();
+
+        // 2. 执行 004_trend_period_digest.sql 正向迁移，并通过独立运维命令与服务方法验证幂等回填。
+        boolean migrated = false;
+        try {
+            try (var connection = Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
+                TrendSchemaFixture.applyPeriodDigestUpgrade(connection);
+                migrated = true;
+                assertThat(com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand.run(connection, false, 50))
+                        .isEqualTo(2);
+                assertThat(com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand.run(connection, true, 50))
+                        .isEqualTo(2);
+                // 第二次运行严格幂等返回 0。
+                assertThat(com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand.run(connection, true, 50))
+                        .isZero();
+            }
+            assertThat(archive.backfillMissingFingerprints(50)).isZero();
+
+            // 3. 迁移后新发布 12-01（与 11-29/11-30 严格同榜）与 12-02（涨星刷新为有效更新）：自动落指纹且跨月准确溯源首发日 11-29。
+            archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-12-01T02:00:00Z"));
+            archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-12-02T02:00:00Z", 99));
+            var dec = reports.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2026-12"));
+            assertThat(dec.items()).containsExactly(LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 1));
+            assertThat(dec.periodStatuses()).hasSize(2);
+            assertThat(dec.periodStatuses().get(0).status()).isEqualTo("UPDATED");
+            assertThat(dec.periodStatuses().get(1).date()).isEqualTo(LocalDate.of(2026, 12, 1));
+            assertThat(dec.periodStatuses().get(1).status()).isEqualTo("UNCHANGED");
+            assertThat(dec.periodStatuses().get(1).duplicateOfDate()).isEqualTo(LocalDate.of(2026, 11, 29));
+        } finally {
+            // 4. 验证逆序回退 SQL 无损删除 board_fingerprint 列，不影响历史不可变日报与后续优雅降级读取。
+            if (migrated) {
+                jdbc.execute("ALTER TABLE tool_trend_daily DROP COLUMN board_fingerprint");
+            }
+        }
+        reports.evictHotCache();
+        var afterRollback = reports.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2026-12"));
+        assertThat(afterRollback.items()).containsExactly(LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 1));
+        assertThat(afterRollback.periodStatuses()).isEmpty();
+        assertThat(reports.report(new TrendReportQueryDTO("DAILY", "2026-12-02")).items()).isNotEmpty();
+    }
+
     @Test void publicationFailureRollsBackBothCandidateAndDayPointer() {
         var failing = mock(TrendMapper.class, org.mockito.AdditionalAnswers.delegatesTo(mapper));
         doReturn(0).when(failing).publish(any(), any());

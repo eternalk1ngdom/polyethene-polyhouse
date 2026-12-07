@@ -9,14 +9,17 @@ import com.polyethene.polyhouse.mapper.TrendMapper;
 import com.polyethene.polyhouse.model.dto.TrendPeriodsQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendReportQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendWindowQueryDTO;
+import com.polyethene.polyhouse.model.entity.TrendPeriodDigest;
 import com.polyethene.polyhouse.model.entity.TrendReportRecord;
 import com.polyethene.polyhouse.model.vo.TrendPeriodsVO;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.model.vo.TrendWindowStatsVO;
 import com.polyethene.polyhouse.service.trend.TrendMemoryCache;
 import com.polyethene.polyhouse.service.trend.TrendPresenceCalculator;
+import com.polyethene.polyhouse.service.trend.TrendSnapshotDiffer;
 import com.polyethene.polyhouse.service.trend.TrendWindowAggregator;
 import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -29,7 +32,9 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
@@ -44,6 +49,8 @@ public class TrendReportService {
     private static final int REPORT_CACHE_LIMIT = 24;
     private static final int WINDOW_CACHE_LIMIT = 24;
     private static final int PERIODS_CACHE_LIMIT = 32;
+    /** 跨月/跨页查询同榜首发日时向前多读的轻量指纹条数（最多 10 行 < 1 KB）。 */
+    private static final int DIGEST_PRIOR_LOOKBACK = 10;
     private static final Duration LATEST_TTL = Duration.ofSeconds(60);
     private static final Duration SPECIFIC_TTL = Duration.ofMinutes(5);
     private static final Duration PERIODS_TTL = Duration.ofSeconds(60);
@@ -199,21 +206,103 @@ public class TrendReportService {
             var bounds = mapper.periodBounds();
             LocalDate earliest = bounds == null ? null : bounds.earliestDate();
             LocalDate latest = bounds == null ? null : bounds.latestDate();
-            final TrendPeriodsVO result;
-            if (month != null) {
-                var monthDates = mapper.periodsInMonth(month.atDay(1), month.atEndOfMonth());
-                result = new TrendPeriodsVO("DAILY", monthDates == null ? List.of() : monthDates, null, earliest, latest);
-            } else {
-                var dates = mapper.periods(before, request.limit() + 1);
-                boolean more = dates.size() > request.limit();
-                var page = dates.subList(0, Math.min(dates.size(), request.limit()));
-                result = new TrendPeriodsVO("DAILY", page, more ? page.getLast() : null, earliest, latest);
-            }
+            final TrendPeriodsVO result = month != null
+                    ? loadMonthPeriods(month, earliest, latest)
+                    : loadPagedPeriods(before, request.limit(), earliest, latest);
             if (epoch == cacheEpoch.get()) {
                 periodsHotCache.put(cacheKey, result, PERIODS_TTL, epoch);
             }
             return result;
         } catch (DataAccessException failure) { throw unavailable(); }
+    }
+
+    private TrendPeriodsVO loadMonthPeriods(YearMonth month, LocalDate earliest, LocalDate latest) {
+        LocalDate start = month.atDay(1);
+        LocalDate end = month.atEndOfMonth();
+        try {
+            var digests = mapper.periodDigestsInMonth(start, end);
+            List<TrendPeriodDigest> safeDigests = digests == null ? List.of() : digests;
+            List<LocalDate> dates = safeDigests.stream().map(TrendPeriodDigest::periodDate).toList();
+            List<TrendPeriodsVO.PeriodStatus> statuses = buildPeriodStatuses(safeDigests);
+            return new TrendPeriodsVO("DAILY", dates, null, earliest, latest, statuses);
+        } catch (BadSqlGrammarException unmigrated) {
+            // 旧库尚未执行 004_trend_period_digest.sql 时自动退回纯日期查询，零报错降级。
+            LOGGER.debug("004 榜单指纹列尚未迁移，按月查询退回纯日期模式：month={}", month);
+            var monthDates = mapper.periodsInMonth(start, end);
+            return new TrendPeriodsVO("DAILY", monthDates == null ? List.of() : monthDates, null, earliest, latest);
+        }
+    }
+
+    private TrendPeriodsVO loadPagedPeriods(LocalDate before, int limit, LocalDate earliest, LocalDate latest) {
+        try {
+            var digests = mapper.periodDigests(before, limit + 1);
+            List<TrendPeriodDigest> safeDigests = digests == null ? List.of() : digests;
+            boolean more = safeDigests.size() > limit;
+            var pageDigests = safeDigests.subList(0, Math.min(safeDigests.size(), limit));
+            List<LocalDate> page = pageDigests.stream().map(TrendPeriodDigest::periodDate).toList();
+            List<TrendPeriodsVO.PeriodStatus> statuses = buildPeriodStatuses(pageDigests);
+            return new TrendPeriodsVO("DAILY", page, more ? page.getLast() : null, earliest, latest, statuses);
+        } catch (BadSqlGrammarException unmigrated) {
+            LOGGER.debug("004 榜单指纹列尚未迁移，游标分页退回纯日期模式：before={}", before);
+            var dates = mapper.periods(before, limit + 1);
+            List<LocalDate> safeDates = dates == null ? List.of() : dates;
+            boolean more = safeDates.size() > limit;
+            var page = safeDates.subList(0, Math.min(safeDates.size(), limit));
+            return new TrendPeriodsVO("DAILY", page, more ? page.getLast() : null, earliest, latest);
+        }
+    }
+
+    /**
+     * 基于轻量 64 位指纹邻期比对推导各期 UPDATED / UNCHANGED 与首发更新日；
+     * 未回填（fingerprint=null）的旧行保守记为 UPDATED 并断开同榜链，绝不假阳性误标。
+     */
+    private List<TrendPeriodsVO.PeriodStatus> buildPeriodStatuses(List<TrendPeriodDigest> descDigests) {
+        if (descDigests.isEmpty()) {
+            return List.of();
+        }
+        boolean hasAnyFingerprint = descDigests.stream()
+                .anyMatch(d -> d.boardFingerprint() != null && !d.boardFingerprint().isBlank());
+        if (!hasAnyFingerprint) {
+            return List.of();
+        }
+        LocalDate oldestInPage = descDigests.getLast().periodDate();
+        List<TrendPeriodDigest> priorDesc = mapper.latestDigestsBefore(oldestInPage, DIGEST_PRIOR_LOOKBACK);
+        List<TrendPeriodDigest> ascTimeline = new ArrayList<>((priorDesc == null ? 0 : priorDesc.size()) + descDigests.size());
+        if (priorDesc != null) {
+            for (int i = priorDesc.size() - 1; i >= 0; i--) {
+                ascTimeline.add(priorDesc.get(i));
+            }
+        }
+        for (int i = descDigests.size() - 1; i >= 0; i--) {
+            ascTimeline.add(descDigests.get(i));
+        }
+
+        Map<LocalDate, TrendPeriodsVO.PeriodStatus> statusByDate = new HashMap<>(descDigests.size() * 2);
+        String currentEffectiveFp = null;
+        LocalDate currentEffectiveDate = null;
+        for (var digest : ascTimeline) {
+            String fp = digest.boardFingerprint();
+            if (fp == null || fp.isBlank()) {
+                statusByDate.put(digest.periodDate(),
+                        new TrendPeriodsVO.PeriodStatus(digest.periodDate(), TrendSnapshotDiffer.STATUS_UPDATED, null));
+                currentEffectiveFp = null;
+                currentEffectiveDate = null;
+            } else if (fp.equals(currentEffectiveFp)) {
+                statusByDate.put(digest.periodDate(),
+                        new TrendPeriodsVO.PeriodStatus(digest.periodDate(), TrendSnapshotDiffer.STATUS_UNCHANGED, currentEffectiveDate));
+            } else {
+                statusByDate.put(digest.periodDate(),
+                        new TrendPeriodsVO.PeriodStatus(digest.periodDate(), TrendSnapshotDiffer.STATUS_UPDATED, null));
+                currentEffectiveFp = fp;
+                currentEffectiveDate = digest.periodDate();
+            }
+        }
+
+        List<TrendPeriodsVO.PeriodStatus> orderedDesc = new ArrayList<>(descDigests.size());
+        for (var digest : descDigests) {
+            orderedDesc.add(statusByDate.get(digest.periodDate()));
+        }
+        return orderedDesc;
     }
 
     /** 基于已发布日榜做 7 日窗口确定性统计；优先命中进程内热点缓存，锚点无日报返回 404，绝不触发采集或模型调用。 */

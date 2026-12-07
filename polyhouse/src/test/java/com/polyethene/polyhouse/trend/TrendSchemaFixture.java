@@ -22,6 +22,12 @@ final class TrendSchemaFixture {
         }
     }
 
+    /** 在已有 001+002 随机隔离库上追加执行 004 星潮轻量榜单指纹迁移脚本。 */
+    static void applyPeriodDigestUpgrade(Connection connection) {
+        ScriptUtils.executeSqlScript(connection,
+                new EncodedResource(new FileSystemResource("sql/004_trend_period_digest.sql"), StandardCharsets.UTF_8));
+    }
+
     /** 仅抓取指定表的当前 CREATE TABLE 语句，供单测验证删表回退后原地重建同结构表。 */
     static List<String> snapshotDdl(JdbcTemplate jdbc, List<String> tables) {
         List<String> ddls = new ArrayList<>(tables.size());

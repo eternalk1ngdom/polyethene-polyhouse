@@ -92,6 +92,17 @@ export interface TrendProject {
   presence: TrendPresence | null
 }
 
+const boardStatuses = ['UPDATED', 'UNCHANGED'] as const
+
+export type TrendBoardStatus = (typeof boardStatuses)[number]
+
+/** 单期已发布日报的榜单变动状态，供日历区分更新日与严格同榜日。 */
+export interface TrendPeriodStatus {
+  date: string
+  status: TrendBoardStatus
+  duplicateOfDate: string | null
+}
+
 export interface TrendReport {
   reportId: string
   periodType: 'DAILY'
@@ -102,6 +113,10 @@ export interface TrendReport {
   insightComplete: boolean
   items: TrendProject[]
   presenceSummary: TrendPresenceSummary | null
+  /** 当期相对前序已发布日报的榜单变动状态（UPDATED / UNCHANGED），无基线或旧后端为 null。 */
+  boardStatus: TrendBoardStatus | null
+  /** 仅 boardStatus === 'UNCHANGED' 时非空，指向本轮连续同榜的首发有效更新日。 */
+  duplicateOfDate: string | null
 }
 
 export interface TrendPeriods {
@@ -110,6 +125,8 @@ export interface TrendPeriods {
   nextBefore: string | null
   earliestDate: string | null
   latestDate: string | null
+  /** 可选的逐期榜单变动状态列表；旧库未迁移或无指纹数据时为空数组。 */
+  periodStatuses: TrendPeriodStatus[]
 }
 
 const windowSampleStatuses = ['INSUFFICIENT', 'LIMITED', 'SUFFICIENT'] as const
@@ -289,6 +306,15 @@ function project(value: unknown): TrendProject {
   }
 }
 
+function periodStatus(value: unknown): TrendPeriodStatus {
+  const row = object(value)
+  return {
+    date: date(row.date),
+    status: choice(row.status, boardStatuses),
+    duplicateOfDate: optional(row.duplicateOfDate, date),
+  }
+}
+
 function report(value: unknown): TrendReport {
   const row = object(value)
   return {
@@ -301,6 +327,8 @@ function report(value: unknown): TrendReport {
     insightComplete: truth(row.insightComplete),
     items: list(row.items, 25, project),
     presenceSummary: optional(row.presenceSummary, presenceSummary),
+    boardStatus: optional(row.boardStatus, (v) => choice(v, boardStatuses)),
+    duplicateOfDate: optional(row.duplicateOfDate, date),
   }
 }
 
@@ -313,6 +341,10 @@ function periods(value: unknown): TrendPeriods {
     nextBefore: optional(row.nextBefore, date),
     earliestDate: optional(row.earliestDate, date),
     latestDate: optional(row.latestDate, date),
+    periodStatuses:
+      row.periodStatuses === undefined || row.periodStatuses === null
+        ? []
+        : list(row.periodStatuses, 31, periodStatus),
   }
 }
 
@@ -415,7 +447,7 @@ function windowStats(value: unknown): TrendWindowStats {
     windowDays: whole(row.windowDays),
     coveredDays: whole(row.coveredDays),
     coveredDates: list(row.coveredDates, 7, date),
-    missingDates: list(row.missingDates, 7, date),
+    missingDates: list(row.missingDates, 10, date),
     sampleStatus: choice(row.sampleStatus, windowSampleStatuses),
     anchorSummary: windowAnchorSummary(row.anchorSummary),
     windowSummary: windowSummary(row.windowSummary),

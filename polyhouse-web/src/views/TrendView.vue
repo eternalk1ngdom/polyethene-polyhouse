@@ -4,7 +4,10 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { ElButton, ElIcon } from 'element-plus'
 import { Back, TopRight } from '@element-plus/icons-vue'
 import { isTrendDate } from '../api/trend'
-import ArchiveDatePicker from '../components/ArchiveDatePicker.vue'
+import ArchiveDatePicker, {
+  type ArchiveDateLegendItem,
+  type ArchiveDateMarker,
+} from '../components/ArchiveDatePicker.vue'
 import { starTide } from '../config/starTide'
 import { buildTrailingDateRange } from '../core/calendar'
 import { useUserStore } from '../stores/useUserStore'
@@ -49,6 +52,7 @@ const {
   noReport,
   loadReport,
   dates,
+  periodStatuses,
   earliestDate,
   latestDate,
   loadedMonths,
@@ -70,8 +74,30 @@ const anchorDate = computed(() => selectedDate.value || effectiveLatestDate.valu
 const availableDates = computed(() =>
   [...new Set([report.value?.periodKey ?? '', ...dates.value].filter(Boolean))].sort().reverse(),
 )
+const calendarLegendItems: readonly ArchiveDateLegendItem[] = [
+  { tone: 'solid', label: '更新' },
+  { tone: 'hollow', label: '同榜' },
+]
+/** 按后端逐期变动状态生成日历双形态标记（更新=实心点 / 同榜=空心环），公共日历组件保持零星潮业务耦合。 */
+const calendarDateMarkers = computed<ReadonlyMap<string, ArchiveDateMarker>>(() => {
+  const markers = new Map<string, ArchiveDateMarker>()
+  for (const [dateKey, info] of periodStatuses.value) {
+    if (info.status === 'UNCHANGED') {
+      markers.set(dateKey, {
+        tone: 'hollow',
+        label: info.duplicateOfDate
+          ? `与 ${shortTrendDate(info.duplicateOfDate)} 榜单一致（未刷新）`
+          : '与前一期榜单一致（未刷新）',
+      })
+    }
+  }
+  return markers
+})
 const windowHighlightRange = computed(() => {
   if (!isWindowView.value || !anchorDate.value) return null
+  if (windowStats.value && windowStats.value.anchorDate === anchorDate.value) {
+    return { start: windowStats.value.windowStart, end: windowStats.value.windowEnd }
+  }
   return buildTrailingDateRange(anchorDate.value, 7)
 })
 /** 页头实时展示的有效锚点日期：风向视图跟随窗口锚点，日报视图跟随已加载期号。 */
@@ -97,6 +123,17 @@ const category = computed<TrendCategoryFilter | ''>(() =>
 const onlyNew = computed(() => route.query.fresh === '1')
 const presenceSummary = computed(() => report.value?.presenceSummary ?? null)
 const newFaceCount = computed(() => presenceSummary.value?.newCount ?? 0)
+const isUnchangedBoard = computed(() => report.value?.boardStatus === 'UNCHANGED')
+const duplicateSourceDate = computed(() => report.value?.duplicateOfDate ?? null)
+const freshToggleTitle = computed(() => {
+  if (onlyNew.value) return undefined
+  if (isUnchangedBoard.value) {
+    return duplicateSourceDate.value
+      ? `本期榜单与 ${shortTrendDate(duplicateSourceDate.value)} 一致`
+      : '本期榜单与上期一致'
+  }
+  return !presenceSummary.value ? '暂无上期榜单可供对比' : undefined
+})
 const languages = computed(() => {
   const counts = new Map<string, number>()
   for (const item of report.value?.items ?? []) {
@@ -387,6 +424,8 @@ watch(
             :loading-month="loadingMonth"
             :month-error="monthError"
             :highlight-range="windowHighlightRange"
+            :date-markers="calendarDateMarkers"
+            :legend-items="calendarLegendItems"
             aria-label="日报日期"
             unit-label="期有日报"
             item-noun="日报"
@@ -432,7 +471,7 @@ watch(
             :class="{ active: onlyNew }"
             :aria-pressed="onlyNew"
             :disabled="!onlyNew && (!presenceSummary || newFaceCount === 0)"
-            :title="!presenceSummary && !onlyNew ? '暂无上期榜单可供对比' : undefined"
+            :title="freshToggleTitle"
             @click="toggleOnlyNew"
           >
             {{ presenceSummary || onlyNew ? `只看新面孔 (${newFaceCount})` : '只看新面孔' }}
@@ -471,6 +510,30 @@ watch(
           <div class="section-head">
             <div class="head-title">
               <h2 ref="listHeading" tabindex="-1">开源日刊</h2>
+              <button
+                v-if="isUnchangedBoard && duplicateSourceDate"
+                type="button"
+                class="status-tag status-tag--unchanged"
+                :aria-label="`与 ${duplicateSourceDate} 同榜，点击跳至 ${duplicateSourceDate} 更新日`"
+                :title="`本期榜单与 ${duplicateSourceDate} 完全一致（未刷新），点击跳至更新日`"
+                @click="selectDate(duplicateSourceDate)"
+              >
+                <span class="jump-label-full"
+                  >与 {{ shortTrendDate(duplicateSourceDate) }} 同榜 ·
+                  <span class="jump-action">跳至更新日</span></span
+                >
+                <span class="jump-label-short"
+                  >同 {{ shortTrendDate(duplicateSourceDate) }} 榜 ·
+                  <span class="jump-action">跳转</span></span
+                >
+              </button>
+              <span
+                v-else-if="isUnchangedBoard"
+                class="status-tag status-tag--unchanged-static"
+                role="status"
+                title="本期榜单与上期完全一致，未计入新增上榜或连榜递增。"
+                >榜单未刷新</span
+              >
               <span
                 v-if="!report.insightComplete"
                 class="status-tag"
@@ -482,7 +545,13 @@ watch(
             <p class="meta">
               <time :datetime="report.periodKey">{{ report.periodKey }}</time>
               <span>本期 {{ report.items.length }} 个项目</span>
-              <span v-if="presenceSummary">今日新上榜 {{ presenceSummary.newCount }} 个</span>
+              <span v-if="isUnchangedBoard"
+                >较 {{ duplicateSourceDate ? shortTrendDate(duplicateSourceDate) : '上期' }}
+                榜单无变动</span
+              >
+              <span v-else-if="presenceSummary"
+                >今日新上榜 {{ presenceSummary.newCount }} 个</span
+              >
               <span>采集于 {{ trendTime(report.capturedAt) }}（北京时间）</span>
             </p>
             <a class="utility" :href="report.sourceUrl" target="_blank" rel="noopener noreferrer"
@@ -845,15 +914,48 @@ select:focus-visible {
   font-size: 25px;
   letter-spacing: -0.04em;
 }
-/* 与七日风向状态标签保持同一报刊语汇，同行展示缺稿状态以消除切日时的纵向版面跳动。 */
+/* 与七日风向状态标签保持同一报刊语汇，同行展示缺稿或同榜状态以消除切日时的纵向版面跳动。 */
 .status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.4;
   padding: 3px 10px;
+  border: 1px solid transparent;
   border-radius: 999px;
   background: var(--st-warn-bg);
   color: var(--st-warn-ink);
   white-space: nowrap;
+}
+.status-tag--unchanged,
+.status-tag--unchanged-static {
+  background: var(--st-card-soft);
+  border-color: var(--st-line-strong);
+  color: var(--st-muted);
+}
+.status-tag--unchanged {
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.status-tag--unchanged .jump-action {
+  color: var(--st-link);
+}
+.status-tag--unchanged .jump-label-short {
+  display: none;
+}
+.status-tag--unchanged:hover {
+  background: var(--st-card-hover);
+}
+.status-tag--unchanged:active {
+  border-color: var(--st-accent);
+}
+.status-tag--unchanged:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
 }
 .meta,
 .columns {
@@ -1016,6 +1118,19 @@ select:focus-visible {
   }
   .section-head {
     margin-top: 16px;
+  }
+  .head-title {
+    gap: 4px 7px;
+  }
+  .status-tag--unchanged {
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+  .status-tag--unchanged .jump-label-full {
+    display: none;
+  }
+  .status-tag--unchanged .jump-label-short {
+    display: inline;
   }
   .dropped-item {
     grid-template-columns: 34px minmax(0, 1fr) auto;
