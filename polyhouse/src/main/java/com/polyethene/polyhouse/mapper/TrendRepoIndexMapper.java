@@ -1,5 +1,6 @@
 package com.polyethene.polyhouse.mapper;
 
+import com.polyethene.polyhouse.model.entity.TrendCatalogFacetCount;
 import com.polyethene.polyhouse.model.entity.TrendRepoAppearanceRecord;
 import com.polyethene.polyhouse.model.entity.TrendRepoCatalogRecord;
 import org.apache.ibatis.annotations.*;
@@ -151,4 +152,111 @@ public interface TrendRepoIndexMapper {
         """)
     @Options(timeout = 3)
     String findLatestRepoKeyByAppearanceFullName(@Param("fullName") String fullName);
+
+    /** 统计全站去重项目目录总容量（无过滤条件）。 */
+    @Select("SELECT COUNT(*) FROM tool_trend_repo_catalog")
+    @Options(timeout = 3)
+    long countCatalogTotal();
+
+    /** 查询资料库最新收录的有效上榜日期。 */
+    @Select("SELECT MAX(latest_period_date) FROM tool_trend_repo_catalog")
+    @Options(timeout = 3)
+    LocalDate findCatalogLatestDate();
+
+    /** 聚合全站非空编程语言分布（按项目数降序、语言名升序，最多返回前 60 种）。 */
+    @Select("""
+        SELECT primary_language AS name, COUNT(*) AS count
+        FROM tool_trend_repo_catalog
+        WHERE primary_language IS NOT NULL AND primary_language <> ''
+        GROUP BY primary_language
+        ORDER BY count DESC, name ASC
+        LIMIT 60
+        """)
+    @Options(timeout = 3)
+    List<TrendCatalogFacetCount> findCatalogLanguageCounts();
+
+    /** 聚合全站已分类技术赛道分布（按项目数降序）。 */
+    @Select("""
+        SELECT latest_category AS name, COUNT(*) AS count
+        FROM tool_trend_repo_catalog
+        WHERE latest_category IS NOT NULL AND latest_category <> ''
+        GROUP BY latest_category
+        ORDER BY count DESC, name ASC
+        """)
+    @Options(timeout = 3)
+    List<TrendCatalogFacetCount> findCatalogCategoryCounts();
+
+    /** 统计当前资料库检索与筛选条件命中的项目总数（全部参数绑定且显式转义 LIKE 通配符）。 */
+    @Select("""
+        <script>
+        SELECT COUNT(*)
+        FROM tool_trend_repo_catalog
+        <where>
+            <if test="qPattern != null">
+                AND (
+                    full_name LIKE #{qPattern} ESCAPE '\\\\'
+                    OR latest_definition LIKE #{qPattern} ESCAPE '\\\\'
+                    OR description LIKE #{qPattern} ESCAPE '\\\\'
+                )
+            </if>
+            <if test="cat != null">AND latest_category = #{cat}</if>
+            <if test="lang != null">AND primary_language = #{lang}</if>
+            <if test="risingOnly">AND is_rising_star = 1</if>
+        </where>
+        </script>
+        """)
+    @Options(timeout = 3)
+    long countCatalogSearch(@Param("qPattern") String qPattern,
+                            @Param("cat") String cat,
+                            @Param("lang") String lang,
+                            @Param("risingOnly") boolean risingOnly);
+
+    /**
+     * 分页检索全站去重开源项目目录；动态排序严格由服务端白名单 choose 静态分支选择，绝不拼接原始排序字符串。
+     */
+    @Select("""
+        <script>
+        SELECT repo_key, repository_id, full_name, repo_url,
+               first_period_date, latest_period_date, effective_days,
+               best_rank, latest_rank, latest_total_stars, peak_stars_added, latest_stars_added,
+               primary_language, latest_category, has_insight, is_rising_star,
+               latest_definition, description, updated_at
+        FROM tool_trend_repo_catalog
+        <where>
+            <if test="qPattern != null">
+                AND (
+                    full_name LIKE #{qPattern} ESCAPE '\\\\'
+                    OR latest_definition LIKE #{qPattern} ESCAPE '\\\\'
+                    OR description LIKE #{qPattern} ESCAPE '\\\\'
+                )
+            </if>
+            <if test="cat != null">AND latest_category = #{cat}</if>
+            <if test="lang != null">AND primary_language = #{lang}</if>
+            <if test="risingOnly">AND is_rising_star = 1</if>
+        </where>
+        <choose>
+            <when test="sort == 'days'">
+                ORDER BY effective_days DESC, latest_period_date DESC, best_rank ASC
+            </when>
+            <when test="sort == 'peak_stars'">
+                ORDER BY (peak_stars_added IS NULL) ASC, peak_stars_added DESC, latest_period_date DESC, best_rank ASC
+            </when>
+            <when test="sort == 'total_stars'">
+                ORDER BY (latest_total_stars IS NULL) ASC, latest_total_stars DESC, latest_period_date DESC, best_rank ASC
+            </when>
+            <otherwise>
+                ORDER BY latest_period_date DESC, best_rank ASC, effective_days DESC
+            </otherwise>
+        </choose>
+        LIMIT #{limit} OFFSET #{offset}
+        </script>
+        """)
+    @Options(timeout = 3)
+    List<TrendRepoCatalogRecord> searchCatalog(@Param("qPattern") String qPattern,
+                                               @Param("cat") String cat,
+                                               @Param("lang") String lang,
+                                               @Param("risingOnly") boolean risingOnly,
+                                               @Param("sort") String sort,
+                                               @Param("limit") int limit,
+                                               @Param("offset") int offset);
 }

@@ -3,7 +3,11 @@ import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { ElButton, ElIcon } from 'element-plus'
 import { Back, TopRight } from '@element-plus/icons-vue'
-import { isTrendDate } from '../api/trend'
+import {
+  isTrendDate,
+  trendArchiveSorts,
+  type TrendArchiveSort,
+} from '../api/trend'
 import ArchiveDatePicker, {
   type ArchiveDateLegendItem,
   type ArchiveDateMarker,
@@ -11,7 +15,11 @@ import ArchiveDatePicker, {
 import { starTide } from '../config/starTide'
 import { buildTrailingDateRange } from '../core/calendar'
 import { useUserStore } from '../stores/useUserStore'
-import { loadTrendWindowOverview, prefetchRoute } from '../utils/routePrefetch'
+import {
+  loadTrendArchiveCatalog,
+  loadTrendWindowOverview,
+  prefetchRoute,
+} from '../utils/routePrefetch'
 import {
   buildTrendHeaderMeta,
   categoryCounts,
@@ -30,12 +38,16 @@ import {
   type TrendCategoryFilter,
 } from '../features/trend/presentation'
 import { useTrendEdition } from '../features/trend/useTrendEdition'
+import type { ArchiveQueryPatch } from '../features/trend/TrendArchiveCatalog.vue'
 import TrendProjectEntry from '../features/trend/TrendProjectEntry.vue'
 import TrendSiblingNav from '../features/trend/TrendSiblingNav.vue'
 import TrendSkeleton from '../features/trend/TrendSkeleton.vue'
 
-// 「七日风向」与简报非日刊首屏必需，按需拆包加载，显著削减首次进入星潮的 JS/CSS 阻塞体积。
+// 「趋势风向」与「开源资料库」非日刊首屏必需，按需拆包加载，显著削减首次进入星潮的 JS/CSS 阻塞体积。
 const TrendWindowOverview = defineAsyncComponent(loadTrendWindowOverview)
+const TrendArchiveCatalog = defineAsyncComponent(loadTrendArchiveCatalog)
+
+type TrendPrimaryView = 'daily' | 'window' | 'archive'
 
 const route = useRoute()
 const router = useRouter()
@@ -44,7 +56,13 @@ const owner = computed(
   () => user.isLoggedIn && user.user?.role === 'OWNER' && !user.requiresPasswordChange,
 )
 const directory = computed(() => route.name === starTide.name)
-const isWindowView = computed(() => directory.value && route.query.view === 'window')
+const activeView = computed<TrendPrimaryView>(() => {
+  if (route.query.view === 'window') return 'window'
+  if (route.query.view === 'archive') return 'archive'
+  return 'daily'
+})
+const isWindowView = computed(() => directory.value && activeView.value === 'window')
+const isArchiveView = computed(() => directory.value && activeView.value === 'archive')
 const edition = computed(() => (directory.value ? route.query.date : route.params.date))
 const {
   report,
@@ -108,15 +126,41 @@ const headerDate = computed(() => {
     : (report.value?.periodKey ?? anchorDate.value)
   return isTrendDate(candidate) ? candidate : ''
 })
-/** 页头左侧克制副文与右侧斜体日期水印。 */
-const headerMeta = computed(() =>
-  buildTrendHeaderMeta({
+/** 页头左侧克制副文与右侧斜体日期水印；资料库视图展示全历史检索副文。 */
+const headerMeta = computed(() => {
+  if (isArchiveView.value) {
+    return {
+      subtitle: '开源资料库 · 按项目去重检索全站中文精读',
+      watermark: null,
+    }
+  }
+  return buildTrendHeaderMeta({
     isWindowView: isWindowView.value,
     date: headerDate.value,
     windowStart: windowStats.value?.windowStart ?? windowHighlightRange.value?.start ?? null,
     windowEnd: windowStats.value?.anchorDate ?? windowHighlightRange.value?.end ?? null,
-  }),
+  })
+})
+/** 全站开源资料库 URL 同步查询态，确保进入详情再返回原样还原搜索词、筛选条件与页码。 */
+const archiveQ = computed(() => (typeof route.query.aq === 'string' ? route.query.aq : ''))
+const archiveCat = computed(() =>
+  typeof route.query.acat === 'string' &&
+  (trendCategoryKeys as readonly string[]).includes(route.query.acat)
+    ? route.query.acat
+    : '',
 )
+const archiveLang = computed(() => (typeof route.query.alang === 'string' ? route.query.alang : ''))
+const archiveRising = computed(() => route.query.arising === '1')
+const archiveSort = computed<TrendArchiveSort>(() =>
+  typeof route.query.asort === 'string' &&
+  (trendArchiveSorts as readonly string[]).includes(route.query.asort)
+    ? (route.query.asort as TrendArchiveSort)
+    : 'latest',
+)
+const archivePage = computed(() => {
+  const raw = typeof route.query.apage === 'string' ? Number(route.query.apage) : 1
+  return Number.isInteger(raw) && raw >= 1 && raw <= 50 ? raw : 1
+})
 const language = computed(() => (typeof route.query.lang === 'string' ? route.query.lang : ''))
 const category = computed<TrendCategoryFilter | ''>(() =>
   isTrendCategoryFilter(route.query.cat) ? route.query.cat : '',
@@ -190,15 +234,43 @@ const project = computed(() =>
 const listHeading = ref<HTMLElement>()
 const detailPanel = ref<HTMLElement>()
 
+function archiveQueryFields(override?: ArchiveQueryPatch) {
+  const q = override?.q !== undefined ? override.q : archiveQ.value
+  const cat = override?.cat !== undefined ? override.cat : archiveCat.value
+  const lang = override?.lang !== undefined ? override.lang : archiveLang.value
+  const rising = override?.risingOnly !== undefined ? override.risingOnly : archiveRising.value
+  const sort = override?.sort !== undefined ? override.sort : archiveSort.value
+  const page = override?.page !== undefined ? override.page : archivePage.value
+  return {
+    aq: q || undefined,
+    acat: cat || undefined,
+    alang: lang || undefined,
+    arising: rising ? '1' : undefined,
+    asort: sort !== 'latest' ? sort : undefined,
+    apage: page > 1 ? String(page) : undefined,
+  }
+}
+
 function directoryLocation(
   date: string,
   lang: string,
   cat = '',
   at?: string,
-  view?: 'window',
+  view?: 'window' | 'archive',
   fresh = false,
   rising = false,
+  archivePatch?: ArchiveQueryPatch,
 ) {
+  if (view === 'archive') {
+    return {
+      name: starTide.name,
+      query: {
+        view: 'archive',
+        ...archiveQueryFields(archivePatch),
+        at,
+      },
+    }
+  }
   return {
     name: starTide.name,
     query: {
@@ -212,14 +284,19 @@ function directoryLocation(
     },
   }
 }
-const returnView = computed<'window' | undefined>(() =>
-  route.query.view === 'window' ? 'window' : undefined,
+const returnView = computed<'window' | 'archive' | undefined>(() =>
+  route.query.view === 'window'
+    ? 'window'
+    : route.query.view === 'archive'
+      ? 'archive'
+      : undefined,
 )
 /** 从七日风向跳往历史某日站内精读页时，保留原七日风向锚点日以便返回原窗口。 */
 const windowReturnDate = computed(() =>
   isTrendDate(route.query.windowDate) ? route.query.windowDate : '',
 )
 const inWindowContext = computed(() => isWindowView.value || returnView.value === 'window')
+const inArchiveContext = computed(() => isArchiveView.value || returnView.value === 'archive')
 const returnTo = computed(() =>
   directoryLocation(
     returnView.value === 'window' && windowReturnDate.value
@@ -235,8 +312,8 @@ const returnTo = computed(() =>
 )
 const neighbors = computed(() => {
   if (!report.value || !project.value) return null
-  // 从七日风向进入时沿整期排名连读；从日刊进入时沿当前筛选结果连读，不在结果内则自动退回整期。
-  const list = inWindowContext.value ? report.value.items : entries.value
+  // 从趋势风向或开源资料库进入时沿整期排名连读；从日刊进入时沿当前筛选结果连读，不在结果内则自动退回整期。
+  const list = inWindowContext.value || inArchiveContext.value ? report.value.items : entries.value
   return siblingProjects(list, report.value.items, project.value.fullName)
 })
 const neighborScope = computed(() => {
@@ -254,6 +331,16 @@ function detailLocation(name: string, targetDate?: string) {
   const [owner, repo] = name.split('/')
   const period =
     targetDate && isTrendDate(targetDate) ? targetDate : report.value?.periodKey
+  if (inArchiveContext.value) {
+    return {
+      name: 'star-tide-project',
+      params: { date: period, owner, repo },
+      query: {
+        view: 'archive',
+        ...archiveQueryFields(),
+      },
+    }
+  }
   const windowAnchor = isWindowView.value
     ? (windowStats.value?.anchorDate ?? report.value?.periodKey ?? '')
     : windowReturnDate.value
@@ -285,24 +372,38 @@ function ordinaryClick(event: MouseEvent) {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 }
 async function openProject(event: MouseEvent, name: string, targetDate?: string) {
-  if (!ordinaryClick(event) || !report.value) return
+  if (!ordinaryClick(event)) return
+  if (!isArchiveView.value && !report.value) return
   event.preventDefault()
   const destination = detailLocation(name, targetDate)
   // 先固定实际期号与当前视图，跨午夜或刷新详情后仍可后退到同一期与原位置。
   const originDate = isWindowView.value
-    ? (windowStats.value?.anchorDate ?? report.value.periodKey)
-    : report.value.periodKey
+    ? (windowStats.value?.anchorDate ?? report.value?.periodKey ?? '')
+    : (report.value?.periodKey ?? '')
+  const originView = isArchiveView.value
+    ? 'archive'
+    : isWindowView.value
+      ? 'window'
+      : undefined
   const origin = directoryLocation(
     originDate,
     language.value,
     category.value,
     name,
-    isWindowView.value ? 'window' : undefined,
+    originView,
     onlyNew.value,
     onlyRising.value,
   )
   await router.replace({ ...origin, state: { tideScroll: window.scrollY }, force: true })
   await router.push({ ...destination, state: { tideOrigin: router.currentRoute.value.fullPath } })
+}
+/** 开源资料库查询条件变动时同步更新 URL query，确保刷新与详情返回零丢失。 */
+function updateArchiveQuery(patch: ArchiveQueryPatch) {
+  void router.replace(directoryLocation('', '', '', undefined, 'archive', false, false, patch))
+}
+/** 一键清空日刊全部筛选条件。 */
+function clearDailyFilters() {
+  void router.replace(directoryLocation(selectedDate.value, '', '', undefined, undefined, false, false))
 }
 /** 从七日风向样本脉搏条直接打开某一天的开源日刊。 */
 function openDailyDate(targetDate: string) {
@@ -333,15 +434,15 @@ function goBack(event: MouseEvent) {
     router.back()
   else void router.replace(returnTo.value)
 }
-function selectView(view: 'daily' | 'window') {
-  if ((view === 'window') === isWindowView.value) return
+function selectView(view: TrendPrimaryView) {
+  if (view === activeView.value) return
   void router.replace(
     directoryLocation(
       selectedDate.value,
       language.value,
       category.value,
       undefined,
-      view === 'window' ? 'window' : undefined,
+      view === 'daily' ? undefined : view,
       onlyNew.value,
       onlyRising.value,
     ),
@@ -421,20 +522,24 @@ function toggleOnlyRising() {
 
 // 仅在页面或日报就绪时恢复焦点，筛选和更早日期加载不抢占键盘操作。
 watch(
-  [directory, report, repoName],
+  [directory, report, repoName, isArchiveView],
   async () => {
     await nextTick()
-    if (!report.value) return
     if (!directory.value) {
+      if (!report.value) return
       detailPanel.value?.querySelector('h1')?.focus({ preventScroll: true })
       return
     }
+    if (!isArchiveView.value && !report.value) return
     if (typeof route.query.at !== 'string') return
-    const target = document.getElementById('repo-' + route.query.at)
+    const target = isArchiveView.value
+      ? document.getElementById('archive-' + route.query.at)
+      : document.getElementById('repo-' + route.query.at)
     const element = target ?? listHeading.value
     element?.focus({ preventScroll: true })
     const offset = window.history.state?.tideScroll
     if (target && typeof offset === 'number') window.scrollTo(0, offset)
+    else if (isArchiveView.value && typeof offset === 'number') window.scrollTo(0, offset)
     else element?.scrollIntoView({ block: 'center' })
   },
   { immediate: true, flush: 'post' },
@@ -448,131 +553,107 @@ watch(
         <header class="cover">
           <div class="cover-main">
             <h1>星潮 <em lang="en">StarTide</em></h1>
-            <p class="cover-sub">{{ headerMeta.subtitle }}</p>
+            <div class="cover-sub-row">
+              <p class="cover-sub">{{ headerMeta.subtitle }}</p>
+              <RouterLink v-if="owner" :to="starTide.ownerRoute" class="cover-action-link"
+                >星潮发布台</RouterLink
+              >
+            </div>
           </div>
           <div v-if="headerMeta.watermark" class="cover-watermark" aria-hidden="true">
             <span class="cover-watermark-eyebrow">{{ headerMeta.watermark.eyebrow }}</span>
             <span class="cover-watermark-day">{{ headerMeta.watermark.dayMark }}</span>
           </div>
         </header>
-        <div class="toolbar">
-          <div class="view-switch" role="group" aria-label="星潮阅读视图">
+
+        <!-- 方案 A：一级报刊底线栏目栏，左侧仅留 3 个互斥栏目，右侧仅留时间坐标（资料库视图自动隐藏）。 -->
+        <nav class="nav-bar" aria-label="星潮主栏目">
+          <div class="nav-tabs" role="tablist" aria-label="星潮阅读视图">
             <button
               type="button"
-              class="view-tab"
-              :class="{ active: !isWindowView }"
-              :aria-pressed="!isWindowView"
+              role="tab"
+              class="nav-tab"
+              :class="{ active: activeView === 'daily' }"
+              :aria-selected="activeView === 'daily'"
               @click="selectView('daily')"
             >
               开源日刊
             </button>
             <button
               type="button"
-              class="view-tab"
-              :class="{ active: isWindowView }"
-              :aria-pressed="isWindowView"
+              role="tab"
+              class="nav-tab"
+              :class="{ active: activeView === 'window' }"
+              :aria-selected="activeView === 'window'"
               @pointerenter="prefetchRoute('/trend-window')"
               @focus="prefetchRoute('/trend-window')"
               @click="selectView('window')"
             >
-              七日风向
-            </button>
-          </div>
-          <ArchiveDatePicker
-            :model-value="selectedDate"
-            :latest-date="effectiveLatestDate"
-            :earliest-date="earliestDate"
-            :available-dates="availableDates"
-            :loaded-months="loadedMonths"
-            :resolve-date="ensureDateAvailable"
-            :loading-month="loadingMonth"
-            :month-error="monthError"
-            :highlight-range="windowHighlightRange"
-            :date-markers="calendarDateMarkers"
-            :legend-items="calendarLegendItems"
-            aria-label="日报日期"
-            unit-label="期有日报"
-            item-noun="日报"
-            empty-month-text="本月暂无日报"
-            @update:model-value="selectDate"
-            @month-change="loadMonth"
-            @retry-month="(ym) => loadMonth(ym, true)"
-            @step="handleStepDate"
-          />
-          <label class="control" v-if="!isWindowView && (languages.length || language)"
-            >编程语言
-            <select id="trend-language" :value="language" @change="selectLanguage">
-              <option value="">全部语言</option>
-              <option
-                v-if="language && !languages.some(([name]) => name === language)"
-                :value="language"
-              >
-                {{ language }} · 0
-              </option>
-              <option v-for="[name, count] in languages" :key="name" :value="name">
-                {{ name }} · {{ count }}
-              </option>
-            </select>
-          </label>
-          <label class="control" v-if="!isWindowView && (report?.items.length || category)"
-            >技术分类
-            <select id="trend-category" :value="category" @change="selectCategory">
-              <option value="">全部分类</option>
-              <option
-                v-for="item in categoryOptions"
-                :key="item.key"
-                :value="item.key"
-                :disabled="item.count === 0 && item.key !== category"
-              >
-                {{ item.label }} · {{ item.count }}
-              </option>
-            </select>
-          </label>
-          <div
-            v-if="!isWindowView && (report?.items.length || onlyNew || onlyRising)"
-            class="quick-filters"
-            role="group"
-            aria-label="日刊快捷筛选"
-          >
-            <button
-              type="button"
-              class="fresh-toggle"
-              :class="{ active: onlyNew }"
-              :aria-pressed="onlyNew"
-              :disabled="!onlyNew && (!presenceSummary || newFaceCount === 0)"
-              :title="freshToggleTitle"
-              @click="toggleOnlyNew"
-            >
-              {{ presenceSummary || onlyNew ? `只看新面孔 (${newFaceCount})` : '只看新面孔' }}
+              趋势风向
             </button>
             <button
               type="button"
-              class="fresh-toggle rising-toggle"
-              :class="{ active: onlyRising }"
-              :aria-pressed="onlyRising"
-              :disabled="!onlyRising && risingStarCount === 0"
-              :title="
-                onlyRising
-                  ? undefined
-                  : risingStarCount === 0
-                    ? '本期暂无符合早期潜力仓标准的项目'
-                    : '仅看小体量高爆发的早期潜力新星'
-              "
-              @click="toggleOnlyRising"
+              role="tab"
+              class="nav-tab"
+              :class="{ active: activeView === 'archive' }"
+              :aria-selected="activeView === 'archive'"
+              @pointerenter="prefetchRoute('/trend-archive')"
+              @focus="prefetchRoute('/trend-archive')"
+              @click="selectView('archive')"
             >
-              ✦ 潜力新星 ({{ risingStarCount }})
+              开源资料库
             </button>
           </div>
-          <RouterLink v-if="owner" :to="starTide.ownerRoute" class="utility owner-link"
-            >星潮发布台</RouterLink
-          >
-        </div>
+          <div v-if="!isArchiveView" class="nav-date">
+            <ArchiveDatePicker
+              :model-value="selectedDate"
+              :latest-date="effectiveLatestDate"
+              :earliest-date="earliestDate"
+              :available-dates="availableDates"
+              :loaded-months="loadedMonths"
+              :resolve-date="ensureDateAvailable"
+              :loading-month="loadingMonth"
+              :month-error="monthError"
+              :highlight-range="windowHighlightRange"
+              :date-markers="calendarDateMarkers"
+              :legend-items="calendarLegendItems"
+              aria-label="日报日期"
+              unit-label="期有日报"
+              item-noun="日报"
+              empty-month-text="本月暂无日报"
+              @update:model-value="selectDate"
+              @month-change="loadMonth"
+              @retry-month="(ym) => loadMonth(ym, true)"
+              @step="handleStepDate"
+            />
+          </div>
+        </nav>
       </template>
       <a v-else class="utility back" :href="router.resolve(returnTo).href" @click="goBack"
         ><ElIcon aria-hidden="true"><Back /></ElIcon>
-        {{ returnView === 'window' ? '返回七日风向' : '返回当期榜单' }}</a
+        {{
+          returnView === 'archive'
+            ? '返回开源资料库'
+            : returnView === 'window'
+              ? '返回趋势风向'
+              : '返回当期榜单'
+        }}</a
       >
-      <TrendSkeleton v-if="loadingReport" :variant="directory ? 'list' : 'detail'" />
+      <TrendArchiveCatalog
+        v-if="isArchiveView"
+        :q="archiveQ"
+        :cat="archiveCat"
+        :lang="archiveLang"
+        :rising-only="archiveRising"
+        :sort="archiveSort"
+        :page="archivePage"
+        :resolve-project-href="
+          (name, latestDate) => router.resolve(detailLocation(name, latestDate)).href
+        "
+        @update-query="updateArchiveQuery"
+        @open-project="openProject"
+      />
+      <TrendSkeleton v-else-if="loadingReport" :variant="directory ? 'list' : 'detail'" />
       <div v-else-if="reportError" class="state" role="alert">
         <p>{{ reportError }}</p>
         <ElButton @click="loadReport">重新读取</ElButton>
@@ -649,6 +730,86 @@ watch(
               >GitHub 日榜 <ElIcon aria-hidden="true"><TopRight /></ElIcon
             ></a>
           </div>
+          <!-- 方案 A 列表内置轻筛选条：去掉外置冗余标签，控件降高至 34px、未选中素净克制。 -->
+          <div class="daily-filter-bar" role="region" aria-label="本期榜单筛选">
+            <div class="daily-selects">
+              <select
+                v-if="languages.length || language"
+                id="trend-language"
+                class="filter-select"
+                aria-label="按编程语言筛选"
+                :value="language"
+                @change="selectLanguage"
+              >
+                <option value="">全部语言</option>
+                <option
+                  v-if="language && !languages.some(([name]) => name === language)"
+                  :value="language"
+                >
+                  {{ language }} · 0
+                </option>
+                <option v-for="[name, count] in languages" :key="name" :value="name">
+                  {{ name }} · {{ count }}
+                </option>
+              </select>
+              <select
+                v-if="report.items.length || category"
+                id="trend-category"
+                class="filter-select"
+                aria-label="按技术分类筛选"
+                :value="category"
+                @change="selectCategory"
+              >
+                <option value="">全部分类</option>
+                <option
+                  v-for="item in categoryOptions"
+                  :key="item.key"
+                  :value="item.key"
+                  :disabled="item.count === 0 && item.key !== category"
+                >
+                  {{ item.label }} · {{ item.count }}
+                </option>
+              </select>
+            </div>
+            <div class="quick-filters" role="group" aria-label="日刊快捷筛选">
+              <button
+                type="button"
+                class="filter-pill"
+                :class="{ active: onlyNew }"
+                :aria-pressed="onlyNew"
+                :disabled="!onlyNew && (!presenceSummary || newFaceCount === 0)"
+                :title="freshToggleTitle"
+                @click="toggleOnlyNew"
+              >
+                {{ presenceSummary || onlyNew ? `新面孔 ${newFaceCount}` : '新面孔' }}
+              </button>
+              <button
+                type="button"
+                class="filter-pill rising-toggle"
+                :class="{ active: onlyRising }"
+                :aria-pressed="onlyRising"
+                :disabled="!onlyRising && risingStarCount === 0"
+                :title="
+                  onlyRising
+                    ? undefined
+                    : risingStarCount === 0
+                      ? '本期暂无符合早期潜力仓标准的项目'
+                      : '仅看小体量高爆发的早期潜力新星'
+                "
+                @click="toggleOnlyRising"
+              >
+                ✦ 潜力新星 {{ risingStarCount }}
+              </button>
+              <button
+                v-if="hasFilter"
+                type="button"
+                class="filter-reset"
+                @click="clearDailyFilters"
+              >
+                重置
+              </button>
+            </div>
+          </div>
           <div class="columns">
             <span role="status">{{
               hasFilter
@@ -666,7 +827,8 @@ watch(
           />
           <p v-if="!entries.length" class="state">
             本期没有符合条件的项目。
-            <RouterLink :to="directoryLocation(selectedDate, '', '', undefined, undefined, false)"
+            <RouterLink
+              :to="directoryLocation(selectedDate, '', '', undefined, undefined, false, false)"
               >查看全部</RouterLink
             >
           </p>
@@ -819,6 +981,12 @@ watch(
     serif;
   letter-spacing: 0.01em;
 }
+.cover-sub-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
 .cover-sub {
   margin: 0;
   color: var(--st-muted);
@@ -826,6 +994,32 @@ watch(
   font-weight: 500;
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
+}
+.cover-action-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 999px;
+  background: var(--st-card);
+  color: var(--st-link);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+.cover-action-link:hover {
+  background: var(--st-card-hover);
+  border-color: var(--st-accent);
+}
+.cover-action-link:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
 }
 .cover-watermark {
   position: absolute;
@@ -858,68 +1052,106 @@ watch(
     serif;
   letter-spacing: -0.03em;
 }
-.toolbar,
-.control,
 .utility,
 .columns {
   display: flex;
   align-items: center;
 }
-.toolbar {
-  gap: 10px 12px;
+/* 方案 A 一级底线栏目栏：极简无大外框，右侧仅承载时间坐标，彻底消除导航拥挤与掉行。 */
+.nav-bar {
+  display: flex;
   flex-wrap: wrap;
-  padding: 16px 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 10px;
+  padding-bottom: 0;
   border-bottom: 1px solid var(--st-line);
 }
-.view-switch {
+.nav-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.nav-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  padding: 3px;
-  gap: 2px;
-  border: 1px solid var(--st-line-strong);
-  border-radius: 12px;
-  background: var(--st-card-soft);
-  max-width: 100%;
-}
-.view-tab {
-  min-height: 44px;
-  padding: 0 15px;
-  border: 1px solid transparent;
-  border-radius: 9px;
+  justify-content: center;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px 8px 0 0;
   background: transparent;
   color: var(--st-muted);
-  font-size: 13px;
-  font-weight: 650;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease;
 }
-.view-tab:hover {
+.nav-tab:hover {
+  color: var(--st-ink-deep);
+  background: var(--st-card-soft);
+}
+.nav-tab:active {
   background: var(--st-card-hover);
 }
-.view-tab:active {
-  border-color: var(--st-accent);
-}
-.view-tab.active {
-  background: var(--st-card);
-  border-color: var(--st-line-strong);
+.nav-tab.active {
   color: var(--st-ink-deep);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  font-weight: 700;
 }
-.view-tab:focus-visible {
+.nav-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--st-accent);
+}
+.nav-tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--st-accent);
+}
+.nav-date {
+  padding: 6px 0;
+}
+/* 方案 A 列表内置轻筛选条：控件收轻至 34px，未激活素净克制，激活时点亮语义色。 */
+.daily-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 12px 0 8px;
+}
+.daily-selects {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.filter-select {
+  min-height: 34px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 9px;
+  background: var(--st-card);
+  color: var(--st-ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.filter-select:focus-visible {
   outline: none;
   border-color: var(--st-accent);
   box-shadow: inset 0 0 0 1px var(--st-accent);
-}
-.owner-link {
-  margin-inline-start: auto;
-  padding: 0 14px;
-  border: 1px solid var(--st-line-strong);
-  border-radius: 999px;
-  background: var(--st-card-soft);
-}
-.owner-link:hover {
-  background: var(--st-card-hover);
-  border-color: var(--st-accent);
-  text-decoration: none;
 }
 .quick-filters {
   display: inline-flex;
@@ -927,67 +1159,72 @@ watch(
   align-items: center;
   gap: 8px;
 }
-.fresh-toggle {
-  min-height: 44px;
-  padding: 0 14px;
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 12px;
   border: 1px solid var(--st-line-strong);
-  border-radius: 10px;
-  background: var(--st-teal-bg);
-  color: var(--st-teal-ink);
-  font-size: 13px;
-  font-weight: 650;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--st-ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex: none;
   cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
-.rising-toggle {
-  background: var(--st-warn-bg);
-  color: var(--st-warn-ink);
-}
-.fresh-toggle:hover:not(:disabled) {
+.filter-pill:hover:not(:disabled) {
   background: var(--st-card-hover);
 }
-.fresh-toggle:active:not(:disabled) {
+.filter-pill:active:not(:disabled) {
   border-color: var(--st-accent);
 }
-.fresh-toggle.active {
+.filter-pill.active {
   background: var(--st-accent-solid);
   border-color: var(--st-accent-solid);
   color: var(--st-on-accent);
 }
-.fresh-toggle.active:hover {
-  background: var(--st-accent-solid-hover);
+.filter-pill.rising-toggle.active {
+  background: var(--st-warn-bg);
+  border-color: var(--st-warn-ink);
+  color: var(--st-warn-ink);
 }
-.fresh-toggle:disabled {
-  opacity: 0.55;
+.filter-pill:disabled {
+  opacity: 0.45;
   cursor: not-allowed;
 }
-.fresh-toggle:focus-visible {
+.filter-pill:focus-visible {
   outline: none;
   border-color: var(--st-accent);
   box-shadow: inset 0 0 0 1px var(--st-accent);
 }
-.control {
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 650;
-  max-width: 100%;
+.filter-reset {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--st-link);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
 }
-select {
-  min-height: 44px;
-  max-width: 100%;
-  min-width: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--st-line-strong);
-  background: var(--st-card);
-  color: var(--st-ink);
-  border-radius: 10px;
+.filter-reset:hover {
+  background: var(--st-card-hover);
 }
-select:focus-visible {
+.filter-reset:focus-visible {
   outline: none;
   border-color: var(--st-accent);
-  box-shadow: inset 0 0 0 1px var(--st-accent);
 }
 .utility {
   width: fit-content;
@@ -1225,25 +1462,46 @@ select:focus-visible {
   .sheet {
     width: calc(100% - 28px);
   }
-  .toolbar {
-    gap: 8px 10px;
+  .nav-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
   }
-  .control {
-    flex: 1 1 calc(50% - 6px);
-    min-width: 0;
-  }
-  .control select {
-    flex: 1 1 auto;
+  .nav-tabs {
     width: 100%;
-    min-width: 0;
+    border-bottom: 1px solid var(--st-line);
+  }
+  .nav-tab {
+    flex: 1 1 0;
+    padding: 0 6px;
+    font-size: 13.5px;
+    min-height: 44px;
+  }
+  .nav-date {
+    padding: 10px 0;
+  }
+  .daily-filter-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .daily-selects {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+  .filter-select {
+    width: 100%;
+    min-height: 38px;
   }
   .quick-filters {
     width: 100%;
   }
-  .fresh-toggle {
-    min-height: 40px;
-    padding: 0 12px;
-    font-size: 12.5px;
+  .filter-pill {
+    min-height: 36px;
+    padding: 0 11px;
+    font-size: 12px;
   }
   .section-head {
     margin-top: 16px;

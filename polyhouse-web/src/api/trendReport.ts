@@ -125,6 +125,67 @@ export interface TrendRepoHistory {
   appearances: TrendRepoHistoryPoint[]
 }
 
+const archiveSearchStatuses = ['READY', 'INDEX_UNAVAILABLE'] as const
+export type TrendArchiveSearchStatus = (typeof archiveSearchStatuses)[number]
+
+export const trendArchiveSorts = ['latest', 'days', 'peak_stars', 'total_stars'] as const
+export type TrendArchiveSort = (typeof trendArchiveSorts)[number]
+
+/** 全站「开源资料库」查询参数。 */
+export interface TrendArchiveSearchParams {
+  q?: string
+  cat?: string
+  lang?: string
+  risingOnly?: boolean
+  sort?: TrendArchiveSort
+  page?: number
+  size?: number
+}
+
+export interface TrendArchiveLanguageOption {
+  language: string
+  count: number
+}
+
+export interface TrendArchiveCategoryOption {
+  category: string
+  count: number
+}
+
+/** 全站「开源资料库」去重项目卡片。 */
+export interface TrendArchiveSearchItem {
+  fullName: string
+  repositoryId: string | null
+  repoUrl: string
+  firstPeriodDate: string
+  latestPeriodDate: string
+  effectiveDays: number
+  bestRank: number
+  latestRank: number
+  peakStarsAdded: number | null
+  latestTotalStars: number | null
+  primaryLanguage: string | null
+  latestCategory: string | null
+  hasInsight: boolean
+  risingStar: boolean
+  latestDefinition: string | null
+  description: string | null
+}
+
+/** 全站「开源资料库」分页检索结果。 */
+export interface TrendArchiveSearchResult {
+  status: TrendArchiveSearchStatus
+  catalogTotal: number
+  matchedTotal: number
+  latestDate: string | null
+  page: number
+  size: number
+  hasMore: boolean
+  languages: TrendArchiveLanguageOption[]
+  categories: TrendArchiveCategoryOption[]
+  items: TrendArchiveSearchItem[]
+}
+
 const boardStatuses = ['UPDATED', 'UNCHANGED'] as const
 
 export type TrendBoardStatus = (typeof boardStatuses)[number]
@@ -771,5 +832,84 @@ export function getTrendRepoHistory(
       signal,
     },
     repoHistory,
+  )
+}
+
+function archiveLanguageOption(value: unknown): TrendArchiveLanguageOption {
+  const row = object(value)
+  return {
+    language: text(row.language),
+    count: whole(row.count),
+  }
+}
+
+function archiveCategoryOption(value: unknown): TrendArchiveCategoryOption {
+  const row = object(value)
+  return {
+    category: text(row.category),
+    count: whole(row.count),
+  }
+}
+
+function archiveSearchItem(value: unknown): TrendArchiveSearchItem {
+  const row = object(value)
+  const { fullName, repoUrl } = repoIdentity(row)
+  return {
+    fullName,
+    repositoryId: optional(row.repositoryId, text),
+    repoUrl,
+    firstPeriodDate: date(row.firstPeriodDate),
+    latestPeriodDate: date(row.latestPeriodDate),
+    effectiveDays: whole(row.effectiveDays),
+    bestRank: whole(row.bestRank),
+    latestRank: whole(row.latestRank),
+    peakStarsAdded: optional(row.peakStarsAdded, whole),
+    latestTotalStars: optional(row.latestTotalStars, whole),
+    primaryLanguage: optional(row.primaryLanguage, text),
+    latestCategory: optional(row.latestCategory, text),
+    hasInsight: truth(row.hasInsight),
+    risingStar:
+      row.risingStar === undefined || row.risingStar === null ? false : truth(row.risingStar),
+    latestDefinition: optional(row.latestDefinition, text),
+    description: optional(row.description, text),
+  }
+}
+
+function archiveSearchResult(value: unknown): TrendArchiveSearchResult {
+  const row = object(value)
+  return {
+    status: choice(row.status, archiveSearchStatuses),
+    catalogTotal: whole(row.catalogTotal),
+    matchedTotal: whole(row.matchedTotal),
+    latestDate: optional(row.latestDate, date),
+    page: whole(row.page),
+    size: whole(row.size),
+    hasMore: truth(row.hasMore),
+    languages: list(row.languages, 60, archiveLanguageOption),
+    categories: list(row.categories, 16, archiveCategoryOption),
+    items: list(row.items, 20, archiveSearchItem),
+  }
+}
+
+/** 公开检索全站去重「开源资料库」（基于 005 派生目录表，旧库未迁时优雅返回 INDEX_UNAVAILABLE）。 */
+export function searchTrendArchive(
+  params: TrendArchiveSearchParams,
+  signal?: AbortSignal,
+): Promise<TrendArchiveSearchResult> {
+  return apiRequest(
+    {
+      url: '/trend/archive/search',
+      params: {
+        q: params.q?.trim() || undefined,
+        cat: params.cat || undefined,
+        lang: params.lang || undefined,
+        risingOnly: params.risingOnly ? true : undefined,
+        sort: params.sort || undefined,
+        page: params.page && params.page > 1 ? params.page : undefined,
+        size: params.size || undefined,
+      },
+      signal,
+    },
+    archiveSearchResult,
   )
 }

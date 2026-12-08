@@ -2,16 +2,19 @@ package com.polyethene.polyhouse.controller;
 
 import com.polyethene.polyhouse.common.annotation.SkipBearerAuth;
 import com.polyethene.polyhouse.common.result.Result;
+import com.polyethene.polyhouse.model.dto.TrendArchiveSearchDTO;
 import com.polyethene.polyhouse.model.dto.TrendBriefingQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendPeriodsQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendRepoHistoryQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendReportQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendWindowQueryDTO;
+import com.polyethene.polyhouse.model.vo.TrendArchiveSearchVO;
 import com.polyethene.polyhouse.model.vo.TrendBriefingVO;
 import com.polyethene.polyhouse.model.vo.TrendPeriodsVO;
 import com.polyethene.polyhouse.model.vo.TrendRepoHistoryVO;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.model.vo.TrendWindowStatsVO;
+import com.polyethene.polyhouse.service.TrendArchiveSearchService;
 import com.polyethene.polyhouse.service.TrendBriefingService;
 import com.polyethene.polyhouse.service.TrendRepoHistoryService;
 import com.polyethene.polyhouse.service.TrendReportService;
@@ -37,19 +40,22 @@ public class TrendController {
     private final TrendReportService reports;
     private final TrendBriefingService briefings;
     private final TrendRepoHistoryService repoHistories;
+    private final TrendArchiveSearchService archiveSearch;
 
     /** 兼容既有控制器测试的 2 参构造。 */
     public TrendController(TrendReportService reports, TrendBriefingService briefings) {
-        this(reports, briefings, null);
+        this(reports, briefings, null, null);
     }
 
     /** 只访问查询服务，不注入采集和发布组件，确保阅读没有外部调用副作用。 */
     @Autowired
     public TrendController(TrendReportService reports, TrendBriefingService briefings,
-                           @Autowired(required = false) TrendRepoHistoryService repoHistories) {
+                           @Autowired(required = false) TrendRepoHistoryService repoHistories,
+                           @Autowired(required = false) TrendArchiveSearchService archiveSearch) {
         this.reports = reports;
         this.briefings = briefings;
         this.repoHistories = repoHistories;
+        this.archiveSearch = archiveSearch;
     }
 
     /** 只返回已发布日期，无报告时是空列表；日历日期及分页边界必须校验。 */
@@ -111,6 +117,24 @@ public class TrendController {
         TrendRepoHistoryVO view = repoHistories.query(request);
         if (TrendRepoHistoryVO.STATUS_READY.equals(view.status())) {
             response.setHeader(HttpHeaders.CACHE_CONTROL, PUBLIC_HISTORY);
+        }
+        return Result.success(view);
+    }
+
+    /**
+     * 公开只读检索全站去重「开源资料库」（基于 005 派生目录表）。
+     * READY 附 60 秒公共缓存；旧库未迁 005（INDEX_UNAVAILABLE）或非法参数 400 保持默认 no-store。
+     */
+    @SkipBearerAuth
+    @GetMapping("/archive/search")
+    public Result<TrendArchiveSearchVO> archiveSearch(@Valid @ModelAttribute TrendArchiveSearchDTO request,
+                                                      HttpServletResponse response) {
+        if (archiveSearch == null) {
+            return Result.success(TrendArchiveSearchVO.indexUnavailable(request.page(), request.size()));
+        }
+        TrendArchiveSearchVO view = archiveSearch.search(request);
+        if (TrendArchiveSearchVO.STATUS_READY.equals(view.status())) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, PUBLIC_SHORT);
         }
         return Result.success(view);
     }

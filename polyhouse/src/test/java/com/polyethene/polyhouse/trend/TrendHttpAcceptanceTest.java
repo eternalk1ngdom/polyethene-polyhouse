@@ -313,6 +313,26 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
             assertThat(body.path("appearances").size()).isEqualTo(2);
             assertThat(body.path("appearances").get(0).path("periodDate").asText()).isEqualTo("2026-12-01");
             assertThat(body.path("appearances").get(1).path("rankNum").asInt()).isEqualTo(1);
+
+            // 验证全站开源资料库检索：关键词命中、SQL 通配符 % 转义防误匹配、专题+潜力+白名单排序筛选与非法排序 400 拦截。
+            var searchAll = call("GET", "/api/trend/archive/search?sort=days", null, null);
+            assertThat(searchAll.statusCode()).isEqualTo(200);
+            assertThat(searchAll.headers().firstValue("Cache-Control")).contains("max-age=60, public");
+            assertThat(data(searchAll).path("catalogTotal").asLong()).isEqualTo(2L);
+            assertThat(data(searchAll).path("items").get(0).path("fullName").asText()).isEqualTo("acme/rising-cli");
+
+            var searchWildcard = call("GET", "/api/trend/archive/search?q=%25", null, null);
+            assertThat(searchWildcard.statusCode()).isEqualTo(200);
+            assertThat(data(searchWildcard).path("matchedTotal").asLong()).isZero();
+
+            var searchFiltered = call("GET", "/api/trend/archive/search?q=rising&cat=DEVTOOLS&risingOnly=true&sort=peak_stars", null, null);
+            assertThat(searchFiltered.statusCode()).isEqualTo(200);
+            assertThat(data(searchFiltered).path("matchedTotal").asLong()).isEqualTo(1L);
+            assertThat(data(searchFiltered).path("items").get(0).path("risingStar").asBoolean()).isTrue();
+
+            var badSort = call("GET", "/api/trend/archive/search?sort=hacked", null, null);
+            assertThat(badSort.statusCode()).isEqualTo(400);
+            assertThat(badSort.headers().firstValue("Cache-Control")).contains("no-store");
         } finally {
             if (migrated) {
                 jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_appearance");

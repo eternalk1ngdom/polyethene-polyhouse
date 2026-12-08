@@ -13,6 +13,7 @@ export type PrefetchKey =
   | '/trend'
   | '/trend-detail'
   | '/trend-window'
+  | '/trend-archive'
   | '/replace'
   | '/targetkb'
 
@@ -28,12 +29,16 @@ interface NetworkInformationLike {
 /** 精确类型的七日风向异步加载器，供 TrendView 按需拆包与悬停预取共用。 */
 export const loadTrendWindowOverview = () => import('../features/trend/TrendWindowOverview.vue')
 
+/** 精确类型的全站开源资料库异步加载器，供 TrendView 按需拆包与悬停预取共用。 */
+export const loadTrendArchiveCatalog = () => import('../features/trend/TrendArchiveCatalog.vue')
+
 /** 共享单实例模块加载表：路由表与意向预取复用同一份动态导入，避免重复触发。 */
 export const routeLoaders: Readonly<Record<PrefetchKey, RouteModuleLoader>> = {
   '/account': () => import('../views/AccountView.vue'),
   '/trend': () => import('../views/TrendView.vue'),
   '/trend-detail': () => import('../features/trend/TrendProjectDetail.vue'),
   '/trend-window': loadTrendWindowOverview,
+  '/trend-archive': loadTrendArchiveCatalog,
   '/replace': () => import('../views/PolyReplaceView.vue'),
   '/targetkb': () => import('../views/TargetKbView.vue'),
 }

@@ -2,10 +2,12 @@ package com.polyethene.polyhouse.trend;
 
 import com.polyethene.polyhouse.config.WebMvcConfig;
 import com.polyethene.polyhouse.controller.TrendController;
+import com.polyethene.polyhouse.model.vo.TrendArchiveSearchVO;
 import com.polyethene.polyhouse.model.vo.TrendBriefingVO;
 import com.polyethene.polyhouse.model.vo.TrendPeriodsVO;
 import com.polyethene.polyhouse.model.vo.TrendRepoHistoryVO;
 import com.polyethene.polyhouse.service.AuthService;
+import com.polyethene.polyhouse.service.TrendArchiveSearchService;
 import com.polyethene.polyhouse.service.TrendBriefingService;
 import com.polyethene.polyhouse.service.TrendRepoHistoryService;
 import com.polyethene.polyhouse.service.TrendReportService;
@@ -35,6 +37,7 @@ class TrendControllerTest {
     @MockBean private TrendReportService reports;
     @MockBean private TrendBriefingService briefings;
     @MockBean private TrendRepoHistoryService repoHistories;
+    @MockBean private TrendArchiveSearchService archiveSearch;
 
     @Test void anonymousReadsPublishedDataWithoutRestoringIdentity() throws Exception {
         var sampleReport = TrendFixture.report();
@@ -91,6 +94,25 @@ class TrendControllerTest {
                 .andExpect(header().string("Cache-Control", "max-age=300, public"))
                 .andExpect(jsonPath("$.data.status").value("READY"))
                 .andExpect(jsonPath("$.data.risingStar").value(true));
+        // 全站开源资料库检索：INDEX_UNAVAILABLE 严守 no-store，READY 返回 60s 公共缓存。
+        when(archiveSearch.search(any())).thenReturn(TrendArchiveSearchVO.indexUnavailable(1, 12));
+        mvc.perform(get("/api/trend/archive/search")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.status").value("INDEX_UNAVAILABLE"));
+        when(archiveSearch.search(any())).thenReturn(new TrendArchiveSearchVO(
+                TrendArchiveSearchVO.STATUS_READY, 53L, 12L, sampleReport.periodKey(),
+                1, 12, false, List.of(), List.of(), List.of()));
+        mvc.perform(get("/api/trend/archive/search")
+                        .param("cat", "DEVTOOLS")
+                        .param("lang", "C++")
+                        .param("sort", "peak_stars")
+                        .param("risingOnly", "true")
+                        .param("page", "1")
+                        .param("size", "12"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=60, public"))
+                .andExpect(jsonPath("$.data.status").value("READY"))
+                .andExpect(jsonPath("$.data.catalogTotal").value(53));
         verifyNoInteractions(auth);
     }
 
@@ -111,12 +133,20 @@ class TrendControllerTest {
             "/api/trend/repo/history",
             "/api/trend/repo/history?fullName=invalid-no-slash",
             "/api/trend/repo/history?fullName=acme/repo%20bad",
-            "/api/trend/repo/history?fullName=acme/repo&repositoryId=abc"
+            "/api/trend/repo/history?fullName=acme/repo&repositoryId=abc",
+            "/api/trend/archive/search?cat=UNKNOWN_SQL",
+            "/api/trend/archive/search?sort=latest;DROP",
+            "/api/trend/archive/search?lang=Rust;1=1",
+            "/api/trend/archive/search?page=0",
+            "/api/trend/archive/search?page=51",
+            "/api/trend/archive/search?size=0",
+            "/api/trend/archive/search?size=21",
+            "/api/trend/archive/search?q=12345678901234567890123456789012345678901234567890123456789012345"
     })
     void rejectsUnsupportedCycleMalformedDateAndUnboundedPageBeforeService(String path) throws Exception {
         mvc.perform(get(path)).andExpect(status().isBadRequest())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value(40000));
-        verifyNoInteractions(reports, briefings, repoHistories, auth);
+        verifyNoInteractions(reports, briefings, repoHistories, archiveSearch, auth);
     }
 }
