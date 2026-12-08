@@ -223,13 +223,19 @@ class TrendBriefingServiceTest {
         when(ledger.briefing(freezeAnchor)).thenReturn(null);
         when(ledger.briefing(ANCHOR)).thenReturn(record(baseInput.contentFingerprint(), validBriefingJson()));
 
-        // 1. 读者端只读查询直接返回 READY + inheritedFromDate = ANCHOR，且 stale = false。
+        // 1. 读者端只读查询直接返回 READY + inheritedFromDate = ANCHOR，且 stale = false，历史证据仓携带 latestAppearedDate 支持站内直达。
         var readView = service.query(new TrendBriefingQueryDTO(freezeAnchor.toString()));
         assertThat(readView.status()).isEqualTo("READY");
         assertThat(readView.stale()).isFalse();
         assertThat(readView.inheritedFromDate()).isEqualTo(ANCHOR);
         assertThat(readView.anchorDate()).isEqualTo(freezeAnchor);
         assertThat(readView.windowEnd()).isEqualTo(freezeAnchor);
+        var gammaEvidence = readView.themes().stream()
+                .flatMap(t -> t.evidenceRepos().stream())
+                .filter(r -> "acme/gamma".equals(r.fullName()))
+                .findFirst().orElseThrow();
+        assertThat(gammaEvidence.inAnchorDay()).isFalse();
+        assertThat(gammaEvidence.latestAppearedDate()).isEqualTo(ANCHOR.minusDays(1));
 
         // 2. 自动串联任务零费用返回 REUSED_UNCHANGED，不触发网关也不预留账本。
         assertThat(service.generateForScheduled(freezeAnchor)).isEqualTo("REUSED_UNCHANGED");

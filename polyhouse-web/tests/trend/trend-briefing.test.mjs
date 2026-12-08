@@ -42,12 +42,14 @@ function makeBriefingPayload(patch = {}) {
             repositoryId: '101',
             repoUrl: 'https://github.com/acme/alpha',
             inAnchorDay: true,
+            latestAppearedDate: '2026-11-23',
           },
           {
             fullName: 'acme/beta',
             repositoryId: '102',
             repoUrl: 'https://github.com/acme/beta',
             inAnchorDay: false,
+            latestAppearedDate: '2026-11-21',
           },
         ],
       },
@@ -62,17 +64,20 @@ function makeBriefingPayload(patch = {}) {
             repositoryId: '103',
             repoUrl: 'https://github.com/acme/gamma',
             inAnchorDay: true,
+            latestAppearedDate: '2026-11-23',
           },
           {
             fullName: 'acme/delta',
             repositoryId: '104',
             repoUrl: 'https://github.com/acme/delta',
             inAnchorDay: false,
+            latestAppearedDate: null,
           },
         ],
       },
     ],
     watchouts: ['本期存在 2 个缺采日，分类占比变化不宜直接等同于全周真实趋势。'],
+    inheritedFromDate: null,
     ...patch,
   }
 }
@@ -162,12 +167,26 @@ test('trend.ts 严格解码 7 日风口简报与触发结果', async (t) => {
   assert.equal(genCall.config.method, 'POST')
   assert.equal(genCall.config.timeout, 65000)
   assert.equal(genCall.token, 'owner-token')
+  // 冻榜同榜零费用沿用（REUSED_UNCHANGED）与 inheritedFromDate 正常解码。
+  globalThis.__briefingResp = {
+    outcome: 'REUSED_UNCHANGED',
+    charged: false,
+    briefing: makeBriefingPayload({ inheritedFromDate: '2026-11-22' }),
+  }
+  const reused = await trendMod.generateTrendBriefing('owner-token', '2026-11-23')
+  assert.equal(reused.outcome, 'REUSED_UNCHANGED')
+  assert.equal(reused.charged, false)
+  assert.equal(reused.briefing.inheritedFromDate, '2026-11-22')
+  assert.equal(reused.briefing.themes[0].evidenceRepos[1].latestAppearedDate, '2026-11-21')
 })
 
-test('TrendWindowBriefing.vue 在 ABSENT 时零占位渲染，在 READY 时渲染导读、证据链接与 stale 提示', async (t) => {
+test('TrendWindowBriefing.vue 在 ABSENT 时零占位渲染，在 READY 时渲染导读、跨日沿用、全历史站内直达与 stale 提示', async (t) => {
   const fakeEl = dataUrl(`export const ElIcon = { render() { return null } }`)
   const fakeIcons = dataUrl(`export const TopRight = { render() { return null } }`)
-  const fakePres = dataUrl(`export function trendTime() { return '2026/11/23 10:10' }`)
+  const fakePres = dataUrl(`
+    export function trendTime() { return '2026/11/23 10:10' }
+    export function shortTrendDate(d) { return d.slice(5) }
+  `)
   const Comp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendWindowBriefing.vue', import.meta.url),
     'briefing-reader',
@@ -181,36 +200,51 @@ test('TrendWindowBriefing.vue 在 ABSENT 时零占位渲染，在 READY 时渲�
   await t.test('ABSENT 时完全不输出空态卡片噪音', async (st) => {
     const { root } = mountHeadless(st, Comp, {
       briefing: makeBriefingPayload({ status: 'ABSENT', themes: [], watchouts: [] }),
-      resolveDetailHref: (name) => `#/trend/2026-11-23/${name}`,
+      resolveDetailHref: (name, targetDate) => `#/trend/${targetDate ?? '2026-11-23'}/${name}`,
     })
     await nextTick()
     assert.equal(collectText(root).trim(), '')
   })
 
-  await t.test('READY + stale 渲染标题、导语、双仓链接与较早快照提示', async (st) => {
+  await t.test('READY + 沿用 + stale 渲染历史日证据站内直达、期号轻标与旧稿外链降级', async (st) => {
     const opened = []
     const { root } = mountHeadless(st, Comp, {
-      briefing: makeBriefingPayload({ stale: true, sampleStatus: 'LIMITED', coveredDays: 4 }),
-      resolveDetailHref: (name) => `#/trend/2026-11-23/${name}`,
-      onOpenProject: (_e, name) => opened.push(name),
+      briefing: makeBriefingPayload({
+        stale: true,
+        sampleStatus: 'LIMITED',
+        coveredDays: 4,
+        inheritedFromDate: '2026-11-22',
+      }),
+      resolveDetailHref: (name, targetDate) => `#/trend/${targetDate ?? '2026-11-23'}/${name}`,
+      onOpenProject: (_e, name, targetDate) => opened.push({ name, targetDate }),
     })
     await nextTick()
     const text = collectText(root)
     assert.match(text, /AI 风口速览/)
     assert.match(text, /有限样本/)
+    assert.match(text, /与 11-22 样本一致 · 沿用/)
     assert.match(text, /基于较早日报快照生成/)
     assert.match(text, /本地代理编排与离线配置校验成为本周集中方向/)
     assert.match(text, /多仓聚集/)
     assert.match(text, /持续霸榜/)
+    assert.match(text, /11-21 期/)
     assert.match(text, /边界提醒/)
 
     const links = findAll(root, (n) => n.tag === 'a')
-    assert.equal(links.length, 4)
-    assert.equal(links[0].props.href, '#/trend/2026-11-23/acme/alpha')
-    assert.equal(links[1].props.href, 'https://github.com/acme/beta')
-    assert.equal(links[1].props.target, '_blank')
-    links[0].props.onClick({})
-    assert.deepEqual(opened, ['acme/alpha'])
+    const alphaInSite = links.find((a) => collectText(a).includes('acme/alpha'))
+    const betaInSite = links.find((a) => collectText(a).includes('acme/beta'))
+    const deltaExternal = links.find((a) => collectText(a).includes('acme/delta'))
+    assert.equal(alphaInSite.props.href, '#/trend/2026-11-23/acme/alpha')
+    assert.equal(betaInSite.props.href, '#/trend/2026-11-21/acme/beta')
+    assert.equal(deltaExternal.props.href, 'https://github.com/acme/delta')
+    assert.equal(deltaExternal.props.target, '_blank')
+
+    alphaInSite.props.onClick({})
+    betaInSite.props.onClick({})
+    assert.deepEqual(opened, [
+      { name: 'acme/alpha', targetDate: '2026-11-23' },
+      { name: 'acme/beta', targetDate: '2026-11-21' },
+    ])
   })
 })
 
@@ -241,7 +275,10 @@ test('TrendBriefingControl.vue 按门槛与最新状态控制按钮可用性并�
   `)
   const fakeIcons = dataUrl(`export const Right = { render() { return null } }`)
   const fakeConfig = dataUrl(`export const starTide = { route: '/star-tide' }`)
-  const fakePres = dataUrl(`export function trendTime() { return '2026/11/23 10:10' }`)
+  const fakePres = dataUrl(`
+    export function trendTime() { return '2026/11/23 10:10' }
+    export function shortTrendDate(d) { return d.slice(5) }
+  `)
   const Comp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendBriefingControl.vue', import.meta.url),
     'briefing-owner',
@@ -293,6 +330,20 @@ test('TrendBriefingControl.vue 按门槛与最新状态控制按钮可用性并�
       expectedDisabled: true,
       expectedText: /查看七日风向/,
       expectedLinkHref: '/star-tide?view=window&date=2026-11-30',
+      clickTriggers: false,
+    },
+    {
+      name: '冻榜跨日沿用上期简报时展示已沿用状态并禁用按钮防误触付费',
+      briefing: makeBriefingPayload({
+        status: 'READY',
+        stale: false,
+        anchorDate: '2026-12-06',
+        inheritedFromDate: '2026-12-05',
+      }),
+      buttonLabel: '已沿用上期简报',
+      expectedDisabled: true,
+      expectedText: /已沿用（12-05）/,
+      expectedLinkHref: '/star-tide?view=window&date=2026-12-06',
       clickTriggers: false,
     },
     {

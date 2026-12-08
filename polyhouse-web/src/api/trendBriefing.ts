@@ -20,6 +20,8 @@ export interface TrendBriefingEvidenceRepo {
   repositoryId: string | null
   repoUrl: string
   inAnchorDay: boolean
+  /** 窗口内最近一次上榜的有效更新日期（YYYY-MM-DD），非空时前端直达该期站内中文精读页。 */
+  latestAppearedDate: string | null
 }
 
 export interface TrendBriefingTheme {
@@ -48,11 +50,14 @@ export interface TrendBriefing {
   overview: string | null
   themes: TrendBriefingTheme[]
   watchouts: string[]
+  /** 当期冻榜且有效样本集合与首发更新日一致而无缝沿用时非空，指向被沿用简报的锚点日期。 */
+  inheritedFromDate: string | null
 }
 
 export type TrendBriefingGenerateOutcome =
   | 'GENERATED'
   | 'REUSED'
+  | 'REUSED_UNCHANGED'
   | 'PENDING'
   | 'BUDGET_LIMIT'
   | 'INVALID_OUTPUT'
@@ -72,6 +77,7 @@ function briefingEvidenceRepo(value: unknown): TrendBriefingEvidenceRepo {
     repositoryId: optional(row.repositoryId, text),
     repoUrl,
     inAnchorDay: truth(row.inAnchorDay),
+    latestAppearedDate: optional(row.latestAppearedDate, date),
   }
 }
 
@@ -116,6 +122,7 @@ function briefing(value: unknown): TrendBriefing {
     overview,
     themes,
     watchouts,
+    inheritedFromDate: optional(row.inheritedFromDate, date),
   }
 }
 
@@ -125,6 +132,7 @@ function briefingGenerate(value: unknown): TrendBriefingGenerateResult {
     outcome: choice(row.outcome, [
       'GENERATED',
       'REUSED',
+      'REUSED_UNCHANGED',
       'PENDING',
       'BUDGET_LIMIT',
       'INVALID_OUTPUT',

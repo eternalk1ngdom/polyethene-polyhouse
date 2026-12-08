@@ -5,7 +5,7 @@ import { ElButton, ElIcon } from 'element-plus'
 import { Right } from '@element-plus/icons-vue'
 import type { TrendBriefing } from '../../api/trend'
 import { starTide } from '../../config/starTide'
-import { trendTime } from './presentation'
+import { shortTrendDate, trendTime } from './presentation'
 
 interface Props {
   /** 最新一期 7 日风口简报状态；尚未有已发布日报或加载失败时为 null。 */
@@ -36,10 +36,21 @@ interface Emits {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const inherited = computed(
+  () =>
+    props.briefing?.status === 'READY' &&
+    !props.briefing.stale &&
+    Boolean(props.briefing.inheritedFromDate),
+)
+
 const statusText = computed(() => {
   if (!props.briefing) return props.targetDate ? '该日暂无日报' : '暂无日报'
   if (props.briefing.status === 'ABSENT') return '未生成'
-  return props.briefing.stale ? '待更新' : '已是最新'
+  if (props.briefing.stale) return '待更新'
+  if (props.briefing.inheritedFromDate) {
+    return `已沿用（${shortTrendDate(props.briefing.inheritedFromDate)}）`
+  }
+  return '已是最新'
 })
 
 const statusClass = computed(() => {
@@ -61,6 +72,7 @@ const canGenerate = computed(
 const buttonLabel = computed(() => {
   if (props.generating) return '正在生成简报…'
   if (props.waiting) return '请稍候…'
+  if (inherited.value) return '已沿用上期简报'
   if (upToDate.value) return '本期已是最新'
   if (props.briefing?.status === 'READY' && props.briefing.stale) return '更新本期简报'
   return '生成本期简报'

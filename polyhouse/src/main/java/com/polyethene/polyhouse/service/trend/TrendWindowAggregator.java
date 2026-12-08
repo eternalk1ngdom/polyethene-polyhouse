@@ -22,6 +22,9 @@ public final class TrendWindowAggregator {
     /** 单类去重仓库上限：窗口单类通常仅十余条，返回最多 50 条供前端默认看前 3 并按需展开全部。 */
     private static final int MAX_SAMPLE_REPOS = 50;
     private static final int MAX_RECURRING_REPOS = 15;
+    /** 多日上榜前端默认展示前排数：爆发黑马仅在单日新星不足时补录未出现在此前排的 2 日仓，确保同屏零重复。 */
+    private static final int RECURRING_DEFAULT_DISPLAY_LIMIT = 5;
+    private static final int MAX_BREAKOUT_REPOS = 5;
 
     private TrendWindowAggregator() { }
 
@@ -75,7 +78,7 @@ public final class TrendWindowAggregator {
                 totalAppearances++;
                 String resolvedId = TrendWindowIdentity.resolveStableId(item, idsByName);
                 String key = TrendWindowIdentity.repoKey(item, resolvedId);
-                var acc = repos.computeIfAbsent(key, k -> new RepoAccumulator(resolvedId, item));
+                var acc = repos.computeIfAbsent(key, k -> new RepoAccumulator(k, resolvedId, item));
                 acc.record(day, latestEffectiveDate, item);
             }
         }
@@ -182,16 +185,54 @@ public final class TrendWindowAggregator {
                 .thenComparing(TrendWindowStatsVO.CategoryStat::category));
 
         // 6. 生成多日上榜仓库列表（>= 2 份有效更新日）
-        List<TrendWindowStatsVO.RecurringRepo> recurring = repos.values().stream()
+        record RecurringWithKey(String repoKey, TrendWindowStatsVO.RecurringRepo view) { }
+        List<RecurringWithKey> recurringRanked = repos.values().stream()
                 .filter(repo -> repo.appearanceDays() >= 2)
-                .map(repo -> repo.toRecurring(latestEffectiveDate, duplicateDateSet))
-                .sorted(Comparator.comparingInt(TrendWindowStatsVO.RecurringRepo::appearanceDays).reversed()
-                        .thenComparing(Comparator.comparingInt(TrendWindowStatsVO.RecurringRepo::consecutiveDays).reversed())
-                        .thenComparing(Comparator.comparingInt(TrendWindowStatsVO.RecurringRepo::anchorStreakDays).reversed())
-                        .thenComparingInt(TrendWindowStatsVO.RecurringRepo::latestRank)
-                        .thenComparing(TrendWindowStatsVO.RecurringRepo::fullName, String.CASE_INSENSITIVE_ORDER))
+                .map(repo -> new RecurringWithKey(repo.repoKey, repo.toRecurring(latestEffectiveDate, duplicateDateSet)))
+                .sorted(Comparator.comparingInt((RecurringWithKey r) -> r.view().appearanceDays()).reversed()
+                        .thenComparing(Comparator.comparingInt((RecurringWithKey r) -> r.view().consecutiveDays()).reversed())
+                        .thenComparing(Comparator.comparingInt((RecurringWithKey r) -> r.view().anchorStreakDays()).reversed())
+                        .thenComparingInt(r -> r.view().latestRank())
+                        .thenComparing(r -> r.view().fullName(), String.CASE_INSENSITIVE_ORDER))
                 .limit(MAX_RECURRING_REPOS)
                 .toList();
+        List<TrendWindowStatsVO.RecurringRepo> recurring = recurringRanked.stream()
+                .map(RecurringWithKey::view)
+                .toList();
+
+        // 7. 生成零重复互补「爆发黑马」Top 5：优先窗口内单日爆发新星，不足 5 项时补录未出现在多日默认前排的 2 日爆发仓。
+        Set<String> displayedRecurringKeys = new HashSet<>();
+        for (int i = 0; i < Math.min(RECURRING_DEFAULT_DISPLAY_LIMIT, recurringRanked.size()); i++) {
+            displayedRecurringKeys.add(recurringRanked.get(i).repoKey());
+        }
+        Comparator<RepoAccumulator> breakoutOrder = Comparator
+                .comparing((RepoAccumulator r) -> r.peakStarsAdded != null).reversed()
+                .thenComparing(r -> r.peakStarsAdded, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparingInt(r -> r.bestRank)
+                .thenComparing(r -> r.peakDate, Comparator.reverseOrder())
+                .thenComparing(r -> r.fullName, String.CASE_INSENSITIVE_ORDER);
+        List<TrendWindowStatsVO.BreakoutRepo> breakoutRepos = new ArrayList<>(MAX_BREAKOUT_REPOS);
+        repos.values().stream()
+                .filter(repo -> repo.appearanceDays() == 1)
+                .sorted(breakoutOrder)
+                .limit(MAX_BREAKOUT_REPOS)
+                .map(RepoAccumulator::toBreakout)
+                .forEach(breakoutRepos::add);
+        if (breakoutRepos.size() < MAX_BREAKOUT_REPOS) {
+            int remaining = MAX_BREAKOUT_REPOS - breakoutRepos.size();
+            repos.values().stream()
+                    .filter(repo -> repo.appearanceDays() == 2 && !displayedRecurringKeys.contains(repo.repoKey))
+                    .sorted(breakoutOrder)
+                    .limit(remaining)
+                    .map(RepoAccumulator::toBreakout)
+                    .forEach(breakoutRepos::add);
+        }
+
+        // 8. 生成编程语言风向分布（100% 覆盖未解读与资料清单项目；缺失语言统一归入末尾 null 项）
+        List<TrendWindowStatsVO.LanguageStat> languages = buildLanguageStats(repos.values(), repos.size());
+
+        // 9. 计算窗口有效换代平均换血率（相邻有效更新日新面孔加权占比；不足 2 份有效更新时为 null）
+        Double turnoverRate = computeTurnoverRate(selection.dailyPulse());
 
         int effectiveDays = selection.effectiveDates().size();
         String sampleStatus = effectiveDays < 3 ? "INSUFFICIENT" : effectiveDays < 5 ? "LIMITED" : "SUFFICIENT";
@@ -200,7 +241,54 @@ public final class TrendWindowAggregator {
                 effectiveDays, selection.effectiveDates(), selection.missingDates(), sampleStatus,
                 anchorSummary, windowSummary, categories, recurring,
                 effectiveDays, selection.naturalSpanDays(),
-                selection.effectiveDates(), selection.duplicateDates(), selection.dailyPulse());
+                selection.effectiveDates(), selection.duplicateDates(), selection.dailyPulse(),
+                breakoutRepos, languages, turnoverRate);
+    }
+
+    private static List<TrendWindowStatsVO.LanguageStat> buildLanguageStats(
+            Collection<RepoAccumulator> allRepos, int totalUniqueRepos) {
+        if (allRepos.isEmpty()) return List.of();
+        final class LangBucket {
+            final String label;
+            int uniqueCount;
+            int appearances;
+
+            LangBucket(String label) {
+                this.label = label;
+            }
+        }
+        Map<String, LangBucket> buckets = new LinkedHashMap<>();
+        for (var repo : allRepos) {
+            String raw = repo.primaryLanguage;
+            String normalized = (raw == null || raw.isBlank()) ? "" : raw.strip().toLowerCase(Locale.ROOT);
+            String label = normalized.isEmpty() ? null : raw.strip();
+            LangBucket bucket = buckets.computeIfAbsent(normalized, k -> new LangBucket(label));
+            bucket.uniqueCount++;
+            bucket.appearances += repo.appearanceDays();
+        }
+        return buckets.values().stream()
+                .map(b -> new TrendWindowStatsVO.LanguageStat(
+                        b.label, b.uniqueCount, b.appearances, share(b.uniqueCount, totalUniqueRepos)))
+                .sorted(Comparator
+                        .comparing((TrendWindowStatsVO.LanguageStat s) -> s.language() == null)
+                        .thenComparing(Comparator.comparingInt(TrendWindowStatsVO.LanguageStat::windowUniqueCount).reversed())
+                        .thenComparing(Comparator.comparingInt(TrendWindowStatsVO.LanguageStat::windowAppearances).reversed())
+                        .thenComparing(s -> s.language() == null ? "" : s.language(), String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    private static Double computeTurnoverRate(List<TrendWindowStatsVO.DailyPulse> dailyPulse) {
+        int freshTotal = 0;
+        int itemTotal = 0;
+        for (var pulse : dailyPulse) {
+            if (TrendSnapshotDiffer.STATUS_UPDATED.equals(pulse.status())
+                    && pulse.newFaceCount() != null
+                    && pulse.itemCount() > 0) {
+                freshTotal += pulse.newFaceCount();
+                itemTotal += pulse.itemCount();
+            }
+        }
+        return itemTotal > 0 ? share(freshTotal, itemTotal) : null;
     }
 
     /**
@@ -413,6 +501,7 @@ public final class TrendWindowAggregator {
     }
 
     private static final class RepoAccumulator {
+        private final String repoKey;
         private final String repositoryId;
         private final String fullName;
         private final String repoUrl;
@@ -420,10 +509,15 @@ public final class TrendWindowAggregator {
         private final String latestRepoType;
         private final String latestInsightStatus;
         private final List<LocalDate> appearedDates = new ArrayList<>();
+        private final List<TrendWindowStatsVO.AppearancePoint> historyDesc = new ArrayList<>();
         private final List<Long> starsHistory = new ArrayList<>();
         private boolean inAnchorDay;
         private int bestRank;
         private Long latestStarsAdded;
+        private String primaryLanguage;
+        private LocalDate peakDate;
+        private Long peakStarsAdded;
+        private int peakRank;
         private String category;
         private String definition;
         private String classifiedStatus;
@@ -431,26 +525,37 @@ public final class TrendWindowAggregator {
         private boolean classifiedFromStale;
         private boolean radar3Ready;
 
-        private RepoAccumulator(String repositoryId, TrendProjectVO latestSnapshot) {
+        private RepoAccumulator(String repoKey, String repositoryId, TrendProjectVO latestSnapshot) {
+            this.repoKey = repoKey;
             this.repositoryId = repositoryId;
             this.fullName = latestSnapshot.fullName();
             this.repoUrl = latestSnapshot.repoUrl();
             this.latestRank = latestSnapshot.rankNum();
             this.bestRank = latestSnapshot.rankNum();
+            this.peakRank = latestSnapshot.rankNum();
             this.latestRepoType = latestSnapshot.repoType();
             this.latestInsightStatus = latestSnapshot.insightStatus();
+            if (latestSnapshot.primaryLanguage() != null && !latestSnapshot.primaryLanguage().isBlank()) {
+                this.primaryLanguage = latestSnapshot.primaryLanguage().strip();
+            }
         }
 
         private void record(LocalDate day, LocalDate latestEffectiveDate, TrendProjectVO item) {
+            Long validStars = (item.starsAdded() != null && item.starsAdded() >= 0) ? item.starsAdded() : null;
             if (appearedDates.isEmpty() || !appearedDates.getLast().equals(day)) {
                 appearedDates.add(day);
+                historyDesc.add(new TrendWindowStatsVO.AppearancePoint(day, item.rankNum(), validStars));
             }
             if (day.equals(latestEffectiveDate)) inAnchorDay = true;
             if (item.rankNum() < bestRank) bestRank = item.rankNum();
-            if (item.starsAdded() != null && item.starsAdded() >= 0) {
-                starsHistory.add(item.starsAdded());
-                if (latestStarsAdded == null) latestStarsAdded = item.starsAdded();
+            if (primaryLanguage == null && item.primaryLanguage() != null && !item.primaryLanguage().isBlank()) {
+                primaryLanguage = item.primaryLanguage().strip();
             }
+            if (validStars != null) {
+                starsHistory.add(validStars);
+                if (latestStarsAdded == null) latestStarsAdded = validStars;
+            }
+            updatePeak(day, item.rankNum(), validStars);
             String validCat = TrendWindowIdentity.validCategory(item);
             if (category == null && validCat != null) {
                 category = validCat;
@@ -463,22 +568,52 @@ public final class TrendWindowAggregator {
             }
         }
 
+        private void updatePeak(LocalDate day, int rank, Long validStars) {
+            if (peakDate == null) {
+                peakDate = day;
+                peakRank = rank;
+                peakStarsAdded = validStars;
+                return;
+            }
+            if (validStars != null) {
+                if (peakStarsAdded == null || validStars > peakStarsAdded
+                        || (validStars.equals(peakStarsAdded) && rank < peakRank)) {
+                    peakStarsAdded = validStars;
+                    peakDate = day;
+                    peakRank = rank;
+                }
+            } else if (peakStarsAdded == null && rank < peakRank) {
+                peakDate = day;
+                peakRank = rank;
+            }
+        }
+
         private boolean identityVerified() { return repositoryId != null; }
         private int appearanceDays() { return appearedDates.size(); }
+        private LocalDate latestAppearedDate() { return appearedDates.isEmpty() ? null : appearedDates.getFirst(); }
 
         private TrendWindowStatsVO.SampleRepo toSample() {
             return new TrendWindowStatsVO.SampleRepo(repositoryId, identityVerified(), fullName, repoUrl,
-                    inAnchorDay, appearanceDays(), latestRank, latestStarsAdded);
+                    inAnchorDay, appearanceDays(), latestRank, latestStarsAdded, latestAppearedDate());
         }
 
         private TrendWindowStatsVO.RecurringRepo toRecurring(LocalDate latestEffectiveDate,
                                                              Set<LocalDate> duplicateDateSet) {
+            List<TrendWindowStatsVO.AppearancePoint> historyAsc = new ArrayList<>(historyDesc);
+            Collections.reverse(historyAsc);
             return new TrendWindowStatsVO.RecurringRepo(repositoryId, identityVerified(), fullName, repoUrl,
                     inAnchorDay, category, definition, appearanceDays(),
                     longestConsecutiveDays(appearedDates, duplicateDateSet),
                     anchorStreakDays(appearedDates, latestEffectiveDate, duplicateDateSet),
                     latestRank, bestRank, latestStarsAdded, median(starsHistory), appearedDates,
-                    classifiedStatus != null ? classifiedStatus : latestInsightStatus, classifiedAnalyzedAt);
+                    classifiedStatus != null ? classifiedStatus : latestInsightStatus, classifiedAnalyzedAt,
+                    latestAppearedDate(), historyAsc);
+        }
+
+        private TrendWindowStatsVO.BreakoutRepo toBreakout() {
+            return new TrendWindowStatsVO.BreakoutRepo(repositoryId, identityVerified(), fullName, repoUrl,
+                    inAnchorDay, primaryLanguage, category, definition, appearanceDays(),
+                    bestRank, peakDate != null ? peakDate : latestAppearedDate(), peakStarsAdded, latestAppearedDate());
         }
     }
 }

@@ -157,6 +157,22 @@ export interface TrendWindowSummary {
   radar3ReadyCount: number
 }
 
+/** 窗口内单个自然日的样本脉搏节点（按时间轴升序）。 */
+export interface TrendWindowDailyPulse {
+  date: string
+  status: 'UPDATED' | 'UNCHANGED' | 'MISSING'
+  duplicateOfDate: string | null
+  itemCount: number
+  newFaceCount: number | null
+}
+
+/** 单个仓库在窗口内某一有效更新日的上榜轨迹节点。 */
+export interface TrendWindowAppearancePoint {
+  date: string
+  rankNum: number
+  starsAdded: number | null
+}
+
 /** 分类下可供核对的代表仓库摘要。 */
 export interface TrendWindowSampleRepo {
   repositoryId: string | null
@@ -167,6 +183,8 @@ export interface TrendWindowSampleRepo {
   appearanceDays: number
   latestRank: number
   latestStarsAdded: number | null
+  /** 窗口内最近一次上榜的有效更新日期（YYYY-MM-DD），支持全历史站内中文精读直达。 */
+  latestAppearedDate: string | null
 }
 
 /** 单个技术分类在 7 日窗口与锚点当日的确定性聚合结果。 */
@@ -205,6 +223,35 @@ export interface TrendWindowRecurringRepo {
   appearedDates: string[]
   insightStatus: string
   insightAnalyzedAt: string | null
+  /** 窗口内最近一次上榜的有效更新日期（YYYY-MM-DD），支持全历史站内中文精读直达。 */
+  latestAppearedDate: string | null
+  /** 按日期升序排列的每日在榜轨迹（含当日名次与涨星），供轨迹点阵悬停读取。 */
+  appearedHistory: TrendWindowAppearancePoint[]
+}
+
+/** 窗口内爆发黑马仓库条目（与多日上榜前排严格零重复互补）。 */
+export interface TrendWindowBreakoutRepo {
+  repositoryId: string | null
+  identityVerified: boolean
+  fullName: string
+  repoUrl: string
+  inAnchorDay: boolean
+  primaryLanguage: string | null
+  category: string | null
+  definition: string | null
+  appearanceDays: number
+  bestRank: number
+  peakDate: string
+  peakStarsAdded: number | null
+  latestAppearedDate: string
+}
+
+/** 窗口内全部去重仓库的主编程语言分布条目（覆盖未解读与资料清单项目）。 */
+export interface TrendWindowLanguageStat {
+  language: string | null
+  windowUniqueCount: number
+  windowAppearances: number
+  windowShare: number | null
 }
 
 /** 7 日榜内风向确定性统计视图，全部指标来自已发布日报快照。 */
@@ -222,6 +269,22 @@ export interface TrendWindowStats {
   windowSummary: TrendWindowSummary
   categories: TrendWindowCategoryStat[]
   recurringRepos: TrendWindowRecurringRepo[]
+  /** 实际纳入的独立有效更新份数（1～7）。 */
+  effectiveDays: number
+  /** 实际窗口闭区间 [windowStart, windowEnd] 横跨的自然日数（1～10）。 */
+  naturalSpanDays: number
+  /** 实际纳入的独立有效更新日期（降序）。 */
+  effectiveDates: string[]
+  /** 窗口内被严格同榜去重折合的冻榜日期（降序）。 */
+  duplicateDates: string[]
+  /** 窗口闭区间内每日样本脉搏节点（升序）。 */
+  dailyPulse: TrendWindowDailyPulse[]
+  /** 零重复互补的爆发黑马 Top 5。 */
+  breakoutRepos: TrendWindowBreakoutRepo[]
+  /** 全部去重仓库的主编程语言风向分布。 */
+  languages: TrendWindowLanguageStat[]
+  /** 窗口内相邻有效更新日之间的平均换血率（0～1）；不足 2 份有效更新时为 null。 */
+  turnoverRate: number | null
 }
 
 function insight(value: unknown): TrendInsight {
@@ -376,6 +439,28 @@ function windowSummary(value: unknown): TrendWindowSummary {
   }
 }
 
+const pulseStatuses = ['UPDATED', 'UNCHANGED', 'MISSING'] as const
+
+function windowDailyPulse(value: unknown): TrendWindowDailyPulse {
+  const row = object(value)
+  return {
+    date: date(row.date),
+    status: choice(row.status, pulseStatuses),
+    duplicateOfDate: optional(row.duplicateOfDate, date),
+    itemCount: whole(row.itemCount),
+    newFaceCount: optional(row.newFaceCount, whole),
+  }
+}
+
+function windowAppearancePoint(value: unknown): TrendWindowAppearancePoint {
+  const row = object(value)
+  return {
+    date: date(row.date),
+    rankNum: whole(row.rankNum),
+    starsAdded: optional(row.starsAdded, whole),
+  }
+}
+
 function windowSampleRepo(value: unknown): TrendWindowSampleRepo {
   const row = object(value)
   const { fullName, repoUrl } = repoIdentity(row)
@@ -388,6 +473,7 @@ function windowSampleRepo(value: unknown): TrendWindowSampleRepo {
     appearanceDays: whole(row.appearanceDays),
     latestRank: whole(row.latestRank),
     latestStarsAdded: optional(row.latestStarsAdded, whole),
+    latestAppearedDate: optional(row.latestAppearedDate, date),
   }
 }
 
@@ -413,6 +499,7 @@ function windowCategoryStat(value: unknown): TrendWindowCategoryStat {
 function windowRecurringRepo(value: unknown): TrendWindowRecurringRepo {
   const row = object(value)
   const { fullName, repoUrl } = repoIdentity(row)
+  const appearedDates = list(row.appearedDates, 7, date)
   return {
     repositoryId: optional(row.repositoryId, text),
     identityVerified: truth(row.identityVerified),
@@ -428,31 +515,99 @@ function windowRecurringRepo(value: unknown): TrendWindowRecurringRepo {
     bestRank: whole(row.bestRank),
     latestStarsAdded: optional(row.latestStarsAdded, whole),
     medianStarsAdded: optional(row.medianStarsAdded, nonNegativeNumber),
-    appearedDates: list(row.appearedDates, 7, date),
+    appearedDates,
     insightStatus: text(row.insightStatus),
     insightAnalyzedAt: optional(row.insightAnalyzedAt, instant),
+    latestAppearedDate: optional(row.latestAppearedDate, date) ?? appearedDates[0] ?? null,
+    appearedHistory:
+      row.appearedHistory === undefined || row.appearedHistory === null
+        ? []
+        : list(row.appearedHistory, 10, windowAppearancePoint),
+  }
+}
+
+function windowBreakoutRepo(value: unknown): TrendWindowBreakoutRepo {
+  const row = object(value)
+  const { fullName, repoUrl } = repoIdentity(row)
+  return {
+    repositoryId: optional(row.repositoryId, text),
+    identityVerified: truth(row.identityVerified),
+    fullName,
+    repoUrl,
+    inAnchorDay: truth(row.inAnchorDay),
+    primaryLanguage: optional(row.primaryLanguage, text),
+    category: optional(row.category, text),
+    definition: optional(row.definition, text),
+    appearanceDays: whole(row.appearanceDays),
+    bestRank: whole(row.bestRank),
+    peakDate: date(row.peakDate),
+    peakStarsAdded: optional(row.peakStarsAdded, whole),
+    latestAppearedDate: date(row.latestAppearedDate),
+  }
+}
+
+function windowLanguageStat(value: unknown): TrendWindowLanguageStat {
+  const row = object(value)
+  return {
+    language: optional(row.language, text),
+    windowUniqueCount: whole(row.windowUniqueCount),
+    windowAppearances: whole(row.windowAppearances),
+    windowShare: optional(row.windowShare, ratio),
   }
 }
 
 /** 7 日窗口分类统计列表上限：留出温和扩展余量，避免后端新增分类时前端硬编码 8 触发 502。 */
 const MAX_WINDOW_CATEGORIES = 32
+const MAX_WINDOW_LANGUAGES = 64
 
 function windowStats(value: unknown): TrendWindowStats {
   const row = object(value)
+  const coveredDays = whole(row.coveredDays)
+  const coveredDates = list(row.coveredDates, 7, date)
+  const windowDays = whole(row.windowDays)
   return {
     periodType: choice(row.periodType, ['DAILY']),
     anchorDate: date(row.anchorDate),
     windowStart: date(row.windowStart),
     windowEnd: date(row.windowEnd),
-    windowDays: whole(row.windowDays),
-    coveredDays: whole(row.coveredDays),
-    coveredDates: list(row.coveredDates, 7, date),
+    windowDays,
+    coveredDays,
+    coveredDates,
     missingDates: list(row.missingDates, 10, date),
     sampleStatus: choice(row.sampleStatus, windowSampleStatuses),
     anchorSummary: windowAnchorSummary(row.anchorSummary),
     windowSummary: windowSummary(row.windowSummary),
     categories: list(row.categories, MAX_WINDOW_CATEGORIES, windowCategoryStat),
     recurringRepos: list(row.recurringRepos, 15, windowRecurringRepo),
+    effectiveDays:
+      row.effectiveDays === undefined || row.effectiveDays === null
+        ? coveredDays
+        : whole(row.effectiveDays),
+    naturalSpanDays:
+      row.naturalSpanDays === undefined || row.naturalSpanDays === null
+        ? windowDays
+        : whole(row.naturalSpanDays),
+    effectiveDates:
+      row.effectiveDates === undefined || row.effectiveDates === null
+        ? coveredDates
+        : list(row.effectiveDates, 7, date),
+    duplicateDates:
+      row.duplicateDates === undefined || row.duplicateDates === null
+        ? []
+        : list(row.duplicateDates, 10, date),
+    dailyPulse:
+      row.dailyPulse === undefined || row.dailyPulse === null
+        ? []
+        : list(row.dailyPulse, 10, windowDailyPulse),
+    breakoutRepos:
+      row.breakoutRepos === undefined || row.breakoutRepos === null
+        ? []
+        : list(row.breakoutRepos, 5, windowBreakoutRepo),
+    languages:
+      row.languages === undefined || row.languages === null
+        ? []
+        : list(row.languages, MAX_WINDOW_LANGUAGES, windowLanguageStat),
+    turnoverRate: optional(row.turnoverRate, ratio),
   }
 }
 

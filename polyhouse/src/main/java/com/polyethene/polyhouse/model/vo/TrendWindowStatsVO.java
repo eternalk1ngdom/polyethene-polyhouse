@@ -27,6 +27,9 @@ import java.util.List;
  * @param effectiveDates 窗口内实际纳入的独立有效更新日期列表（降序，最多 7 项）
  * @param duplicateDates 实际窗口闭区间内被严格同榜去重折合的冻榜日期列表（降序）
  * @param dailyPulse 实际窗口闭区间内每日样本脉搏节点（按日期升序，供前端脉搏条与轨迹点阵直接对齐）
+ * @param breakoutRepos 窗口内单日爆发黑马列表（最多 5 条，与多日上榜前排零重复互补）
+ * @param languages 窗口内全部去重仓库的主语言分布（100% 覆盖未解读与资料清单项目）
+ * @param turnoverRate 窗口内相邻有效更新日之间的平均榜单换血率（0～1，四位小数；不足 2 份有效更新时为 null）
  */
 public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalDate windowStart, LocalDate windowEnd,
                                  int windowDays, int coveredDays, List<LocalDate> coveredDates,
@@ -35,7 +38,10 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
                                  List<CategoryStat> categories, List<RecurringRepo> recurringRepos,
                                  int effectiveDays, int naturalSpanDays,
                                  List<LocalDate> effectiveDates, List<LocalDate> duplicateDates,
-                                 List<DailyPulse> dailyPulse) {
+                                 List<DailyPulse> dailyPulse,
+                                 List<BreakoutRepo> breakoutRepos,
+                                 List<LanguageStat> languages,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) Double turnoverRate) {
     /** 冻结所有集合字段，防止返回后被外部修改导致统计视图不一致。 */
     public TrendWindowStatsVO {
         coveredDates = List.copyOf(coveredDates);
@@ -45,6 +51,23 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
         effectiveDates = effectiveDates == null ? coveredDates : List.copyOf(effectiveDates);
         duplicateDates = duplicateDates == null ? List.of() : List.copyOf(duplicateDates);
         dailyPulse = dailyPulse == null ? List.of() : List.copyOf(dailyPulse);
+        breakoutRepos = breakoutRepos == null ? List.of() : List.copyOf(breakoutRepos);
+        languages = languages == null ? List.of() : List.copyOf(languages);
+    }
+
+    /** 保留既有 18 参构造兼容 M1/M2 测试与历史序列化夹具。 */
+    public TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalDate windowStart, LocalDate windowEnd,
+                              int windowDays, int coveredDays, List<LocalDate> coveredDates,
+                              List<LocalDate> missingDates, String sampleStatus,
+                              AnchorSummary anchorSummary, WindowSummary windowSummary,
+                              List<CategoryStat> categories, List<RecurringRepo> recurringRepos,
+                              int effectiveDays, int naturalSpanDays,
+                              List<LocalDate> effectiveDates, List<LocalDate> duplicateDates,
+                              List<DailyPulse> dailyPulse) {
+        this(periodType, anchorDate, windowStart, windowEnd, windowDays, coveredDays, coveredDates,
+                missingDates, sampleStatus, anchorSummary, windowSummary, categories, recurringRepos,
+                effectiveDays, naturalSpanDays, effectiveDates, duplicateDates, dailyPulse,
+                List.of(), List.of(), null);
     }
 
     /** 保留既有 13 参构造兼容历史测试与序列化夹具。 */
@@ -57,7 +80,7 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
                 missingDates, sampleStatus, anchorSummary, windowSummary, categories, recurringRepos,
                 coveredDays,
                 windowStart != null && windowEnd != null ? (int) (windowEnd.toEpochDay() - windowStart.toEpochDay() + 1) : windowDays,
-                coveredDates, List.of(), List.of());
+                coveredDates, List.of(), List.of(), List.of(), List.of(), null);
     }
 
     /**
@@ -133,7 +156,7 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
     }
 
     /**
-     * 分类下的代表仓库摘要，支持前端区分跳转当期站内详情或外链 GitHub。
+     * 分类下的代表仓库摘要，支持前端基于 latestAppearedDate 全历史直达站内中文精读页。
      * @param repositoryId GitHub 稳定数字编号，身份未核实时为 null
      * @param identityVerified 是否在窗口内取得过稳定仓库 ID
      * @param fullName 窗口内最近一期记录的仓库全名
@@ -142,9 +165,29 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
      * @param appearanceDays 窗口内累计上榜天数
      * @param latestRank 窗口内最近一次上榜名次
      * @param latestStarsAdded 窗口内最近一期明确的新增星标数，未知为 null
+     * @param latestAppearedDate 窗口内最近一次上榜的有效更新日期（北京时间），供站内精读直达
      */
     public record SampleRepo(String repositoryId, boolean identityVerified, String fullName, String repoUrl,
-                             boolean inAnchorDay, int appearanceDays, int latestRank, Long latestStarsAdded) { }
+                             boolean inAnchorDay, int appearanceDays, int latestRank, Long latestStarsAdded,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate latestAppearedDate) {
+        /** 保留既有 8 参构造兼容历史测试与序列化夹具。 */
+        public SampleRepo(String repositoryId, boolean identityVerified, String fullName, String repoUrl,
+                          boolean inAnchorDay, int appearanceDays, int latestRank, Long latestStarsAdded) {
+            this(repositoryId, identityVerified, fullName, repoUrl, inAnchorDay, appearanceDays,
+                    latestRank, latestStarsAdded, null);
+        }
+    }
+
+    /**
+     * 单个仓库在窗口内某一有效更新日的上榜轨迹节点，用于前端轨迹点阵对齐与悬停明细。
+     * @param date 有效更新日期（北京时间）
+     * @param rankNum 当日排名（1 起）
+     * @param starsAdded 当日明确的新增星标数，未知为 null
+     */
+    public record AppearancePoint(
+            LocalDate date,
+            int rankNum,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Long starsAdded) { }
 
     /**
      * 窗口内多日重复上榜的仓库观察条目。
@@ -156,8 +199,8 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
      * @param category 最近一期有效解读的分类，无有效分类时为 null
      * @param definition 最近一期有效解读的一句话导语，无解读时为 null
      * @param appearanceDays 窗口内累计上榜天数（>= 2）
-     * @param consecutiveDays 窗口内最长连续自然日上榜天数（缺采日会断开连续）
-     * @param anchorStreakDays 截至锚点日的连续自然日上榜天数（锚点日未上榜为 0）
+     * @param consecutiveDays 窗口内最长连续有效上榜期数（跨冻榜不断开，遇缺采日断开）
+     * @param anchorStreakDays 截至最新有效更新日的连续上榜期数（未上榜为 0）
      * @param latestRank 窗口内最近一次上榜名次
      * @param bestRank 窗口内最高名次
      * @param latestStarsAdded 窗口内最近一期明确的新增星标数，未知为 null
@@ -165,15 +208,71 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
      * @param appearedDates 上榜日期列表（北京时间，按降序排列）
      * @param insightStatus 最近一次有效解读或最近一期快照的解读状态
      * @param insightAnalyzedAt 对应解读的原稿生成时间（UTC），无解读时为 null
+     * @param latestAppearedDate 窗口内最近一次上榜的有效更新日期（北京时间），供站内精读直达
+     * @param appearedHistory 窗口内每日在榜轨迹明细（按日期升序，含当日名次与涨星）
      */
     public record RecurringRepo(String repositoryId, boolean identityVerified, String fullName, String repoUrl,
                                 boolean inAnchorDay, String category, String definition,
                                 int appearanceDays, int consecutiveDays, int anchorStreakDays,
                                 int latestRank, int bestRank, Long latestStarsAdded, Double medianStarsAdded,
-                                List<LocalDate> appearedDates, String insightStatus, Instant insightAnalyzedAt) {
-        /** 冻结上榜日期列表。 */
+                                List<LocalDate> appearedDates, String insightStatus, Instant insightAnalyzedAt,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate latestAppearedDate,
+                                List<AppearancePoint> appearedHistory) {
+        /** 冻结上榜日期与轨迹列表。 */
         public RecurringRepo {
             appearedDates = List.copyOf(appearedDates);
+            appearedHistory = appearedHistory == null ? List.of() : List.copyOf(appearedHistory);
+        }
+
+        /** 保留既有 17 参构造兼容历史测试与序列化夹具。 */
+        public RecurringRepo(String repositoryId, boolean identityVerified, String fullName, String repoUrl,
+                             boolean inAnchorDay, String category, String definition,
+                             int appearanceDays, int consecutiveDays, int anchorStreakDays,
+                             int latestRank, int bestRank, Long latestStarsAdded, Double medianStarsAdded,
+                             List<LocalDate> appearedDates, String insightStatus, Instant insightAnalyzedAt) {
+            this(repositoryId, identityVerified, fullName, repoUrl, inAnchorDay, category, definition,
+                    appearanceDays, consecutiveDays, anchorStreakDays, latestRank, bestRank, latestStarsAdded,
+                    medianStarsAdded, appearedDates, insightStatus, insightAnalyzedAt,
+                    appearedDates != null && !appearedDates.isEmpty() ? appearedDates.getFirst() : null,
+                    List.of());
         }
     }
+
+    /**
+     * 窗口内单日爆发黑马仓库条目（与「多日上榜仓库」前排严格零重复互补）。
+     * @param repositoryId GitHub 稳定数字编号，身份未核实时为 null
+     * @param identityVerified 是否在窗口内取得过稳定仓库 ID
+     * @param fullName 窗口内最近一期记录的仓库全名
+     * @param repoUrl 对应 GitHub HTTPS 地址
+     * @param inAnchorDay 是否同时收录于锚点当日榜单
+     * @param primaryLanguage 仓库主编程语言，未标注时为 null
+     * @param category 最近一期有效解读分类，无有效分类时为 null
+     * @param definition 最近一期有效解读的一句话导语，无解读时为 null
+     * @param appearanceDays 窗口内有效上榜份数（优先 1 天单日爆发，不足时补录未入多日前排的 2 天仓）
+     * @param bestRank 窗口内最高排名（1 起）
+     * @param peakDate 峰值爆发对应的有效更新日期（北京时间）
+     * @param peakStarsAdded 峰值爆发日明确的新增星标数，未知为 null
+     * @param latestAppearedDate 窗口内最近一次上榜的有效更新日期（北京时间），供站内精读直达
+     */
+    public record BreakoutRepo(String repositoryId, boolean identityVerified, String fullName, String repoUrl,
+                               boolean inAnchorDay,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) String primaryLanguage,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) String category,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) String definition,
+                               int appearanceDays, int bestRank, LocalDate peakDate,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) Long peakStarsAdded,
+                               LocalDate latestAppearedDate) { }
+
+    /**
+     * 窗口内全部去重仓库的主编程语言分布条目（覆盖未解读与资料清单项目）。
+     * @param language 主编程语言名称；未标注主语言的仓库统一归并至 null 项并排在末尾
+     * @param windowUniqueCount 窗口内该语言的去重独立仓库数
+     * @param windowAppearances 窗口内该语言累计上榜人次
+     * @param windowShare 占窗口全部去重仓库数的比例（0～1，四位小数；分母为 0 时为 null）
+     */
+    public record LanguageStat(
+            @JsonInclude(JsonInclude.Include.NON_NULL) String language,
+            int windowUniqueCount,
+            int windowAppearances,
+            Double windowShare) { }
 }

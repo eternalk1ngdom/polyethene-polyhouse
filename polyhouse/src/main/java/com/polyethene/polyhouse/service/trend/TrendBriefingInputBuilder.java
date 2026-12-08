@@ -298,8 +298,9 @@ public final class TrendBriefingInputBuilder {
         }
 
         private CandidateRepo toCandidate() {
+            LocalDate latestDate = appearedDates.isEmpty() ? null : appearedDates.getFirst();
             return new CandidateRepo(repositoryId, fullName, repoUrl, inAnchorDay, category,
-                    appearedDates.size(), latestRank, latestStarsAdded, definition.strip(), trendSignal);
+                    appearedDates.size(), latestRank, latestStarsAdded, definition.strip(), trendSignal, latestDate);
         }
     }
 
@@ -308,17 +309,26 @@ public final class TrendBriefingInputBuilder {
      * @param repositoryId GitHub 稳定编号，未核实时为 null
      * @param fullName 窗口内最近一期记录的规范仓库全名（owner/repo）
      * @param repoUrl GitHub HTTPS 地址
-     * @param inAnchorDay 是否收录于锚点当日榜单（前端决定站内详情或外链 GitHub）
+     * @param inAnchorDay 是否收录于锚点当日榜单（兼容旧前端）
      * @param category 8 大类代号
      * @param appearanceDays 窗口内累计有效上榜份数
      * @param latestRank 最近一次上榜排名
      * @param latestStarsAdded 最近一期有效新增星标数，缺失为 null
      * @param definition 一句话导语
      * @param trendSignal radar-3/radar-4 技术风向观察，旧版本可为 null
+     * @param latestAppearedDate 窗口内最近一次上榜的有效更新日期（北京时间），供站内中文精读直达
      */
     public record CandidateRepo(String repositoryId, String fullName, String repoUrl, boolean inAnchorDay,
                                 String category, int appearanceDays, int latestRank, Long latestStarsAdded,
-                                String definition, String trendSignal) {
+                                String definition, String trendSignal, LocalDate latestAppearedDate) {
+        /** 保留既有 10 参构造兼容历史测试夹具。 */
+        public CandidateRepo(String repositoryId, String fullName, String repoUrl, boolean inAnchorDay,
+                             String category, int appearanceDays, int latestRank, Long latestStarsAdded,
+                             String definition, String trendSignal) {
+            this(repositoryId, fullName, repoUrl, inAnchorDay, category, appearanceDays, latestRank,
+                    latestStarsAdded, definition, trendSignal, null);
+        }
+
         /** 判断该候选仓库是否具备 radar-3 及以上的有效技术风向观察。 */
         public boolean hasTrendSignal() {
             return trendSignal != null && !trendSignal.isBlank();

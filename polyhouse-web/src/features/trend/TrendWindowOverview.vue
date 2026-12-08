@@ -4,11 +4,15 @@ import { ElIcon } from 'element-plus'
 import { StarFilled, TopRight } from '@element-plus/icons-vue'
 import type {
   TrendBriefing,
+  TrendWindowAppearancePoint,
   TrendWindowCategoryStat,
+  TrendWindowDailyPulse,
+  TrendWindowRecurringRepo,
   TrendWindowSampleRepo,
   TrendWindowStats,
 } from '../../api/trend'
 import TrendWindowBriefing from './TrendWindowBriefing.vue'
+import { languageColor } from './languageColors'
 import {
   categoryAccentColor,
   categoryLabel,
@@ -30,13 +34,29 @@ interface Props {
   loading: boolean
   /** 加载失败提示。 */
   error: string
-  /** 为锚点当日在榜的仓库生成站内详情链接，保持新标签页与键盘访问自然工作。 */
-  resolveDetailHref: (fullName: string) => string
+  /** 为窗口内任意有效上榜日的仓库生成站内中文精读链接，保持新标签页与键盘访问自然工作。 */
+  resolveDetailHref: (fullName: string, targetDate?: string) => string
 }
 
 interface Emits {
   retry: []
-  openProject: [event: MouseEvent, fullName: string]
+  openProject: [event: MouseEvent, fullName: string, targetDate?: string]
+  openDate: [date: string]
+}
+
+interface LanguageDisplaySegment {
+  key: string
+  label: string
+  count: number
+  share: number
+  shareText: string
+  color: string
+}
+
+interface TrajectoryCell {
+  date: string
+  kind: 'present' | 'freeze-present' | 'absent' | 'missing'
+  title: string
 }
 
 const props = defineProps<Props>()
@@ -44,6 +64,7 @@ const emit = defineEmits<Emits>()
 
 const DEFAULT_SAMPLE_LIMIT = 3
 const DEFAULT_RECURRING_LIMIT = 5
+const TOP_LANGUAGE_LIMIT = 6
 const expandedCategories = ref<Record<string, boolean>>({})
 const recurringExpanded = ref(false)
 
@@ -66,6 +87,11 @@ const visibleRecurringRepos = computed(() => {
 
 const isSmallSample = computed(() => props.stats?.sampleStatus === 'INSUFFICIENT')
 
+const effectiveDays = computed(() => props.stats?.effectiveDays ?? props.stats?.coveredDays ?? 0)
+const naturalSpanDays = computed(
+  () => props.stats?.naturalSpanDays ?? props.stats?.windowDays ?? 7,
+)
+
 const sampleBadge = computed(() => {
   if (!props.stats) return ''
   if (props.stats.sampleStatus === 'INSUFFICIENT') return '样本偏少'
@@ -73,13 +99,44 @@ const sampleBadge = computed(() => {
   return ''
 })
 
+const windowCoverageLabel = computed(() => {
+  if (!props.stats) return ''
+  const eff = effectiveDays.value
+  const span = naturalSpanDays.value
+  const target = props.stats.windowDays
+  if (eff >= target && span <= target) return `覆盖 ${eff}/${target} 有效日`
+  if (eff >= target && span > target) return `${eff} 份有效更新 · 跨 ${span} 日`
+  const suffix = sampleBadge.value ? ` · ${sampleBadge.value}` : ''
+  return span > eff
+    ? `${eff}/${target} 有效更新 · 跨 ${span} 日${suffix}`
+    : `覆盖 ${eff}/${target} 天${suffix}`
+})
+
 const missingDatesText = computed(() =>
   props.stats ? props.stats.missingDates.map(shortTrendDate).join('、') : '',
 )
 
+const duplicateDatesText = computed(() =>
+  props.stats ? props.stats.duplicateDates.map(shortTrendDate).join('、') : '',
+)
+
+const pulseSummaryText = computed(() => {
+  if (!props.stats?.dailyPulse.length) return ''
+  const updated = props.stats.dailyPulse.filter((d) => d.status === 'UPDATED').length
+  const unchanged = props.stats.dailyPulse.filter((d) => d.status === 'UNCHANGED').length
+  const missing = props.stats.dailyPulse.filter((d) => d.status === 'MISSING').length
+  const parts: string[] = [`${updated} 更新`]
+  if (unchanged > 0) parts.push(`${unchanged} 同榜`)
+  if (missing > 0) parts.push(`${missing} 缺采`)
+  return parts.join(' · ')
+})
+
 const scopeSummaryHint = computed(() => {
   if (!props.stats) return ''
   const parts: string[] = [`锚点日 ${props.stats.anchorSummary.totalItems} 项`]
+  if (props.stats.duplicateDates.length) {
+    parts.push(`去重同榜 ${props.stats.duplicateDates.length} 天`)
+  }
   if (props.stats.missingDates.length) parts.push(`缺采 ${props.stats.missingDates.length} 天`)
   if (props.stats.windowSummary.staleClassifiedRepoCount > 0) {
     parts.push(`含 ${props.stats.windowSummary.staleClassifiedRepoCount} 项旧稿归类`)
@@ -99,6 +156,56 @@ const proportionSegments = computed(() => {
       color: categoryAccentColor(cat.category),
     }))
     .filter((seg) => seg.share > 0)
+})
+
+const languageSegments = computed<LanguageDisplaySegment[]>(() => {
+  const raw = props.stats?.languages ?? []
+  const total = props.stats?.windowSummary.uniqueRepoCount ?? 0
+  if (!raw.length || total <= 0) return []
+
+  const named = raw.filter((item) => item.language !== null)
+  const unknown = raw.find((item) => item.language === null) ?? null
+  const topNamed = named.slice(0, TOP_LANGUAGE_LIMIT)
+  const restNamed = named.slice(TOP_LANGUAGE_LIMIT)
+
+  const segments: LanguageDisplaySegment[] = topNamed.map((item) => {
+    const share = item.windowShare ?? item.windowUniqueCount / total
+    return {
+      key: `lang:${item.language}`,
+      label: item.language!,
+      count: item.windowUniqueCount,
+      share,
+      shareText: trendPercent(share),
+      color: languageColor(item.language),
+    }
+  })
+
+  if (restNamed.length > 0) {
+    const restCount = restNamed.reduce((sum, item) => sum + item.windowUniqueCount, 0)
+    const restShare = restCount / total
+    segments.push({
+      key: 'lang:__others__',
+      label: `其他 ${restNamed.length} 种语言`,
+      count: restCount,
+      share: restShare,
+      shareText: trendPercent(restShare),
+      color: '#6e7f8d',
+    })
+  }
+
+  if (unknown && unknown.windowUniqueCount > 0) {
+    const unknownShare = unknown.windowShare ?? unknown.windowUniqueCount / total
+    segments.push({
+      key: 'lang:__unknown__',
+      label: '未标注',
+      count: unknown.windowUniqueCount,
+      share: unknownShare,
+      shareText: trendPercent(unknownShare),
+      color: languageColor(null),
+    })
+  }
+
+  return segments.filter((seg) => seg.count > 0)
 })
 
 const categoryEntries = computed(() =>
@@ -129,6 +236,72 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
     ? cat.sampleRepos
     : cat.sampleRepos.slice(0, DEFAULT_SAMPLE_LIMIT)
 }
+
+function sampleTargetDate(repo: TrendWindowSampleRepo): string | null {
+  if (repo.latestAppearedDate) return repo.latestAppearedDate
+  if (repo.inAnchorDay && props.stats?.anchorDate) return props.stats.anchorDate
+  return null
+}
+
+function recurringTargetDate(repo: TrendWindowRecurringRepo): string | null {
+  if (repo.latestAppearedDate) return repo.latestAppearedDate
+  if (repo.appearedDates.length) return repo.appearedDates[0]!
+  if (repo.inAnchorDay && props.stats?.anchorDate) return props.stats.anchorDate
+  return null
+}
+
+function pulseSlotAriaLabel(day: TrendWindowDailyPulse): string {
+  if (day.status === 'MISSING') return `${day.date}，当日缺采`
+  if (day.status === 'UNCHANGED') {
+    return day.duplicateOfDate
+      ? `${day.date}，与 ${shortTrendDate(day.duplicateOfDate)} 同榜（未刷新），点击查看该期日刊`
+      : `${day.date}，与前一期同榜（未刷新），点击查看该期日刊`
+  }
+  const freshText =
+    day.newFaceCount !== null ? `，较前有效日新增 ${day.newFaceCount} 个新面孔` : '，窗口基准有效日'
+  return `${day.date}，有效更新日（收录 ${day.itemCount} 项）${freshText}，点击查看该期日刊`
+}
+
+function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] {
+  const pulse = props.stats?.dailyPulse ?? []
+  if (!pulse.length) return []
+
+  const pointByDate = new Map<string, TrendWindowAppearancePoint>()
+  for (const pt of repo.appearedHistory) {
+    pointByDate.set(pt.date, pt)
+  }
+  const appearedSet = new Set(repo.appearedDates)
+
+  return pulse.map((day) => {
+    const short = shortTrendDate(day.date)
+    if (day.status === 'MISSING') {
+      return { date: day.date, kind: 'missing', title: `${short} · 当日缺采` }
+    }
+    if (day.status === 'UNCHANGED') {
+      const presentOnOrigin = day.duplicateOfDate ? appearedSet.has(day.duplicateOfDate) : false
+      if (presentOnOrigin) {
+        return {
+          date: day.date,
+          kind: 'freeze-present',
+          title: `${short} · 同 ${shortTrendDate(day.duplicateOfDate!)} 榜（冻榜折合，不重复计天）`,
+        }
+      }
+      return { date: day.date, kind: 'absent', title: `${short} · 同榜日未在榜` }
+    }
+    if (appearedSet.has(day.date)) {
+      const pt = pointByDate.get(day.date)
+      const rankPart = pt ? ` · 第 ${pt.rankNum} 名` : ''
+      const starPart =
+        pt && pt.starsAdded !== null ? ` · +${trendNumber(pt.starsAdded)}★` : ''
+      return {
+        date: day.date,
+        kind: 'present',
+        title: `${short}${rankPart}${starPart}`,
+      }
+    }
+    return { date: day.date, kind: 'absent', title: `${short} · 未在榜` }
+  })
+}
 </script>
 
 <template>
@@ -143,25 +316,75 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
         <div class="head-title">
           <h2>七日风向观察</h2>
           <span class="status-tag" :class="stats.sampleStatus.toLowerCase()">
-            覆盖 {{ stats.coveredDays }}/{{ stats.windowDays }} 天<template v-if="sampleBadge">
-              · {{ sampleBadge }}</template
-            >
+            {{ windowCoverageLabel }}
           </span>
         </div>
         <time class="window-range">{{ stats.windowStart }} ～ {{ stats.windowEnd }}</time>
       </header>
 
+      <!-- 窗口样本脉搏条：直观呈现实际弹性窗口内每一自然日的更新、同榜与缺采状态，有归档的日槽可直接点击跳转该期日刊。 -->
+      <section v-if="stats.dailyPulse.length" class="pulse-card" aria-label="窗口样本脉搏">
+        <div class="pulse-head">
+          <span class="pulse-title">窗口样本脉搏</span>
+          <span class="pulse-summary">{{ pulseSummaryText }}</span>
+        </div>
+        <div class="pulse-grid">
+          <template v-for="day in stats.dailyPulse" :key="day.date">
+            <button
+              v-if="day.status !== 'MISSING'"
+              type="button"
+              class="pulse-slot"
+              :class="day.status === 'UPDATED' ? 'is-updated' : 'is-unchanged'"
+              :title="pulseSlotAriaLabel(day)"
+              :aria-label="pulseSlotAriaLabel(day)"
+              @click="emit('openDate', day.date)"
+            >
+              <span class="pulse-date">{{ shortTrendDate(day.date) }}</span>
+              <span class="pulse-badge">
+                <span
+                  class="pulse-dot"
+                  :class="day.status === 'UPDATED' ? 'solid' : 'hollow'"
+                  aria-hidden="true"
+                />
+                <template v-if="day.status === 'UPDATED'">
+                  {{ day.newFaceCount !== null ? `+${day.newFaceCount}` : '基准' }}
+                </template>
+                <template v-else>同榜</template>
+              </span>
+            </button>
+            <div
+              v-else
+              class="pulse-slot is-missing"
+              role="group"
+              :title="pulseSlotAriaLabel(day)"
+              :aria-label="pulseSlotAriaLabel(day)"
+            >
+              <span class="pulse-date">{{ shortTrendDate(day.date) }}</span>
+              <span class="pulse-badge">
+                <span class="pulse-dot missing" aria-hidden="true" />缺采
+              </span>
+            </div>
+          </template>
+        </div>
+      </section>
+
       <TrendWindowBriefing
         :briefing="briefing ?? null"
         :resolve-detail-href="resolveDetailHref"
-        @open-project="(event, name) => emit('openProject', event, name)"
+        @open-project="(event, name, targetDate) => emit('openProject', event, name, targetDate)"
       />
 
       <div class="kpi-strip" aria-label="窗口核心覆盖指标">
         <div class="kpi-item tone-ocean">
-          <span class="kpi-label">7 日去重仓库</span>
+          <span class="kpi-label">去重独立仓库</span>
           <strong class="kpi-value">{{ stats.windowSummary.uniqueRepoCount }}</strong>
-          <span class="kpi-sub">累计 {{ stats.windowSummary.totalAppearances }} 上榜人次</span>
+          <span class="kpi-sub">
+            <template v-if="stats.turnoverRate !== null">
+              有效日均换新 {{ trendPercent(stats.turnoverRate) }} · 累计
+              {{ stats.windowSummary.totalAppearances }} 人次
+            </template>
+            <template v-else>累计 {{ stats.windowSummary.totalAppearances }} 上榜人次</template>
+          </span>
         </div>
         <div class="kpi-item tone-teal">
           <span class="kpi-label">已分类仓库</span>
@@ -174,7 +397,7 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
         <div class="kpi-item tone-gold">
           <span class="kpi-label">多日上榜仓库</span>
           <strong class="kpi-value">{{ stats.recurringRepos.length }}</strong>
-          <span class="kpi-sub">窗口内至少上榜 2 天</span>
+          <span class="kpi-sub">窗口内至少上榜 2 份有效日</span>
         </div>
         <div class="kpi-item tone-dusk">
           <span class="kpi-label">有效涨星样本</span>
@@ -187,10 +410,10 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
         </div>
       </div>
 
-      <!-- 样本不足 3 天时外露温和提醒；常规口径、缺采日与旧稿归类统一折叠收口，减少阅读噪音。 -->
+      <!-- 样本不足 3 份有效更新时外露温和提醒；常规口径、同榜去重、缺采日与旧稿归类统一折叠收口。 -->
       <p v-if="isSmallSample" class="small-sample-banner" role="status">
-        当前窗口仅覆盖 {{ stats.coveredDays }} 天（不足 3
-        天），以下仅列举基础覆盖与代表项目，不做分类占比变化或风向排名。
+        当前窗口仅含 {{ effectiveDays }} 份有效更新（不足 3
+        份），以下仅列举基础覆盖与代表项目，不做分类占比变化或风向排名。
       </p>
 
       <details class="scope-disclosure">
@@ -199,7 +422,12 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
           <span class="scope-hint">{{ scopeSummaryHint }}</span>
         </summary>
         <div class="scope-notes">
-          <p>零模型费用 · 基于已发布日榜当前版本去重统计 · 非 GitHub 官方周榜。</p>
+          <p>
+            零模型费用 · 收齐 7 份独立有效更新（最长回溯 10 个自然日硬刹车） · 非 GitHub 官方周榜。
+          </p>
+          <p v-if="stats.duplicateDates.length">
+            同榜去重日期：{{ duplicateDatesText }}（成员与名次顺序和前有效日完全一致，折合不虚增样本与连榜）。
+          </p>
           <p v-if="stats.missingDates.length">
             缺采日期：{{ missingDatesText }}（未采集日期不补猜，连续上榜遇缺口自然断开）。
           </p>
@@ -347,10 +575,17 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
                 <ul class="sample-chips">
                   <li v-for="repo in visibleRepos(cat)" :key="repo.fullName" class="sample-chip">
                     <a
-                      v-if="repo.inAnchorDay"
+                      v-if="sampleTargetDate(repo)"
                       class="repo-link"
-                      :href="resolveDetailHref(repo.fullName)"
-                      @click="emit('openProject', $event, repo.fullName)"
+                      :href="resolveDetailHref(repo.fullName, sampleTargetDate(repo) ?? undefined)"
+                      @click="
+                        emit(
+                          'openProject',
+                          $event,
+                          repo.fullName,
+                          sampleTargetDate(repo) ?? undefined,
+                        )
+                      "
                       >{{ repo.fullName }}</a
                     >
                     <a
@@ -363,6 +598,14 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
                       }}<ElIcon class="ext-icon" aria-hidden="true"><TopRight /></ElIcon
                     ></a>
                     <span class="chip-meta">
+                      <template v-if="!repo.inAnchorDay && sampleTargetDate(repo)"
+                        >{{ shortTrendDate(sampleTargetDate(repo) ?? '') }}期</template
+                      >
+                      <template
+                        v-if="!repo.inAnchorDay && sampleTargetDate(repo) && (repo.appearanceDays >= 2 || repo.latestStarsAdded !== null)"
+                      >
+                        ·
+                      </template>
                       <template v-if="repo.appearanceDays >= 2"
                         >{{ repo.appearanceDays }}天</template
                       >
@@ -373,12 +616,135 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
                         >+{{ trendNumber(repo.latestStarsAdded) }}</template
                       >
                     </span>
+                    <a
+                      v-if="sampleTargetDate(repo)"
+                      class="inline-ext-btn"
+                      :href="repo.repoUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      :aria-label="`在 GitHub 打开 ${repo.fullName}`"
+                      :title="`在 GitHub 打开 ${repo.fullName}`"
+                    >
+                      <ElIcon aria-hidden="true"><TopRight /></ElIcon>
+                    </a>
                   </li>
                 </ul>
               </div>
             </article>
           </div>
         </template>
+
+        <!-- 编程语言风向：100% 覆盖未解读与资料清单项目，复用 GitHub 语言标识色。 -->
+        <div
+          v-if="languageSegments.length"
+          class="language-overview"
+          aria-label="编程语言风向分布"
+        >
+          <div class="language-head">
+            <span class="language-title">编程语言风向</span>
+            <span class="language-denom"
+              >覆盖全部 {{ stats.windowSummary.uniqueRepoCount }} 个去重仓库</span
+            >
+          </div>
+          <div class="stacked-bar" aria-hidden="true">
+            <span
+              v-for="seg in languageSegments"
+              :key="seg.key"
+              class="stacked-seg"
+              :style="{ flexGrow: seg.share, backgroundColor: seg.color }"
+            />
+          </div>
+          <ul class="proportion-legend">
+            <li v-for="seg in languageSegments" :key="seg.key">
+              <span
+                class="legend-dot"
+                :style="{ backgroundColor: seg.color }"
+                aria-hidden="true"
+              />
+              <span class="legend-name">{{ seg.label }}</span>
+              <span class="legend-share">{{ seg.count }} · {{ seg.shareText }}</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 本周爆发黑马（Top 5）：与多日上榜前排严格零重复，扫读免点击。 -->
+      <section
+        v-if="stats.breakoutRepos.length"
+        class="editorial-section"
+        aria-labelledby="window-breakout-heading"
+      >
+        <div class="section-bar">
+          <h3 id="window-breakout-heading">
+            本周爆发黑马<span class="section-count">（Top {{ stats.breakoutRepos.length }}）</span>
+          </h3>
+          <span class="section-denom">单日冲榜峰值 · 与多日上榜互补</span>
+        </div>
+        <div class="breakout-list">
+          <article
+            v-for="repo in stats.breakoutRepos"
+            :key="repo.fullName"
+            class="breakout-row"
+          >
+            <div class="burst-rank" :aria-label="`峰值排名第 ${repo.bestRank} 名`">
+              <strong>#{{ String(repo.bestRank).padStart(2, '0') }}</strong>
+              <small>{{ shortTrendDate(repo.peakDate) }} 爆发</small>
+            </div>
+            <div class="rec-body">
+              <div class="rec-title-line">
+                <h4>
+                  <a
+                    class="repo-link"
+                    :href="resolveDetailHref(repo.fullName, repo.latestAppearedDate)"
+                    @click="emit('openProject', $event, repo.fullName, repo.latestAppearedDate)"
+                    ><span class="org">{{ repo.fullName.split('/')[0] }}/</span><wbr />{{
+                      repo.fullName.split('/')[1]
+                    }}</a
+                  >
+                </h4>
+                <a
+                  class="inline-ext-btn"
+                  :href="repo.repoUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :aria-label="`在 GitHub 打开 ${repo.fullName}`"
+                  :title="`在 GitHub 打开 ${repo.fullName}`"
+                >
+                  <ElIcon aria-hidden="true"><TopRight /></ElIcon>
+                </a>
+                <span
+                  v-if="repo.category"
+                  class="cat-pill"
+                  :style="categoryPillStyle(repo.category)"
+                  >{{ categoryLabel(repo.category) }}</span
+                >
+                <span v-if="repo.primaryLanguage" class="lang-pill">
+                  <span
+                    class="lang-pill-dot"
+                    :style="{ backgroundColor: languageColor(repo.primaryLanguage) }"
+                    aria-hidden="true"
+                  />
+                  {{ repo.primaryLanguage }}
+                </span>
+                <span v-if="!repo.inAnchorDay" class="off-anchor">
+                  {{ shortTrendDate(repo.latestAppearedDate) }} 期
+                </span>
+                <span v-if="repo.appearanceDays >= 2" class="off-anchor">
+                  上榜 {{ repo.appearanceDays }} 天
+                </span>
+              </div>
+              <p v-if="repo.definition" class="rec-definition">{{ repo.definition }}</p>
+            </div>
+            <span
+              class="stars"
+              role="img"
+              :aria-label="`单日峰值新增星标：${trendNumber(repo.peakStarsAdded)}`"
+            >
+              <ElIcon aria-hidden="true"><StarFilled /></ElIcon>
+              {{ repo.peakStarsAdded === null ? '—' : '+' + trendNumber(repo.peakStarsAdded) }}
+            </span>
+          </article>
+        </div>
       </section>
 
       <section class="editorial-section" aria-labelledby="window-recurring-heading">
@@ -388,12 +754,12 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
               >（共 {{ stats.recurringRepos.length }} 个）</span
             >
           </h3>
-          <span class="section-denom">窗口中位新增星标</span>
+          <span class="section-denom">在榜轨迹 · 窗口中位新增星标</span>
         </div>
         <p v-if="!stats.recurringRepos.length" class="empty-note">
           {{
-            stats.coveredDays < 2
-              ? '当前窗口仅覆盖 1 天，尚无法统计多日重复上榜。'
+            effectiveDays < 2
+              ? '当前窗口仅含 1 份有效更新，尚无法统计多日重复上榜。'
               : '当前窗口内暂无重复上榜的仓库。'
           }}
         </p>
@@ -411,10 +777,19 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
               <div class="rec-title-line">
                 <h4>
                   <a
-                    v-if="repo.inAnchorDay"
+                    v-if="recurringTargetDate(repo)"
                     class="repo-link"
-                    :href="resolveDetailHref(repo.fullName)"
-                    @click="emit('openProject', $event, repo.fullName)"
+                    :href="
+                      resolveDetailHref(repo.fullName, recurringTargetDate(repo) ?? undefined)
+                    "
+                    @click="
+                      emit(
+                        'openProject',
+                        $event,
+                        repo.fullName,
+                        recurringTargetDate(repo) ?? undefined,
+                      )
+                    "
                     ><span class="org">{{ repo.fullName.split('/')[0] }}/</span><wbr />{{
                       repo.fullName.split('/')[1]
                     }}</a
@@ -430,22 +805,50 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
                     }}<ElIcon class="ext-icon" aria-hidden="true"><TopRight /></ElIcon
                   ></a>
                 </h4>
+                <a
+                  v-if="recurringTargetDate(repo)"
+                  class="inline-ext-btn"
+                  :href="repo.repoUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :aria-label="`在 GitHub 打开 ${repo.fullName}`"
+                  :title="`在 GitHub 打开 ${repo.fullName}`"
+                >
+                  <ElIcon aria-hidden="true"><TopRight /></ElIcon>
+                </a>
                 <span
                   v-if="repo.category"
                   class="cat-pill"
                   :style="categoryPillStyle(repo.category)"
                   >{{ categoryLabel(repo.category) }}</span
                 >
-                <span v-if="!repo.inAnchorDay" class="off-anchor">本期未在榜</span>
+                <span v-if="!repo.inAnchorDay && recurringTargetDate(repo)" class="off-anchor">
+                  {{ shortTrendDate(recurringTargetDate(repo) ?? '') }} 期
+                </span>
               </div>
               <p v-if="repo.definition" class="rec-definition">{{ repo.definition }}</p>
-              <p class="rec-meta">
+              <div class="rec-meta">
                 <span v-if="repo.anchorStreakDays > 0"
                   >截至本期连榜 {{ repo.anchorStreakDays }} 天</span
                 >
                 <span>最高第 {{ repo.bestRank }} 名</span>
-                <span>上榜日 {{ repo.appearedDates.map(shortTrendDate).join('、') }}</span>
-              </p>
+                <div
+                  v-if="stats.dailyPulse.length"
+                  class="trajectory-strip"
+                  role="img"
+                  :aria-label="`在榜轨迹：${repo.appearedDates.map(shortTrendDate).join('、')}`"
+                >
+                  <span class="trajectory-label">轨迹</span>
+                  <span
+                    v-for="cell in buildTrajectoryCells(repo)"
+                    :key="cell.date"
+                    class="trajectory-cell"
+                    :class="`is-${cell.kind}`"
+                    :title="cell.title"
+                  />
+                </div>
+                <span v-else>上榜日 {{ repo.appearedDates.map(shortTrendDate).join('、') }}</span>
+              </div>
             </div>
             <span
               class="stars"
@@ -561,6 +964,119 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   font-weight: 600;
   color: var(--st-muted);
   font-variant-numeric: tabular-nums;
+}
+/* 窗口样本脉搏条：紧凑展示 7～10 天更新/同榜/缺采态，有归档的日槽可直接点击跳转该期日刊。 */
+.pulse-card {
+  margin: 0 0 24px;
+  padding: 12px 16px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--st-line);
+  background: var(--st-card-soft);
+}
+.pulse-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+.pulse-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--st-ink);
+}
+.pulse-summary {
+  font-size: 12px;
+  color: var(--st-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  gap: 8px;
+}
+.pulse-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 6px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--st-line);
+  background: var(--st-card);
+  color: var(--st-ink);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+button.pulse-slot {
+  cursor: pointer;
+}
+button.pulse-slot:hover {
+  background: var(--st-card-hover);
+  border-color: var(--st-line-strong);
+}
+button.pulse-slot:active {
+  border-color: var(--st-accent);
+  background: var(--st-card-hover);
+}
+button.pulse-slot:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.pulse-slot.is-unchanged {
+  background: var(--st-card-soft);
+  color: var(--st-muted);
+}
+.pulse-slot.is-missing {
+  border-style: dashed;
+  background: transparent;
+  color: var(--st-muted);
+  opacity: 0.72;
+}
+.pulse-date {
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.pulse-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--st-muted);
+}
+.pulse-slot.is-updated .pulse-badge {
+  color: var(--st-link);
+}
+.pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+.pulse-dot.solid {
+  background: var(--st-accent);
+}
+.pulse-dot.hollow {
+  width: 6.5px;
+  height: 6.5px;
+  border: 1.5px solid var(--st-muted);
+  background: transparent;
+}
+.pulse-dot.missing {
+  width: 4px;
+  height: 4px;
+  background: var(--st-muted);
+  opacity: 0.65;
 }
 .kpi-strip {
   display: grid;
@@ -991,6 +1507,150 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   margin-left: 3px;
   vertical-align: -2px;
 }
+.inline-ext-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--st-muted);
+  text-decoration: none;
+  flex: none;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+.inline-ext-btn:hover {
+  background: var(--st-card-hover);
+  color: var(--st-ink-deep);
+}
+.inline-ext-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--st-accent);
+  color: var(--st-ink-deep);
+}
+/* 编程语言风向条：复用 GitHub 语言色，100% 覆盖未解读与资料清单项目。 */
+.language-overview {
+  margin-top: 18px;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--st-card-soft);
+  border: 1px solid var(--st-line);
+}
+.language-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+.language-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--st-ink-deep);
+}
+.language-denom {
+  font-size: 12px;
+  color: var(--st-muted);
+  font-variant-numeric: tabular-nums;
+}
+/* 本周爆发黑马独立板块与多日上榜共享圆角卡片节奏。 */
+.breakout-list {
+  margin-top: 18px;
+  padding: 4px 22px;
+  border: 1px solid var(--st-line);
+  border-radius: 14px;
+  background: var(--st-card);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
+}
+.breakout-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 18px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--st-line);
+}
+.breakout-row:last-of-type {
+  border-bottom: 0;
+}
+.burst-rank {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 10px;
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
+  font-variant-numeric: tabular-nums;
+}
+.burst-rank strong {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.burst-rank small {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--st-warn-ink);
+  white-space: nowrap;
+}
+.lang-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--st-card-soft);
+  color: var(--st-ink);
+}
+.lang-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+/* 多日上榜微型轨迹点阵：纵向对齐顶部脉搏时间轴，一眼看清爬坡/冲高退潮。 */
+.trajectory-strip {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 100%;
+}
+.trajectory-label {
+  margin-right: 2px;
+  color: var(--st-muted);
+  white-space: nowrap;
+  flex: none;
+}
+.trajectory-cell {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+  flex: none;
+}
+.trajectory-cell.is-present {
+  background: var(--st-accent);
+}
+.trajectory-cell.is-freeze-present {
+  background: transparent;
+  border: 1.5px solid var(--st-accent);
+}
+.trajectory-cell.is-absent {
+  background: var(--st-card-hover);
+}
+.trajectory-cell.is-missing {
+  background: transparent;
+  border: 1px dashed var(--st-line-strong);
+}
 /* 多日上榜仓库收进同款圆角卡片，与上方简报卡、分类卡保持一致的收口节奏。 */
 .recurring-list {
   margin-top: 18px;
@@ -1168,15 +1828,26 @@ function visibleRepos(cat: TrendWindowCategoryStat): TrendWindowSampleRepo[] {
   .editorial-section {
     margin-top: 30px;
   }
-  .proportion-overview {
+  .proportion-overview,
+  .language-overview {
     padding: 12px 14px;
+  }
+  .pulse-card {
+    padding: 10px 12px 12px;
+    margin-bottom: 18px;
+  }
+  .pulse-grid {
+    grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+    gap: 6px;
   }
   .category-item {
     padding: 16px;
   }
+  .breakout-list,
   .recurring-list {
     padding: 2px 14px;
   }
+  .breakout-row,
   .recurring-row {
     grid-template-columns: 64px minmax(0, 1fr) auto;
     gap: 10px;

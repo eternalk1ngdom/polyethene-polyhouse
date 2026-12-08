@@ -126,6 +126,12 @@ function makeWindowPayload(patch = {}) {
         appearedDates: ['2026-11-22', '2026-11-21', '2026-11-19'],
         insightStatus: 'ANALYZED',
         insightAnalyzedAt: '2026-11-22T02:00:00Z',
+        latestAppearedDate: '2026-11-22',
+        appearedHistory: [
+          { date: '2026-11-19', rankNum: 4, starsAdded: 180 },
+          { date: '2026-11-21', rankNum: 2, starsAdded: 200 },
+          { date: '2026-11-22', rankNum: 1, starsAdded: 300 },
+        ],
       },
       {
         repositoryId: '105',
@@ -145,8 +151,50 @@ function makeWindowPayload(patch = {}) {
         appearedDates: ['2026-11-19', '2026-11-18'],
         insightStatus: 'ANALYZED',
         insightAnalyzedAt: '2026-11-19T02:00:00Z',
+        latestAppearedDate: '2026-11-19',
+        appearedHistory: [
+          { date: '2026-11-18', rankNum: 1, starsAdded: 351 },
+          { date: '2026-11-19', rankNum: 2, starsAdded: 400 },
+        ],
       },
     ],
+    effectiveDays: 5,
+    naturalSpanDays: 7,
+    effectiveDates: ['2026-11-22', '2026-11-21', '2026-11-19', '2026-11-18', '2026-11-17'],
+    duplicateDates: [],
+    dailyPulse: [
+      { date: '2026-11-16', status: 'MISSING', duplicateOfDate: null, itemCount: 0, newFaceCount: null },
+      { date: '2026-11-17', status: 'UPDATED', duplicateOfDate: null, itemCount: 4, newFaceCount: null },
+      { date: '2026-11-18', status: 'UPDATED', duplicateOfDate: null, itemCount: 4, newFaceCount: 2 },
+      { date: '2026-11-19', status: 'UPDATED', duplicateOfDate: null, itemCount: 4, newFaceCount: 1 },
+      { date: '2026-11-20', status: 'MISSING', duplicateOfDate: null, itemCount: 0, newFaceCount: null },
+      { date: '2026-11-21', status: 'UPDATED', duplicateOfDate: null, itemCount: 4, newFaceCount: 2 },
+      { date: '2026-11-22', status: 'UPDATED', duplicateOfDate: null, itemCount: 4, newFaceCount: 2 },
+    ],
+    breakoutRepos: [
+      {
+        repositoryId: '201',
+        identityVerified: true,
+        fullName: 'acme/rocket',
+        repoUrl: 'https://github.com/acme/rocket',
+        inAnchorDay: false,
+        primaryLanguage: 'Rust',
+        category: 'AI_INFRA',
+        definition: '单日冲榜的轻量推理工具。',
+        appearanceDays: 1,
+        bestRank: 2,
+        peakDate: '2026-11-19',
+        peakStarsAdded: 2480,
+        latestAppearedDate: '2026-11-19',
+      },
+    ],
+    languages: [
+      { language: 'TypeScript', windowUniqueCount: 3, windowAppearances: 5, windowShare: 0.4286 },
+      { language: 'Rust', windowUniqueCount: 2, windowAppearances: 3, windowShare: 0.2857 },
+      { language: 'Python', windowUniqueCount: 1, windowAppearances: 1, windowShare: 0.1429 },
+      { language: null, windowUniqueCount: 1, windowAppearances: 1, windowShare: 0.1429 },
+    ],
+    turnoverRate: 0.4375,
     ...patch,
   }
 }
@@ -230,8 +278,14 @@ test('getTrendWindow 严格解码 7 日统计结构并拒绝越界比例或非�
 
   const ok = await getTrendWindow('2026-11-22')
   assert.equal(ok.coveredDays, 5)
+  assert.equal(ok.effectiveDays, 5)
+  assert.equal(ok.turnoverRate, 0.4375)
+  assert.equal(ok.breakoutRepos[0].fullName, 'acme/rocket')
+  assert.equal(ok.languages.at(-1).language, null)
   assert.equal(ok.categories[0].medianStarsAdded, 200.5)
   assert.equal(ok.recurringRepos[1].medianStarsAdded, 375.5)
+  assert.equal(ok.recurringRepos[1].latestAppearedDate, '2026-11-19')
+  assert.equal(ok.recurringRepos[1].appearedHistory.length, 2)
 
   await t.test('允许超过旧上限 8 的温和分类扩展而不误报 502', async () => {
     const expanded = makeWindowPayload()
@@ -277,8 +331,10 @@ test('getTrendWindow 严格解码 7 日统计结构并拒绝越界比例或非�
   }
 })
 
-test('TrendWindowOverview 整版报刊渲染区分充足样本与小样本展示、占比条及链接去向', async (t) => {
-  const iconsUrl = dataUrl('export const ElIcon = {}, TopRight = {}, StarFilled = {};')
+test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向、零重复黑马、轨迹点阵与全历史站内直达', async (t) => {
+  const iconsUrl = dataUrl(
+    'export const ElIcon = { render() { return null } }, TopRight = { render() { return null } }, StarFilled = { render() { return null } };',
+  )
   const briefingStubUrl = dataUrl('export default { render() { return null } };')
   const OverviewComp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendWindowOverview.vue', import.meta.url),
@@ -287,19 +343,34 @@ test('TrendWindowOverview 整版报刊渲染区分充足样本与小样本展示
       "from 'element-plus'": `from '${iconsUrl}'`,
       "from '@element-plus/icons-vue'": `from '${iconsUrl}'`,
       "from './presentation'": `from '${presentationUrl}'`,
+      "from './languageColors'": `from '${languageColorsUrl}'`,
       "from './TrendWindowBriefing.vue'": `from '${briefingStubUrl}'`,
     },
   )
 
-  await t.test('充足样本默认折叠超长列表，展开后露出全部项目并区分站内/外链', async (st) => {
+  await t.test('充足样本渲染脉搏条、语言风向、黑马、轨迹点阵，且非锚点历史项目全站内直达并保留外链', async (st) => {
+    const openedProjects = []
+    const openedDates = []
     const { root } = mountHeadless(st, OverviewComp, {
       stats: makeWindowPayload(),
       loading: false,
       error: '',
-      resolveDetailHref: (name) => `#/tools/star-tide/2026-11-22/${name}?view=window`,
+      resolveDetailHref: (name, targetDate) =>
+        `#/tools/star-tide/${targetDate ?? '2026-11-22'}/${name}?view=window`,
+      onOpenProject: (_event, name, targetDate) => openedProjects.push({ name, targetDate }),
+      onOpenDate: (targetDate) => openedDates.push(targetDate),
     })
     const fullText = collectText(root)
     assert.ok(fullText.includes('七日风向观察'))
+    assert.ok(fullText.includes('窗口样本脉搏'))
+    assert.ok(fullText.includes('有效日均换新 44%'))
+    assert.ok(fullText.includes('编程语言风向'))
+    assert.ok(fullText.includes('TypeScript'))
+    assert.ok(fullText.includes('未标注'))
+    assert.ok(fullText.includes('本周爆发黑马'))
+    assert.ok(fullText.includes('acme/rocket'))
+    assert.ok(fullText.includes('11-19 爆发'))
+    assert.ok(fullText.includes('+2,480'))
     assert.ok(fullText.includes('开发工具'))
     assert.ok(fullText.includes('今日 1 个'))
     assert.ok(fullText.includes('升温 +25%'))
@@ -317,6 +388,28 @@ test('TrendWindowOverview 整版报刊渲染区分充足样本与小样本展示
     assert.ok(fullText.includes('acme/lint'))
     assert.ok(!fullText.includes('acme/fourth-tool'))
 
+    // 样本脉搏条：可点击更新日跳日刊，缺采日为不可点容器。
+    const pulseButtons = findAll(
+      root,
+      (n) => n.tag === 'button' && typeof n.props?.class === 'string' && n.props.class.includes('pulse-slot'),
+    )
+    assert.equal(pulseButtons.length, 5)
+    pulseButtons[0].props.onClick()
+    assert.deepEqual(openedDates, ['2026-11-17'])
+
+    // 轨迹点阵：每个多日上榜仓库与 7 格脉搏时间轴严格对齐，实心格携带当日名次与涨星提示。
+    const trajectoryStrips = findAll(
+      root,
+      (n) => typeof n.props?.class === 'string' && n.props.class.includes('trajectory-strip'),
+    )
+    assert.equal(trajectoryStrips.length, 2)
+    const firstCells = findAll(
+      trajectoryStrips[0],
+      (n) => typeof n.props?.class === 'string' && n.props.class.includes('trajectory-cell'),
+    )
+    assert.equal(firstCells.length, 7)
+    assert.ok(firstCells.some((c) => c.props.title === '11-22 · 第 1 名 · +300★'))
+
     const expandBtn = findAll(
       root,
       (n) => n.tag === 'button' && n.props?.class === 'more-repos-btn',
@@ -331,9 +424,21 @@ test('TrendWindowOverview 整版报刊渲染区分充足样本与小样本展示
     const links = findAll(root, (n) => n.tag === 'a')
     const inDayLink = links.find((a) => collectText(a).includes('acme/agent-new'))
     const offDayLink = links.find((a) => collectText(a).includes('acme/ui'))
+    const offDayExternal = links.find(
+      (a) => a.props.href === 'https://github.com/acme/ui' && a.props.target === '_blank',
+    )
+    const breakoutLink = links.find((a) => collectText(a).includes('acme/rocket'))
     assert.equal(inDayLink.props.href, '#/tools/star-tide/2026-11-22/acme/agent-new?view=window')
-    assert.equal(offDayLink.props.href, 'https://github.com/acme/ui')
-    assert.equal(offDayLink.props.target, '_blank')
+    assert.equal(offDayLink.props.href, '#/tools/star-tide/2026-11-19/acme/ui?view=window')
+    assert.ok(offDayExternal, '非锚点日站内直达旁应保留 GitHub 外链图标入口')
+    assert.equal(breakoutLink.props.href, '#/tools/star-tide/2026-11-19/acme/rocket?view=window')
+
+    offDayLink.props.onClick({})
+    breakoutLink.props.onClick({})
+    assert.deepEqual(openedProjects, [
+      { name: 'acme/ui', targetDate: '2026-11-19' },
+      { name: 'acme/rocket', targetDate: '2026-11-19' },
+    ])
   })
 
   await t.test('多日上榜仓库超过 5 条时默认折叠、展示总数、支持展开收起并在切换锚点日自动重置', async (st) => {
@@ -352,13 +457,16 @@ test('TrendWindowOverview 整版报刊渲染区分充足样本与小样本展示
         medianStarsAdded: 300 - idx * 10,
         latestStarsAdded: 280 - idx * 10,
         appearedDates: ['2026-11-22', '2026-11-21', '2026-11-19'],
+        latestAppearedDate: '2026-11-22',
+        appearedHistory: [],
       }))
 
     const state = reactive({
       stats: makeWindowPayload({ recurringRepos: makeRecurring(7) }),
       loading: false,
       error: '',
-      resolveDetailHref: (name) => `#/tools/star-tide/2026-11-22/${name}?view=window`,
+      resolveDetailHref: (name, targetDate) =>
+        `#/tools/star-tide/${targetDate ?? '2026-11-22'}/${name}?view=window`,
     })
     const { root } = mountHeadless(st, OverviewComp, state)
 
@@ -411,17 +519,23 @@ test('TrendWindowOverview 整版报刊渲染区分充足样本与小样本展示
     const { root } = mountHeadless(st, OverviewComp, {
       stats: makeWindowPayload({
         coveredDays: 2,
+        effectiveDays: 2,
+        naturalSpanDays: 4,
         coveredDates: ['2026-11-22', '2026-11-21'],
-        missingDates: ['2026-11-20', '2026-11-19', '2026-11-18', '2026-11-17', '2026-11-16'],
+        effectiveDates: ['2026-11-22', '2026-11-21'],
+        duplicateDates: ['2026-11-20'],
+        missingDates: ['2026-11-19'],
         sampleStatus: 'INSUFFICIENT',
       }),
       loading: false,
       error: '',
-      resolveDetailHref: (name) => `#/tools/star-tide/2026-11-22/${name}?view=window`,
+      resolveDetailHref: (name, targetDate) =>
+        `#/tools/star-tide/${targetDate ?? '2026-11-22'}/${name}?view=window`,
     })
     const smallText = collectText(root)
     assert.ok(smallText.includes('样本偏少'))
-    assert.ok(smallText.includes('不足 3 天'))
+    assert.ok(smallText.includes('不足 3 份'))
+    assert.ok(smallText.includes('同榜去重日期：11-20'))
     assert.ok(!smallText.includes('升温'))
     assert.ok(!smallText.includes('回落'))
     assert.ok(!smallText.includes('热度持平'))

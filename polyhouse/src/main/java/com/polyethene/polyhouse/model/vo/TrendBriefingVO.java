@@ -66,11 +66,18 @@ public record TrendBriefingVO(String status, LocalDate anchorDate, LocalDate win
     }
 
     /**
-     * 实名证据仓库跳转信息，读者可一键核验站内详情或 GitHub 原仓。
+     * 实名证据仓库跳转信息，读者可一键核验站内中文精读页或 GitHub 原仓。
      * @param fullName 规范化后的仓库全名（owner/repo）
      * @param repositoryId GitHub 稳定数字编号，当期窗口无此元数据或旧稿仓库已出榜时为 null
      * @param repoUrl GitHub HTTPS 地址
-     * @param inAnchorDay 是否收录于锚点当日榜单（true 时前端优先跳站内详情页）
+     * @param inAnchorDay 是否收录于锚点当日榜单（兼容旧前端）
+     * @param latestAppearedDate 窗口内最近一次上榜的有效更新日期（北京时间），非空时前端直达该日站内中文精读页
      */
-    public record EvidenceRepo(String fullName, String repositoryId, String repoUrl, boolean inAnchorDay) { }
+    public record EvidenceRepo(String fullName, String repositoryId, String repoUrl, boolean inAnchorDay,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate latestAppearedDate) {
+        /** 保留既有 4 参构造兼容历史测试夹具。 */
+        public EvidenceRepo(String fullName, String repositoryId, String repoUrl, boolean inAnchorDay) {
+            this(fullName, repositoryId, repoUrl, inAnchorDay, null);
+        }
+    }
 }

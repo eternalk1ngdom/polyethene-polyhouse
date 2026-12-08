@@ -507,6 +507,7 @@ export function useTrendOwner() {
   function briefingOutcomeNote(outcome: TrendBriefingGenerateOutcome): string {
     if (outcome === 'GENERATED') return '已生成并发布本期 7 日风口简报。'
     if (outcome === 'REUSED') return '当期快照未变化，已零费用复用现有简报。'
+    if (outcome === 'REUSED_UNCHANGED') return '本期榜单未变动且有效样本一致，已零费用沿用上期简报。'
     if (outcome === 'PENDING') return '当期已有在途或待核对的简报请求，请稍后刷新状态核对。'
     if (outcome === 'BUDGET_LIMIT') return '本月 AI 预算已达上限或已暂停，未发起新生成。'
     if (outcome === 'INVALID_OUTPUT')

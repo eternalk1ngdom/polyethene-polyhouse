@@ -2,18 +2,22 @@
 import { computed } from 'vue'
 import { ElIcon } from 'element-plus'
 import { TopRight } from '@element-plus/icons-vue'
-import type { TrendBriefing, TrendBriefingSignalType } from '../../api/trend'
-import { trendTime } from './presentation'
+import type {
+  TrendBriefing,
+  TrendBriefingEvidenceRepo,
+  TrendBriefingSignalType,
+} from '../../api/trend'
+import { shortTrendDate, trendTime } from './presentation'
 
 interface Props {
   /** 7 日风口简报只读视图；未生成（ABSENT）或加载失败时为 null，绝不展示空态占位噪音。 */
   briefing: TrendBriefing | null
-  /** 为锚点当日在榜的证据仓库生成站内详情链接，保持中键/键盘新开标签页自然工作。 */
-  resolveDetailHref: (fullName: string) => string
+  /** 为窗口内任意历史有效上榜日的证据仓库生成站内中文精读链接，保持中键/键盘新开标签页自然工作。 */
+  resolveDetailHref: (fullName: string, targetDate?: string) => string
 }
 
 interface Emits {
-  openProject: [event: MouseEvent, fullName: string]
+  openProject: [event: MouseEvent, fullName: string, targetDate?: string]
 }
 
 const props = defineProps<Props>()
@@ -21,6 +25,13 @@ const emit = defineEmits<Emits>()
 
 const ready = computed(() => props.briefing?.status === 'READY')
 const isLimited = computed(() => props.briefing?.sampleStatus === 'LIMITED')
+const inheritedDate = computed(() => props.briefing?.inheritedFromDate ?? null)
+
+function detailTargetDate(repo: TrendBriefingEvidenceRepo): string | null {
+  if (repo.latestAppearedDate) return repo.latestAppearedDate
+  if (repo.inAnchorDay && props.briefing?.anchorDate) return props.briefing.anchorDate
+  return null
+}
 
 function signalLabel(type: TrendBriefingSignalType): string {
   if (type === 'CONCENTRATION') return '多仓聚集'
@@ -52,6 +63,13 @@ function themeNumber(index: number): string {
         </span>
         <!-- 满样本天数已在页眉展示，此处仅在有限样本时补充轻提示，避免重复标签。 -->
         <span v-if="isLimited" class="sample-note">· 有限样本</span>
+        <span
+          v-if="inheritedDate"
+          class="inherited-pill"
+          :title="`本期榜单未变动且 10 日有效样本集合与 ${inheritedDate} 完全一致，零费用直接沿用该期风口简报。`"
+        >
+          与 {{ shortTrendDate(inheritedDate) }} 样本一致 · 沿用
+        </span>
       </div>
       <span v-if="briefing.generatedAt" class="generated-at">
         生成于 {{ trendTime(briefing.generatedAt) }}（北京时间）
@@ -89,14 +107,30 @@ function themeNumber(index: number): string {
           <span class="evidence-label">代表仓库</span>
           <div class="evidence-links">
             <template v-for="repo in theme.evidenceRepos" :key="repo.fullName">
-              <a
-                v-if="repo.inAnchorDay"
-                class="repo-link in-site"
-                :href="resolveDetailHref(repo.fullName)"
-                @click="emit('openProject', $event, repo.fullName)"
-              >
-                {{ repo.fullName }}
-              </a>
+              <span v-if="detailTargetDate(repo)" class="repo-chip-group">
+                <a
+                  class="repo-link in-site"
+                  :href="resolveDetailHref(repo.fullName, detailTargetDate(repo) ?? undefined)"
+                  @click="
+                    emit('openProject', $event, repo.fullName, detailTargetDate(repo) ?? undefined)
+                  "
+                >
+                  {{ repo.fullName }}
+                  <span v-if="!repo.inAnchorDay" class="edition-tag">
+                    {{ shortTrendDate(detailTargetDate(repo) ?? '') }} 期
+                  </span>
+                </a>
+                <a
+                  class="repo-ext-icon"
+                  :href="repo.repoUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :aria-label="`在 GitHub 打开 ${repo.fullName}`"
+                  :title="`在 GitHub 打开 ${repo.fullName}`"
+                >
+                  <ElIcon aria-hidden="true"><TopRight /></ElIcon>
+                </a>
+              </span>
               <a
                 v-else
                 class="repo-link external"
@@ -171,6 +205,19 @@ function themeNumber(index: number): string {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--st-warn-ink);
+}
+
+.inherited-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--st-card-soft);
+  border: 1px solid var(--st-line);
+  color: var(--st-muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .generated-at {
@@ -353,6 +400,62 @@ function themeNumber(index: number): string {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.repo-chip-group {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  border-radius: 999px;
+  border: 1px solid var(--st-line);
+  background: var(--st-card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.repo-chip-group:hover {
+  border-color: var(--st-accent);
+}
+
+.repo-chip-group .repo-link {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding-right: 8px;
+}
+
+.edition-tag {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--st-card-soft);
+  color: var(--st-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.repo-ext-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9px 0 6px;
+  border-left: 1px solid var(--st-line);
+  color: var(--st-muted);
+  text-decoration: none;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.repo-ext-icon:hover {
+  background: var(--st-card-hover);
+  color: var(--st-ink-deep);
 }
 
 .repo-link {

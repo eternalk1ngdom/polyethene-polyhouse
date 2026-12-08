@@ -3,6 +3,7 @@ package com.polyethene.polyhouse.trend;
 import com.polyethene.polyhouse.model.vo.TrendInsightVO;
 import com.polyethene.polyhouse.model.vo.TrendProjectVO;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
+import com.polyethene.polyhouse.model.vo.TrendWindowStatsVO;
 import com.polyethene.polyhouse.service.trend.GithubTrendingParser;
 import com.polyethene.polyhouse.service.trend.TrendInsightCodec;
 import com.polyethene.polyhouse.service.trend.TrendSnapshotDiffer;
@@ -378,6 +379,96 @@ class TrendWindowAggregatorTest {
         assertThat(stats.dailyPulse().get(1).duplicateOfDate()).isEqualTo(d1);
         assertThat(stats.dailyPulse().get(2).status()).isEqualTo(TrendSnapshotDiffer.STATUS_UPDATED);
         assertThat(stats.dailyPulse().get(2).newFaceCount()).isEqualTo(1);
+        // 换血率 = 12-07 新面孔 1 / 12-07 总数 2 = 0.5000；多日轨迹按升序记录每日名次与涨星。
+        assertThat(stats.turnoverRate()).isEqualTo(0.5);
+        assertThat(recurring.latestAppearedDate()).isEqualTo(d3);
+        assertThat(recurring.appearedHistory()).containsExactly(
+                new TrendWindowStatsVO.AppearancePoint(d1, 1, 200L),
+                new TrendWindowStatsVO.AppearancePoint(d3, 1, 350L));
+    }
+
+    @Test void computesZeroOverlapBreakoutsLanguageDistributionAndTurnoverRate() {
+        LocalDate d1 = LocalDate.of(2026, 12, 4);
+        LocalDate d2 = LocalDate.of(2026, 12, 5);
+        LocalDate d3 = LocalDate.of(2026, 12, 6);
+        Instant now = Instant.parse("2026-12-06T02:00:00Z");
+
+        // 构造 6 个多日上榜仓库（rec-1..4 为 3 日仓，rec-5 为高涨星 2 日仓且排入多日前 5，rec-sixth 为排第 6 的 2 日仓）+ 3 个单日爆发仓。
+        List<TrendProjectVO> day1Items = List.of(
+                projectWithLang(1, "1", "acme/rec-1", "Python", 400L, "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "s")),
+                projectWithLang(2, "2", "acme/rec-2", "TypeScript", 350L, "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "s")),
+                projectWithLang(3, "3", "acme/rec-3", "Rust", 300L, "CODE_PROJECT", "ANALYZED", insight("BACKEND", now, "radar-3", "s")),
+                projectWithLang(4, "4", "acme/rec-4", "Go", 280L, "CODE_PROJECT", "ANALYZED", insight("BACKEND", now, "radar-3", "s")),
+                projectWithLang(5, "11", "acme/burst-old-day", "Rust", 1800L, "CODE_PROJECT", "ANALYZED", insight("AI_INFRA", now, "radar-3", "s"))
+        );
+        List<TrendProjectVO> day2Items = List.of(
+                projectWithLang(1, "1", "acme/rec-1", "Python", 420L, "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "s")),
+                projectWithLang(2, "2", "acme/rec-2", "TypeScript", 360L, "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "s")),
+                projectWithLang(3, "3", "acme/rec-3", "Rust", 310L, "CODE_PROJECT", "ANALYZED", insight("BACKEND", now, "radar-3", "s")),
+                projectWithLang(4, "4", "acme/rec-4", "Go", 290L, "CODE_PROJECT", "ANALYZED", insight("BACKEND", now, "radar-3", "s")),
+                projectWithLang(5, "5", "acme/rec-5", "typescript", 3200L, "CODE_PROJECT", "ANALYZED", insight("FRONTEND", now, "radar-3", "s")),
+                projectWithLang(6, "6", "acme/rec-sixth", "Python", 950L, "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "s")),
+                projectWithLang(7, "12", "acme/burst-doc-list", null, 620L, "DOC_LIST", "NOT_REQUIRED", null)
+        );
+        List<TrendProjectVO> day3Items = List.of(
+                projectWithLang(1, "1", "acme/rec-1", "Python", 450L, "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "s")),
+                projectWithLang(2, "2", "acme/rec-2", "TypeScript", 380L, "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "s")),
+                projectWithLang(3, "3", "acme/rec-3", "Rust", 320L, "CODE_PROJECT", "ANALYZED", insight("BACKEND", now, "radar-3", "s")),
+                projectWithLang(4, "4", "acme/rec-4", "Go", 300L, "CODE_PROJECT", "ANALYZED", insight("BACKEND", now, "radar-3", "s")),
+                projectWithLang(5, "5", "acme/rec-5", "TypeScript", 275L, "CODE_PROJECT", "ANALYZED", insight("FRONTEND", now, "radar-3", "s")),
+                projectWithLang(6, "6", "acme/rec-sixth", "Python", 400L, "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "s")),
+                projectWithLang(7, "13", "acme/burst-anchor", "Go", 2400L, "CODE_PROJECT", "NOT_ANALYZED", null)
+        );
+
+        var stats = TrendWindowAggregator.aggregate(d3, List.of(
+                report(d3, "2026-12-06T02:00:00Z", day3Items),
+                report(d2, "2026-12-05T02:00:00Z", day2Items),
+                report(d1, "2026-12-04T02:00:00Z", day1Items)
+        ));
+
+        // 1. 爆发黑马：先收全部 3 个单日爆发仓（按 peakStarsAdded 降序：burst-anchor 2400 > burst-old-day 1800 > burst-doc-list 620），
+        //    不足 5 项时补录未出现在多日展示前 5 的 2 日仓 rec-sixth（峰值日 d2=+950，非多日前 5），绝不重复收录 rec-1..rec-5。
+        assertThat(stats.breakoutRepos()).extracting(TrendWindowStatsVO.BreakoutRepo::fullName)
+                .containsExactly("acme/burst-anchor", "acme/burst-old-day", "acme/burst-doc-list", "acme/rec-sixth");
+        var oldDayBurst = stats.breakoutRepos().get(1);
+        assertThat(oldDayBurst.inAnchorDay()).isFalse();
+        assertThat(oldDayBurst.peakDate()).isEqualTo(d1);
+        assertThat(oldDayBurst.latestAppearedDate()).isEqualTo(d1);
+        var recSixthBurst = stats.breakoutRepos().get(3);
+        assertThat(recSixthBurst.appearanceDays()).isEqualTo(2);
+        assertThat(recSixthBurst.peakDate()).isEqualTo(d2);
+        assertThat(recSixthBurst.peakStarsAdded()).isEqualTo(950L);
+        assertThat(recSixthBurst.latestAppearedDate()).isEqualTo(d3);
+
+        // 2. 分类代表仓带 latestAppearedDate，支持非锚点日历史仓库全站内精读直达。
+        var aiInfra = stats.categories().stream().filter(c -> "AI_INFRA".equals(c.category())).findFirst().orElseThrow();
+        assertThat(aiInfra.sampleRepos().getFirst().latestAppearedDate()).isEqualTo(d1);
+        assertThat(aiInfra.sampleRepos().getFirst().inAnchorDay()).isFalse();
+
+        // 3. 编程语言风向：覆盖全部 9 个去重仓库（含 DOC_LIST 与未解读），大小写归一且未标注语言沉底至 null。
+        assertThat(stats.windowSummary().uniqueRepoCount()).isEqualTo(9);
+        assertThat(stats.languages()).hasSize(5);
+        assertThat(stats.languages().getLast().language()).isNull();
+        assertThat(stats.languages().getLast().windowUniqueCount()).isEqualTo(1);
+        int sumUnique = stats.languages().stream().mapToInt(TrendWindowStatsVO.LanguageStat::windowUniqueCount).sum();
+        assertThat(sumUnique).isEqualTo(9);
+        var tsStat = stats.languages().stream().filter(l -> "TypeScript".equalsIgnoreCase(l.language())).findFirst().orElseThrow();
+        assertThat(tsStat.windowUniqueCount()).isEqualTo(2);
+
+        // 4. 换血率：d2 新面孔 3/7（rec-5、rec-sixth、burst-doc-list）+ d3 新面孔 1/7（burst-anchor）=> 4/14 = 0.2857。
+        assertThat(stats.turnoverRate()).isEqualTo(0.2857);
+
+        // 5. 单日窗口无相邻换代，换血率返回 null。
+        var singleStats = TrendWindowAggregator.aggregate(d1, List.of(report(d1, "2026-12-04T02:00:00Z", day1Items)));
+        assertThat(singleStats.turnoverRate()).isNull();
+    }
+
+    private static TrendProjectVO projectWithLang(int rank, String repoId, String fullName, String language,
+                                                  Long starsAdded, String repoType, String insightStatus,
+                                                  TrendInsightVO insight) {
+        return new TrendProjectVO(rank, repoId, fullName, "https://github.com/" + fullName,
+                "Example project", language, 1000L, starsAdded, 50L, "MIT", false,
+                repoType, "HAS_LANGUAGE", "AVAILABLE", "AVAILABLE", insightStatus, insight);
     }
 
     private static TrendReportVO distinctReport(LocalDate date, int idSeed, long stars, Instant now) {

@@ -380,9 +380,9 @@ public class TrendBriefingService {
                 var matched = candidatesByLower.get(fullName.toLowerCase(Locale.ROOT));
                 if (matched != null) {
                     return new TrendBriefingVO.EvidenceRepo(matched.fullName(), matched.repositoryId(),
-                            matched.repoUrl(), matched.inAnchorDay());
+                            matched.repoUrl(), matched.inAnchorDay(), matched.latestAppearedDate());
                 }
-                return new TrendBriefingVO.EvidenceRepo(fullName, null, "https://github.com/" + fullName, false);
+                return new TrendBriefingVO.EvidenceRepo(fullName, null, "https://github.com/" + fullName, false, null);
             }).toList();
             return new TrendBriefingVO.ThemeView(theme.title(), theme.signalType(), theme.summary(), repos);
         }).toList();

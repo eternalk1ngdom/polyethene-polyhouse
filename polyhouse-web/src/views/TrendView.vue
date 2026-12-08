@@ -206,10 +206,16 @@ function directoryLocation(
 const returnView = computed<'window' | undefined>(() =>
   route.query.view === 'window' ? 'window' : undefined,
 )
+/** 从七日风向跳往历史某日站内精读页时，保留原七日风向锚点日以便返回原窗口。 */
+const windowReturnDate = computed(() =>
+  isTrendDate(route.query.windowDate) ? route.query.windowDate : '',
+)
 const inWindowContext = computed(() => isWindowView.value || returnView.value === 'window')
 const returnTo = computed(() =>
   directoryLocation(
-    selectedDate.value,
+    returnView.value === 'window' && windowReturnDate.value
+      ? windowReturnDate.value
+      : selectedDate.value,
     language.value,
     category.value,
     project.value?.fullName ?? repoName.value,
@@ -233,16 +239,25 @@ const neighborScope = computed(() => {
   }
   return `按 ${parts.join(' · ')} 筛选`
 })
-function detailLocation(name: string) {
+function detailLocation(name: string, targetDate?: string) {
   const [owner, repo] = name.split('/')
+  const period =
+    targetDate && isTrendDate(targetDate) ? targetDate : report.value?.periodKey
+  const windowAnchor = isWindowView.value
+    ? (windowStats.value?.anchorDate ?? report.value?.periodKey ?? '')
+    : windowReturnDate.value
   return {
     name: 'star-tide-project',
-    params: { date: report.value?.periodKey, owner, repo },
+    params: { date: period, owner, repo },
     query: {
       lang: inWindowContext.value ? undefined : language.value || undefined,
       cat: inWindowContext.value ? undefined : category.value || undefined,
       fresh: inWindowContext.value ? undefined : onlyNew.value ? '1' : undefined,
       view: inWindowContext.value ? 'window' : undefined,
+      windowDate:
+        inWindowContext.value && windowAnchor && period && windowAnchor !== period
+          ? windowAnchor
+          : undefined,
     },
   }
 }
@@ -257,13 +272,16 @@ const entryHrefs = computed(() => {
 function ordinaryClick(event: MouseEvent) {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 }
-async function openProject(event: MouseEvent, name: string) {
+async function openProject(event: MouseEvent, name: string, targetDate?: string) {
   if (!ordinaryClick(event) || !report.value) return
   event.preventDefault()
-  const destination = detailLocation(name)
+  const destination = detailLocation(name, targetDate)
   // 先固定实际期号与当前视图，跨午夜或刷新详情后仍可后退到同一期与原位置。
+  const originDate = isWindowView.value
+    ? (windowStats.value?.anchorDate ?? report.value.periodKey)
+    : report.value.periodKey
   const origin = directoryLocation(
-    report.value.periodKey,
+    originDate,
     language.value,
     category.value,
     name,
@@ -272,6 +290,11 @@ async function openProject(event: MouseEvent, name: string) {
   )
   await router.replace({ ...origin, state: { tideScroll: window.scrollY }, force: true })
   await router.push({ ...destination, state: { tideOrigin: router.currentRoute.value.fullPath } })
+}
+/** 从七日风向样本脉搏条直接打开某一天的开源日刊。 */
+function openDailyDate(targetDate: string) {
+  if (!isTrendDate(targetDate)) return
+  void router.push(directoryLocation(targetDate, '', '', undefined, undefined, false))
 }
 /** 详情页连续阅读采用 replace，不堆叠多条历史；点“返回当期榜单”会定位到最后读的那一篇。 */
 async function openSibling(event: MouseEvent, name: string) {
@@ -506,9 +529,12 @@ watch(
           :briefing="windowBriefing"
           :loading="loadingWindow"
           :error="windowError"
-          :resolve-detail-href="(name) => router.resolve(detailLocation(name)).href"
+          :resolve-detail-href="
+            (name, targetDate) => router.resolve(detailLocation(name, targetDate)).href
+          "
           @retry="loadWindow()"
           @open-project="openProject"
+          @open-date="openDailyDate"
         />
         <template v-else>
           <div class="section-head">
