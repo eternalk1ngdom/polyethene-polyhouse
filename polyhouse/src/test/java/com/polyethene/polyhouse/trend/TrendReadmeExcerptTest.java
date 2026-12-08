@@ -35,10 +35,7 @@ class TrendReadmeExcerptTest {
         assertThat(project.readmeText()).contains(sample.fact).doesNotContain("npm install", "navigation placeholder")
                 .hasSizeLessThanOrEqualTo(5000);
         assertThat(project.readmeVersion()).isEqualTo(TrendAiFixture.SHA);
-        if (sample.name.equals("sample/awesome-books")) {
-            assertThat(project.snapshot().insightStatus()).isEqualTo("NOT_REQUIRED");
-            return;
-        }
+        assertThat(project.snapshot().insightStatus()).isEqualTo("NOT_ANALYZED");
         var json = TrendFixture.json();
         var codec = new TrendInsightCodec(json);
         var prepared = codec.prepare(project, "deepseek-flash");

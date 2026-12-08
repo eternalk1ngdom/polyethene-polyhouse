@@ -178,7 +178,7 @@ class TrendAiServiceTest {
         }
     }
 
-    @Test void directoryFailureStillProducesOneAnalyzedArticleAndKeepsDocumentListsFree() {
+    @Test void directoryFailureAndDocumentListsBothProduceAnalyzedArticles() {
         List<String> requests = new ArrayList<>();
         var source = new GithubTrendClient((uri, token) -> {
             requests.add(uri.getPath());
@@ -196,16 +196,20 @@ class TrendAiServiceTest {
         var input = source.collect();
         var output = service(TrendAiFixture.settings()).enrich(UUID.randomUUID().toString(), input);
         var recovered = output.projects().getFirst();
+        var docList = output.projects().getLast();
         assertThat(requests).hasSize(7);
         assertThat(recovered.snapshot().repoType()).isEqualTo("UNKNOWN");
         assertThat(recovered.snapshot().readmeStatus()).isEqualTo("AVAILABLE");
         assertThat(recovered.sourceIssue()).isEqualTo(new TrendSourceIssue(Stage.DIRECTORY, Reason.HTTP_ERROR, 404, null));
         assertThat(recovered.snapshot().insightStatus()).isEqualTo("ANALYZED");
         assertThat(recovered.snapshot().insight().readmeVersion()).isEqualTo(TrendAiFixture.SHA);
-        assertThat(output.projects().getLast().snapshot().insightStatus()).isEqualTo("NOT_REQUIRED");
-        verify(gateway).complete(any());
+        assertThat(docList.snapshot().repoType()).isEqualTo("DOC_LIST");
+        assertThat(docList.snapshot().insightStatus()).isEqualTo("ANALYZED");
+        assertThat(docList.snapshot().insight().readmeVersion()).isEqualTo(TrendAiFixture.SHA);
+        verify(gateway, times(2)).complete(any());
         verify(ledger).reserve(anyString(), eq(1L), eq(TrendAiFixture.SHA), anyInt(), anyInt(), any());
-        verify(ledger).settle(anyString(), eq(100), eq(20), anyString());
+        verify(ledger).reserve(anyString(), eq(2L), eq(TrendAiFixture.SHA), anyInt(), anyInt(), any());
+        verify(ledger, times(2)).settle(anyString(), eq(100), eq(20), anyString());
     }
 
     @Test void optionalFieldOmissionKeepsTheRestOfThePaidInsightWithoutAnotherCall() {
@@ -325,13 +329,30 @@ class TrendAiServiceTest {
         verify(ledger, never()).reserve(anyString(), anyLong(), anyString(), anyInt(), anyInt(), any());
     }
 
-    @Test void documentResourcesAreMarkedNotRequiredWithoutCallingProvider() {
+    @Test void documentResourcesAreAnalyzedAndCountedAsEligibleWhileLegacyNotRequiredRemainsSkipped() {
+        grant();
+        when(gateway.complete(any())).thenReturn(TrendAiFixture.reply(TrendAiFixture.content(), 100, 20));
         var base = TrendAiFixture.project(1, TrendAiFixture.SHA).snapshot();
         var docs = new com.polyethene.polyhouse.model.vo.TrendProjectVO(1, "1", base.fullName(), base.repoUrl(), null, null,
-                1L, 1L, 1L, null, false, "DOC_LIST", "RESOURCE_NAME_AND_DOC_FILES", "AVAILABLE", "AVAILABLE", "NOT_REQUIRED");
+                1L, 1L, 1L, null, false, "DOC_LIST", "RESOURCE_NAME_AND_DOC_FILES", "AVAILABLE", "AVAILABLE", "NOT_ANALYZED");
         var input = new TrendCollection(TrendAiFixture.NOW, List.of(new TrendCollection.Project(docs, TrendAiFixture.SHA, "docs")));
-        assertThat(service(TrendAiFixture.settings()).enrich(UUID.randomUUID().toString(), input).projects().getFirst().snapshot().insightStatus()).isEqualTo("NOT_REQUIRED");
-        verifyNoInteractions(ledger, gateway);
+        var analyzed = service(TrendAiFixture.settings()).enrich(UUID.randomUUID().toString(), input).projects().getFirst().snapshot();
+        assertThat(analyzed.insightStatus()).isEqualTo("ANALYZED");
+        assertThat(analyzed.insight()).isNotNull();
+        verify(gateway).complete(any());
+
+        // 历史旧快照中的 NOT_REQUIRED 仍计入 skipped，而新生成的 DOC_LIST 解读正常计入 eligible/currentEligible。
+        var legacySkipped = new com.polyethene.polyhouse.model.vo.TrendProjectVO(2, "2", "sample/legacy-awesome",
+                "https://github.com/sample/legacy-awesome", null, null, 1L, 1L, 1L, null, false,
+                "DOC_LIST", "RESOURCE_NAME_AND_DOC_FILES", "AVAILABLE", "AVAILABLE", "NOT_REQUIRED");
+        var baseReport = TrendFixture.report();
+        var report = new TrendReportVO(baseReport.reportId(), baseReport.periodType(), baseReport.periodKey(),
+                baseReport.capturedAt(), baseReport.publishedAt(), baseReport.sourceUrl(), true, List.of(analyzed, legacySkipped));
+        var summary = TrendPublicationSummaryVO.from(report);
+        assertThat(summary.generated()).isOne();
+        assertThat(summary.skipped()).isOne();
+        assertThat(summary.eligible()).isOne();
+        assertThat(summary.currentEligible()).isOne();
     }
 
     @Test void busyGenerationKeepsOldArticleWithoutASecondReservation() {

@@ -167,7 +167,8 @@ class TrendReportServiceTest {
         items.add(first.deepCopy().put("repositoryId", "bad"));
         items.add(first.deepCopy().put("repositoryId", "43").set("insight", TrendFixture.json().valueToTree(TrendAiFixture.insight(TrendAiFixture.NOW))));
         when(mapper.latest()).thenReturn(new TrendReportRecord(report.reportId(), report.periodKey(), null, tree.toString()));
-        assertThat(service.missingInsightIds()).containsExactly("42");
+        // 放开资料清单参与 AI 解读后，上期尚无解读的 DOC_LIST 也应纳入缺稿优先补全列表。
+        assertThat(service.missingInsightIds()).containsExactlyInAnyOrder("42", "7");
         when(mapper.latest()).thenThrow(new DataAccessResourceFailureException("private"));
         assertThat(service.missingInsightIds()).isEmpty();
     }

@@ -37,7 +37,8 @@ public record TrendPublicationSummaryVO(int total, int generated, int reused, in
             if ("PENDING".equals(reason)) pending++;
             if ("AVAILABLE".equals(item.readmeStatus())) {
                 readmeAvailable++;
-                if (!"DOC_LIST".equals(item.repoType()) && item.repositoryId() != null) {
+                // 以状态而非 repoType 判是否跳过：既兼容历史旧快照中的 NOT_REQUIRED，也让新放开的资料清单解读计入可解读覆盖率。
+                if (!"NOT_REQUIRED".equals(status) && item.repositoryId() != null) {
                     eligible++;
                     if (item.insight() != null && ("ANALYZED".equals(status) || "REUSED".equals(status))) currentEligible++;
                 }

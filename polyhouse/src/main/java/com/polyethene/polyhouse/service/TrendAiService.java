@@ -88,7 +88,6 @@ public class TrendAiService {
 
     private TrendCollection.Project resolveCached(TrendCollection.Project project, OnCacheMiss onMiss) {
         var item = project.snapshot();
-        if ("DOC_LIST".equals(item.repoType())) return result(project, null, "NOT_REQUIRED");
         if (item.repositoryId() == null || !item.repositoryId().matches("[1-9][0-9]{0,18}")) return result(project, null, "UNAVAILABLE");
         final long repo;
         try { repo = Long.parseLong(item.repositoryId()); }

@@ -128,7 +128,7 @@ public class TrendReportService {
         try {
             requireEnabled();
             var latest = loadPublishedReport(null);
-            return latest.items().stream().filter(item -> item.insight() == null && !"DOC_LIST".equals(item.repoType()))
+            return latest.items().stream().filter(item -> item.insight() == null)
                     .map(item -> item.repositoryId()).filter(id -> id != null && id.matches("[1-9][0-9]{0,18}"))
                     .collect(Collectors.toUnmodifiableSet());
         } catch (BusinessException failure) {

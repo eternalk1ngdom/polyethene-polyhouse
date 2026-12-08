@@ -49,7 +49,7 @@ class GithubTrendClientTest {
         assertThat(code.readmeText()).isEqualTo("Useful");
         assertThat(code.readmeVersion()).isEqualTo("a".repeat(40));
         assertThat(collection.projects().getLast().snapshot().repoType()).isEqualTo("DOC_LIST");
-        assertThat(collection.projects().getLast().snapshot().insightStatus()).isEqualTo("NOT_REQUIRED");
+        assertThat(collection.projects().getLast().snapshot().insightStatus()).isEqualTo("NOT_ANALYZED");
     }
 
     @Test void rateLimitStopsFurtherApiCallsButPreservesTheActualRanking() {
@@ -298,7 +298,7 @@ class GithubTrendClientTest {
         assertThat(rejectedHuge.readmeText()).isEmpty();
     }
 
-    @Test void classifiesCuratedAwesomeListWithHelperScriptsAsDocListWithoutMisclassifyingRealCode() {
+    @Test void keepsAwesomeListWithHelperScriptsAsCodeProjectAndMarksAllEntriesReadyForAnalysis() {
         String html = TrendFixture.htmlWithStarIdentity()
                 .replace("sample / awesome-books", "avelino / awesome-go")
                 .replace("/sample/awesome-books", "/avelino/awesome-go")
@@ -312,7 +312,6 @@ class GithubTrendClientTest {
             boolean awesomeGo = uri.getPath().contains("awesome-go");
             if (uri.getPath().endsWith("/readme")) return reply(TrendFixture.readme("Repository documentation"));
             if (uri.getPath().endsWith("/contents")) {
-                // 两者根目录均自带 go.mod + cmd，用于模拟 awesome-go 自带死链校验/建站脚本的真实结构。
                 return reply("[{\"name\":\"README.md\",\"type\":\"file\"},{\"name\":\"go.mod\",\"type\":\"file\"},{\"name\":\"cmd\",\"type\":\"dir\"}]");
             }
             if (awesomeGo) {
@@ -325,16 +324,15 @@ class GithubTrendClientTest {
                     + "\"language\":\"Go\",\"license\":{\"spdx_id\":\"MIT\"}}");
         }).collect().projects();
 
-        // 真实代码项目即使名字含 awesome，简介未自述为 curated list，仍必须识别为 CODE_PROJECT。
+        // 统一放开所有上榜仓库进入 AI 解读流程，采集阶段初始解读状态一律为 NOT_ANALYZED。
         var realCode = projects.getFirst().snapshot();
         assertThat(realCode.repoType()).isEqualTo("CODE_PROJECT");
         assertThat(realCode.insightStatus()).isEqualTo("NOT_ANALYZED");
 
-        // 经典 awesome-* + curated list of 签名即使自带校验脚本，也精准识别为 DOC_LIST（免解读、不标缺稿）。
-        var curatedList = projects.getLast().snapshot();
-        assertThat(curatedList.repoType()).isEqualTo("DOC_LIST");
-        assertThat(curatedList.classificationReason()).isEqualTo("CURATED_AWESOME_LIST");
-        assertThat(curatedList.insightStatus()).isEqualTo("NOT_REQUIRED");
+        var awesomeGo = projects.getLast().snapshot();
+        assertThat(awesomeGo.repoType()).isEqualTo("CODE_PROJECT");
+        assertThat(awesomeGo.classificationReason()).isEqualTo("BUILD_AND_SOURCE");
+        assertThat(awesomeGo.insightStatus()).isEqualTo("NOT_ANALYZED");
     }
 
     private static GithubTrendClient client(TrendSourceTransport transport) {
