@@ -1,0 +1,128 @@
+package com.polyethene.polyhouse.mapper;
+
+import com.polyethene.polyhouse.model.entity.TrendRepoAppearanceRecord;
+import com.polyethene.polyhouse.model.entity.TrendRepoCatalogRecord;
+import org.apache.ibatis.annotations.*;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * 星潮 005 派生索引双表持久层（去重目录表 + 逐期上榜流水表）。
+ * 两表均为不可变日报原件的纯派生只读视图；旧库未执行 005 迁移时由上层服务捕获异常优雅降级。
+ */
+@Mapper
+public interface TrendRepoIndexMapper {
+    /** 幂等写入或更新单条去重项目目录汇总行。 */
+    @Insert("""
+        INSERT INTO tool_trend_repo_catalog (
+            repo_key, repository_id, full_name, repo_url,
+            first_period_date, latest_period_date, effective_days,
+            best_rank, latest_rank, latest_total_stars, peak_stars_added, latest_stars_added,
+            primary_language, latest_category, has_insight, is_rising_star,
+            latest_definition, description, updated_at
+        ) VALUES (
+            #{repoKey}, #{repositoryId}, #{fullName}, #{repoUrl},
+            #{firstPeriodDate}, #{latestPeriodDate}, #{effectiveDays},
+            #{bestRank}, #{latestRank}, #{latestTotalStars}, #{peakStarsAdded}, #{latestStarsAdded},
+            #{primaryLanguage}, #{latestCategory}, #{hasInsight}, #{isRisingStar},
+            #{latestDefinition}, #{description}, #{updatedAt}
+        )
+        ON DUPLICATE KEY UPDATE
+            repository_id = #{repositoryId},
+            full_name = #{fullName},
+            repo_url = #{repoUrl},
+            first_period_date = #{firstPeriodDate},
+            latest_period_date = #{latestPeriodDate},
+            effective_days = #{effectiveDays},
+            best_rank = #{bestRank},
+            latest_rank = #{latestRank},
+            latest_total_stars = #{latestTotalStars},
+            peak_stars_added = #{peakStarsAdded},
+            latest_stars_added = #{latestStarsAdded},
+            primary_language = #{primaryLanguage},
+            latest_category = #{latestCategory},
+            has_insight = #{hasInsight},
+            is_rising_star = #{isRisingStar},
+            latest_definition = #{latestDefinition},
+            description = #{description},
+            updated_at = #{updatedAt}
+        """)
+    int upsertCatalog(TrendRepoCatalogRecord record);
+
+    /** 幂等写入或更新单条逐期上榜流水行。 */
+    @Insert("""
+        INSERT INTO tool_trend_repo_appearance (
+            repo_key, period_date, full_name, rank_num,
+            total_stars, stars_added, primary_language, category,
+            insight_status, board_status, duplicate_of_date, is_rising_star
+        ) VALUES (
+            #{repoKey}, #{periodDate}, #{fullName}, #{rankNum},
+            #{totalStars}, #{starsAdded}, #{primaryLanguage}, #{category},
+            #{insightStatus}, #{boardStatus}, #{duplicateOfDate}, #{isRisingStar}
+        )
+        ON DUPLICATE KEY UPDATE
+            full_name = #{fullName},
+            rank_num = #{rankNum},
+            total_stars = #{totalStars},
+            stars_added = #{starsAdded},
+            primary_language = #{primaryLanguage},
+            category = #{category},
+            insight_status = #{insightStatus},
+            board_status = #{boardStatus},
+            duplicate_of_date = #{duplicateOfDate},
+            is_rising_star = #{isRisingStar}
+        """)
+    int upsertAppearance(TrendRepoAppearanceRecord record);
+
+    /** 按期号查询已写入的 repo_key 集合，用于同日重发时清理新版本中已移除的旧条目。 */
+    @Select("SELECT repo_key FROM tool_trend_repo_appearance WHERE period_date = #{day}")
+    @Options(timeout = 3)
+    List<String> findAppearanceKeysByDate(@Param("day") LocalDate day);
+
+    /** 删除指定期号的旧流水，供同日重发最新日报版本时原子替换。 */
+    @Delete("DELETE FROM tool_trend_repo_appearance WHERE period_date = #{day}")
+    int deleteAppearancesByDate(@Param("day") LocalDate day);
+
+    /** 删除不再拥有任何上榜流水的孤儿目录行。 */
+    @Delete("DELETE FROM tool_trend_repo_catalog WHERE repo_key = #{repoKey}")
+    int deleteCatalog(@Param("repoKey") String repoKey);
+
+    /** 按规范主键读取单条目录记录，用于增量发布时继承既有文本摘要与元数据。 */
+    @Select("""
+        SELECT repo_key, repository_id, full_name, repo_url,
+               first_period_date, latest_period_date, effective_days,
+               best_rank, latest_rank, latest_total_stars, peak_stars_added, latest_stars_added,
+               primary_language, latest_category, has_insight, is_rising_star,
+               latest_definition, description, updated_at
+        FROM tool_trend_repo_catalog
+        WHERE repo_key = #{repoKey}
+        """)
+    @Options(timeout = 3)
+    TrendRepoCatalogRecord findCatalog(@Param("repoKey") String repoKey);
+
+    /** 按规范主键升序读取单仓库全量历史流水，用于重算汇总字段与后续历史轨迹查询。 */
+    @Select("""
+        SELECT repo_key, period_date, full_name, rank_num,
+               total_stars, stars_added, primary_language, category,
+               insight_status, board_status, duplicate_of_date, is_rising_star
+        FROM tool_trend_repo_appearance
+        WHERE repo_key = #{repoKey}
+        ORDER BY period_date ASC
+        """)
+    @Options(timeout = 3)
+    List<TrendRepoAppearanceRecord> findAppearancesByRepoKey(@Param("repoKey") String repoKey);
+
+    /** 读取指定日期早于 day 的最近一期榜单流水头部（仅需 1 行），用于快速判断连续冻榜的首发更新日。 */
+    @Select("""
+        SELECT repo_key, period_date, full_name, rank_num,
+               total_stars, stars_added, primary_language, category,
+               insight_status, board_status, duplicate_of_date, is_rising_star
+        FROM tool_trend_repo_appearance
+        WHERE period_date = #{day}
+        ORDER BY rank_num ASC
+        LIMIT 1
+        """)
+    @Options(timeout = 3)
+    TrendRepoAppearanceRecord findFirstAppearanceByDate(@Param("day") LocalDate day);
+}

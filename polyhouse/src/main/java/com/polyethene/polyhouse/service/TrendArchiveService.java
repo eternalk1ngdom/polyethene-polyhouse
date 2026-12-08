@@ -36,23 +36,32 @@ public class TrendArchiveService {
     private final ObjectMapper json;
     private final TransactionTemplate transaction;
     private final Clock clock;
+    private final TrendRepoIndexService repoIndex;
 
-    /** 兼容既有测试构造，未显式传入时钟时默认使用系统 UTC 时钟。 */
+    /** 兼容既有测试构造，未显式传入时钟与派生索引服务时默认使用系统 UTC 时钟且跳过派生同步。 */
     public TrendArchiveService(TrendMapper mapper, TrendReportService reports, ObjectMapper json,
                                 PlatformTransactionManager manager) {
-        this(mapper, reports, json, manager, Clock.systemUTC());
+        this(mapper, reports, json, manager, Clock.systemUTC(), null);
     }
 
-    /** 发布事务独立于网络调用，缩短锁占用；统一注入时钟便于确定性验证发布时间。 */
-    @Autowired
+    /** 兼容仅显式传入时钟的既有测试构造。 */
     public TrendArchiveService(TrendMapper mapper, TrendReportService reports, ObjectMapper json,
                                 PlatformTransactionManager manager, Clock clock) {
+        this(mapper, reports, json, manager, clock, null);
+    }
+
+    /** 发布事务独立于网络调用，缩短锁占用；统一注入时钟与可选 005 派生索引同步服务。 */
+    @Autowired
+    public TrendArchiveService(TrendMapper mapper, TrendReportService reports, ObjectMapper json,
+                                PlatformTransactionManager manager, Clock clock,
+                                @Autowired(required = false) TrendRepoIndexService repoIndex) {
         this.mapper = mapper;
         this.reports = reports;
         this.json = json;
         transaction = new TransactionTemplate(manager);
         transaction.setTimeout(5);
         this.clock = clock;
+        this.repoIndex = repoIndex;
     }
 
     /** 屋主查询或重放旧任务时，按归档编号读取，即使同一天已再次发布也可还原本次结果。 */
@@ -128,6 +137,9 @@ public class TrendArchiveService {
         });
         if (newlyPublished[0] && !evictionRegistered[0]) {
             reports.evictHotCache();
+        }
+        if (newlyPublished[0] && repoIndex != null) {
+            repoIndex.syncPublishedReportSafely(published);
         }
         return published;
     }

@@ -152,4 +152,14 @@ public interface TrendMapper {
         """)
     @Options(timeout = 3)
     List<TrendReportRecord> publishedRange(@Param("start") LocalDate start, @Param("end") LocalDate end);
+
+    /** 读取早于指定日期的最近一期已发布日报，供 005 派生索引在发布同步期判定邻期同榜。 */
+    @Select("""
+        SELECT v.id, v.period_date, v.captured_at, v.payload FROM tool_trend_daily d
+        JOIN tool_trend_report_version v ON v.id=d.report_id
+        WHERE d.period_date < #{day}
+        ORDER BY d.period_date DESC LIMIT 1
+        """)
+    @Options(timeout = 3)
+    TrendReportRecord latestBefore(@Param("day") LocalDate day);
 }

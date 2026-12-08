@@ -3,8 +3,11 @@ package com.polyethene.polyhouse.trend;
 import com.polyethene.polyhouse.common.exception.BusinessException;
 import com.polyethene.polyhouse.config.TrendProperties;
 import com.polyethene.polyhouse.mapper.TrendMapper;
+import com.polyethene.polyhouse.mapper.TrendRepoIndexMapper;
 import com.polyethene.polyhouse.model.dto.*;
+import com.polyethene.polyhouse.ops.TrendRepoIndexBackfillCommand;
 import com.polyethene.polyhouse.service.TrendArchiveService;
+import com.polyethene.polyhouse.service.TrendRepoIndexService;
 import com.polyethene.polyhouse.service.TrendReportService;
 import org.apache.ibatis.session.Configuration;
 import org.junit.jupiter.api.*;
@@ -33,7 +36,9 @@ import static org.mockito.Mockito.*;
 class TrendArchiveIntegrationTest {
     private static Sandbox sandbox;
     private static TrendMapper mapper;
+    private static TrendRepoIndexMapper repoIndexMapper;
     private static TrendReportService reports;
+    private static TrendRepoIndexService repoIndexService;
     private static TrendArchiveService archive;
     private static JdbcTemplate jdbc;
     private static DataSourceTransactionManager manager;
@@ -45,13 +50,17 @@ class TrendArchiveIntegrationTest {
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.setArgNameBasedConstructorAutoMapping(true);
         configuration.addMapper(TrendMapper.class);
+        configuration.addMapper(TrendRepoIndexMapper.class);
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(dataSource);
         factory.setConfiguration(configuration);
-        mapper = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject())).getMapper(TrendMapper.class);
+        var template = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()));
+        mapper = template.getMapper(TrendMapper.class);
+        repoIndexMapper = template.getMapper(TrendRepoIndexMapper.class);
         reports = new TrendReportService(mapper, TrendFixture.json(), new TrendProperties(true, null));
         manager = new DataSourceTransactionManager(dataSource);
-        archive = new TrendArchiveService(mapper, reports, TrendFixture.json(), manager);
+        repoIndexService = new TrendRepoIndexService(mapper, repoIndexMapper, reports, manager);
+        archive = new TrendArchiveService(mapper, reports, TrendFixture.json(), manager, java.time.Clock.systemUTC(), repoIndexService);
         jdbc = new JdbcTemplate(dataSource);
     }
 
@@ -226,6 +235,87 @@ class TrendArchiveIntegrationTest {
         assertThat(afterRollback.items()).containsExactly(LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 1));
         assertThat(afterRollback.periodStatuses()).isEmpty();
         assertThat(reports.report(new TrendReportQueryDTO("DAILY", "2026-12-02")).items()).isNotEmpty();
+    }
+
+    @Test void migration005SupportsUnmigratedDegradationBackfillIdempotencyPublishSyncAndCleanRollback() throws Exception {
+        // 1. 未执行 005 迁移前：带派生同步服务的发布流程零报错优雅降级。
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-29T02:00:00Z"));
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-11-30T02:00:00Z", 12));
+        assertThat(reports.report(new TrendReportQueryDTO("DAILY", "2026-11-30")).items()).hasSize(2);
+
+        // 2. 执行 005_trend_repo_index.sql 正向迁移并验证独立运维命令的 dry-run / apply / 二次幂等 / --force 全量重算。
+        boolean migrated = false;
+        try {
+            try (var connection = Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
+                TrendSchemaFixture.applyRepoIndexUpgrade(connection);
+                migrated = true;
+
+                var dryRun = TrendRepoIndexBackfillCommand.run(connection, false, false);
+                assertThat(dryRun.publishedPeriods()).isEqualTo(2);
+                assertThat(dryRun.missingPeriods()).isEqualTo(2);
+                assertThat(dryRun.writtenAppearances()).isEqualTo(4);
+                assertThat(dryRun.writtenCatalogs()).isEqualTo(2);
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tool_trend_repo_appearance", Integer.class)).isZero();
+
+                var applied = TrendRepoIndexBackfillCommand.run(connection, true, false);
+                assertThat(applied.skippedBecauseUpToDate()).isFalse();
+                assertThat(applied.writtenAppearances()).isEqualTo(4);
+                assertThat(applied.writtenCatalogs()).isEqualTo(2);
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tool_trend_repo_appearance", Integer.class)).isEqualTo(4);
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tool_trend_repo_catalog", Integer.class)).isEqualTo(2);
+
+                // 验证 11-30 同榜流水正确标注 UNCHANGED 且 catalog.effective_days 不虚增。
+                var frozenRow = repoIndexMapper.findFirstAppearanceByDate(LocalDate.of(2026, 11, 30));
+                assertThat(frozenRow).isNotNull();
+                assertThat(frozenRow.boardStatus()).isEqualTo("UNCHANGED");
+                assertThat(frozenRow.duplicateOfDate()).isEqualTo(LocalDate.of(2026, 11, 29));
+                var firstCatalog = repoIndexMapper.findCatalog(frozenRow.repoKey());
+                assertThat(firstCatalog).isNotNull();
+                assertThat(firstCatalog.effectiveDays()).isEqualTo(1);
+                assertThat(firstCatalog.latestPeriodDate()).isEqualTo(LocalDate.of(2026, 11, 29));
+
+                // 第二次普通运行严格幂等跳过零写入；--force 模式允许单事务清空并全量重算。
+                var secondRun = TrendRepoIndexBackfillCommand.run(connection, true, false);
+                assertThat(secondRun.skippedBecauseUpToDate()).isTrue();
+                assertThat(secondRun.writtenAppearances()).isZero();
+                var forcedRun = TrendRepoIndexBackfillCommand.run(connection, true, true);
+                assertThat(forcedRun.skippedBecauseUpToDate()).isFalse();
+                assertThat(forcedRun.writtenAppearances()).isEqualTo(4);
+                assertThat(forcedRun.writtenCatalogs()).isEqualTo(2);
+            }
+
+            // 3. 迁移后新发布自动同步：12-01 连续同榜继续溯源首发日 11-29 且不虚增 effective_days；12-02 有效更新自动累加至 2 天。
+            archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-12-01T02:00:00Z", 25));
+            var dec1Row = repoIndexMapper.findFirstAppearanceByDate(LocalDate.of(2026, 12, 1));
+            assertThat(dec1Row).isNotNull();
+            assertThat(dec1Row.boardStatus()).isEqualTo("UNCHANGED");
+            assertThat(dec1Row.duplicateOfDate()).isEqualTo(LocalDate.of(2026, 11, 29));
+            assertThat(repoIndexMapper.findCatalog(dec1Row.repoKey()).effectiveDays()).isEqualTo(1);
+
+            archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithSwappedRanks("2026-12-02T01:00:00Z"));
+            // 同日稍晚重发新版本：验证流水按最新版本原子替换，不产生重复行。
+            archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithSwappedRanks("2026-12-02T03:00:00Z", 40));
+            var dec2Row = repoIndexMapper.findFirstAppearanceByDate(LocalDate.of(2026, 12, 2));
+            assertThat(dec2Row).isNotNull();
+            assertThat(dec2Row.boardStatus()).isEqualTo("UPDATED");
+            assertThat(dec2Row.duplicateOfDate()).isNull();
+            var updatedCatalog = repoIndexMapper.findCatalog(dec2Row.repoKey());
+            assertThat(updatedCatalog.effectiveDays()).isEqualTo(2);
+            assertThat(updatedCatalog.bestRank()).isEqualTo(1);
+            assertThat(updatedCatalog.latestPeriodDate()).isEqualTo(LocalDate.of(2026, 12, 2));
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tool_trend_repo_appearance WHERE period_date = '2026-12-02'", Integer.class))
+                    .isEqualTo(2);
+        } finally {
+            // 4. 验证可无损 DROP 回退两张派生表，绝不影响不可变日报原件与后续降级发布。
+            if (migrated) {
+                jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_appearance");
+                jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_catalog");
+            }
+        }
+        assertThat(jdbc.queryForList("SHOW TABLES LIKE 'tool_trend_repo_catalog'")).isEmpty();
+        assertThat(jdbc.queryForList("SHOW TABLES LIKE 'tool_trend_repo_appearance'")).isEmpty();
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-12-03T02:00:00Z"));
+        assertThat(reports.report(new TrendReportQueryDTO("DAILY", "2026-12-03")).items()).hasSize(2);
     }
 
     @Test void publicationFailureRollsBackBothCandidateAndDayPointer() {

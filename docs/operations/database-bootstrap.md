@@ -25,6 +25,21 @@ java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendFingerprintBackfillCo
 
 需要回退时，直接执行 `ALTER TABLE tool_trend_daily DROP COLUMN board_fingerprint;` 即可无损恢复，不影响历史不可变日报 `payload`。
 
+## 星潮全历史项目目录与逐期上榜派生双表迁移（005）
+
+已有 `001+002` 库上线星潮 `v1.2.0` 全历史检索、单项目轨迹与 30 日轻聚合前，先备份目标库并执行 [005_trend_repo_index.sql](../../polyhouse/sql/005_trend_repo_index.sql)：新增两张纯派生索引表 `tool_trend_repo_catalog`（去重项目目录）与 `tool_trend_repo_appearance`（逐期上榜流水），100% 兼容 MySQL 8.0 与 TiDB Cloud Serverless（无存储过程、触发器或 ngram 专有插件）。旧库未执行 `005` 时，既有日报发布与 7 日风向 100% 正常，发布后同步自动优雅降级。
+
+迁移完成后，新发布的日报会自动同步两张派生表；历史期号可在 `polyhouse/` 下以私有环境变量提供 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` 幂等回填（先 `--dry-run` 盘点再 `--apply`）：
+
+```powershell
+java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendRepoIndexBackfillCommand --dry-run
+java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendRepoIndexBackfillCommand --apply
+# 如需单事务清空派生双表并按不可变原件全量重算，追加 --force
+java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendRepoIndexBackfillCommand --force --apply
+```
+
+需要回退时，按序执行 `DROP TABLE IF EXISTS tool_trend_repo_appearance; DROP TABLE IF EXISTS tool_trend_repo_catalog;` 即可无损回退，绝不影响不可变日报原件与外键。
+
 ## 建库与核对
 
 1. 本机停写并备份后，在 MySQL 客户端执行 `CREATE DATABASE polyhouse_db CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;`。使用 `USE polyhouse_db;` 选中目标。TiDB Cloud 使用控制台给出的 TLS 参数连接并明确选中目标空库。
