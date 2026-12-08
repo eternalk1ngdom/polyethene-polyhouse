@@ -22,8 +22,8 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 表驱动验证严格同榜指纹与比对契约：成员、顺序、可比 starsAdded 任一变动均判有效更新；
- * 仓库改名、解读补齐、总星数刷新与单侧 starsAdded 缺失不误拆冻榜，且连续多日不发生传递漂移。
+ * 表驱动验证严格同榜指纹与比对契约：条目数、名次与稳定 repoKey 顺序 100% 一致即判冻榜同榜（UNCHANGED）；
+ * 成员、排名或条目数量任一变动均判有效更新（UPDATED）；滚动 24 小时 starsAdded 微调、仓库改名、解读补齐与总星数刷新不误拆冻榜。
  */
 class TrendSnapshotDifferTest {
     private static final Instant BASE = Instant.parse("2026-12-05T00:00:00Z");
@@ -62,7 +62,7 @@ class TrendSnapshotDifferTest {
         ));
         var starsRefreshed = report(LocalDate.of(2026, 12, 6), List.of(
                 item(1, "101", "acme/alpha", 325L, 5005L, null),
-                item(2, "102", "acme/beta", 180L, 2000L, null)
+                item(2, "102", "acme/beta", 192L, 2012L, null)
         ));
         var rankSwapped = report(LocalDate.of(2026, 12, 6), List.of(
                 item(1, "102", "acme/beta", 180L, 2000L, null),
@@ -80,47 +80,66 @@ class TrendSnapshotDifferTest {
                 Arguments.of("完全一致判同榜", baseA, identical, true, Map.of()),
                 Arguments.of("仅总星数与 AI 解读补齐仍判同榜", baseA, onlyMetaAndInsightChanged, true, Map.of()),
                 Arguments.of("同稳定 ID 改名仍判同榜", baseA, renamedSameId, true, Map.of()),
-                Arguments.of("单侧 starsAdded 缺失容忍为同榜", baseA, oneSideNullStars, true, Map.of()),
+                Arguments.of("单侧 starsAdded 缺失仍判同榜", baseA, oneSideNullStars, true, Map.of()),
                 Arguments.of("单日缺 ID 经唯一索引归并仍判同榜", baseA, missingIdResolvedByIndex, true,
                         Map.of("acme/alpha", Set.of("101"))),
-                Arguments.of("仅 starsAdded 刷新判有效更新", baseA, starsRefreshed, false, Map.of()),
+                Arguments.of("真实冻榜场景：仅滚动 24h starsAdded 微调仍判同榜", baseA, starsRefreshed, true, Map.of()),
                 Arguments.of("成员相同但排名互换判有效更新", baseA, rankSwapped, false, Map.of()),
                 Arguments.of("条目成员变更判有效更新", baseA, memberChanged, false, Map.of()),
                 Arguments.of("条目数量变化判有效更新", baseA, sizeChanged, false, Map.of())
         );
     }
 
-    @Test void boardFingerprintIgnoresMetaAndInsightWhileChangingOnRankMemberOrStars() {
+    @Test void boardFingerprintIgnoresMetaInsightAndRollingStarsWhileChangingOnRankOrMember() {
         var base = report(LocalDate.of(2026, 12, 5), List.of(
                 item(2, "102", "acme/beta", 180L, 2000L, null),
                 item(1, "101", "acme/alpha", 320L, 5000L, null)
         ));
-        var differentDateAndInsight = report(LocalDate.of(2026, 12, 6), List.of(
-                item(1, "101", "acme/alpha-renamed", 320L, 9999L, insight("AI_AGENT")),
-                item(2, "102", "acme/beta", 180L, 8888L, insight("DEVTOOLS"))
+        var differentDateInsightAndRollingStars = report(LocalDate.of(2026, 12, 6), List.of(
+                item(1, "101", "acme/alpha-renamed", 388L, 9999L, insight("AI_AGENT")),
+                item(2, "102", "acme/beta", null, 8888L, insight("DEVTOOLS"))
         ));
-        var starsChanged = report(LocalDate.of(2026, 12, 6), List.of(
-                item(1, "101", "acme/alpha", 321L, 5000L, null),
-                item(2, "102", "acme/beta", 180L, 2000L, null)
+        var rankSwapped = report(LocalDate.of(2026, 12, 6), List.of(
+                item(1, "102", "acme/beta", 180L, 2000L, null),
+                item(2, "101", "acme/alpha", 320L, 5000L, null)
+        ));
+        var memberChanged = report(LocalDate.of(2026, 12, 6), List.of(
+                item(1, "101", "acme/alpha", 320L, 5000L, null),
+                item(2, "103", "acme/gamma", 180L, 2000L, null)
         ));
 
         String fpBase = TrendSnapshotDiffer.boardFingerprint(base);
         assertThat(fpBase).matches("[a-f0-9]{64}");
-        assertThat(TrendSnapshotDiffer.boardFingerprint(differentDateAndInsight)).isEqualTo(fpBase);
-        assertThat(TrendSnapshotDiffer.boardFingerprint(starsChanged)).isNotEqualTo(fpBase);
+        assertThat(TrendSnapshotDiffer.boardFingerprint(differentDateInsightAndRollingStars)).isEqualTo(fpBase);
+        assertThat(TrendSnapshotDiffer.boardFingerprint(rankSwapped)).isNotEqualTo(fpBase);
+        assertThat(TrendSnapshotDiffer.boardFingerprint(memberChanged)).isNotEqualTo(fpBase);
     }
 
-    @Test void resolveSequenceTracksFirstEffectiveDateAndPreventsNullStarsTransitiveDrift() {
+    @Test void resolveSequenceTracksFirstEffectiveDateAcrossRollingStarsDriftAndBreaksOnRealRankChange() {
         LocalDate d1 = LocalDate.of(2026, 12, 5);
         LocalDate d2 = LocalDate.of(2026, 12, 6);
         LocalDate d3 = LocalDate.of(2026, 12, 7);
         LocalDate d4 = LocalDate.of(2026, 12, 8);
 
-        var r1 = report(d1, List.of(item(1, "101", "acme/alpha", 100L, 1000L, null)));
-        var r2 = report(d2, List.of(item(1, "101", "acme/alpha", null, 1000L, null)));
-        // 第 3 日 stars=200 与第 1 日 stars=100 冲突，绝不能经第 2 日 null 传递误判为同榜。
-        var r3 = report(d3, List.of(item(1, "101", "acme/alpha", 200L, 1200L, null)));
-        var r4 = report(d4, List.of(item(1, "101", "acme/alpha", 200L, 1250L, null)));
+        var r1 = report(d1, List.of(
+                item(1, "101", "acme/alpha", 100L, 1000L, null),
+                item(2, "102", "acme/beta", 80L, 900L, null)
+        ));
+        // 第 2 日成员与名次纹丝不动，仅滚动 24h starsAdded 微调 -> 判为 d1 同榜。
+        var r2 = report(d2, List.of(
+                item(1, "101", "acme/alpha", 125L, 1025L, null),
+                item(2, "102", "acme/beta", null, 912L, null)
+        ));
+        // 第 3 日名次互换 -> 立即判为新一轮有效更新日。
+        var r3 = report(d3, List.of(
+                item(1, "102", "acme/beta", 200L, 1200L, null),
+                item(2, "101", "acme/alpha", 150L, 1150L, null)
+        ));
+        // 第 4 日同第 3 日名次与成员，仅 starsAdded 微调 -> 归并指向 d3。
+        var r4 = report(d4, List.of(
+                item(1, "102", "acme/beta", 215L, 1250L, null),
+                item(2, "101", "acme/alpha", 162L, 1180L, null)
+        ));
 
         var analysis = TrendSnapshotDiffer.resolveSequence(List.of(r1, r2, r3, r4), null);
         assertThat(analysis.of(d1).status()).isEqualTo(TrendSnapshotDiffer.STATUS_UPDATED);

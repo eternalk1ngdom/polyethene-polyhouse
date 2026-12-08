@@ -305,12 +305,24 @@ class TrendWindowAggregatorTest {
         mixedHardBrake.add(distinctReport(anchor.minusDays(9), 409, 540L, now));
         mixedHardBrake.add(distinctReport(anchor.minusDays(10), 410, 550L, now));
 
-        // 5. 成员与排名相同但每日 starsAdded 均刷新：绝不误杀为冻榜，精准 7 天收满 7 份有效更新。
-        List<TrendReportVO> starsOnlyRefresh = new ArrayList<>();
+        // 5. 真实冻榜场景：成员与名次纹丝不动、仅每日滚动 24h starsAdded 微调，全部归并为 1 份有效更新并触达 10 日内仅 1 份。
+        List<TrendReportVO> rollingStarsFreeze = new ArrayList<>();
         for (int i = 0; i < 8; i++) {
-            starsOnlyRefresh.add(report(anchor.minusDays(i), "2026-12-10T02:10:00Z", List.of(
+            rollingStarsFreeze.add(report(anchor.minusDays(i), "2026-12-10T02:10:00Z", List.of(
                     project(1, "701", "acme/steady", 500L - i * 10, "CODE_PROJECT", "ANALYZED",
                             insight("DEVTOOLS", now, "radar-3", "稳定增长"))
+            )));
+        }
+
+        // 6. 成员相同但每日名次顺序互换：属于真实榜单刷新，精准 7 天收满 7 份有效更新。
+        List<TrendReportVO> rankOrderRefresh = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            boolean flip = (i % 2 == 0);
+            rankOrderRefresh.add(report(anchor.minusDays(i), "2026-12-10T02:10:00Z", List.of(
+                    project(1, flip ? "701" : "702", flip ? "acme/steady-a" : "acme/steady-b", 300L,
+                            "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "轮流领跑")),
+                    project(2, flip ? "702" : "701", flip ? "acme/steady-b" : "acme/steady-a", 280L,
+                            "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "轮流领跑"))
             )));
         }
 
@@ -323,7 +335,9 @@ class TrendWindowAggregatorTest {
                         anchor.minusDays(9), 7, 10, 3, 0, "SUFFICIENT"),
                 Arguments.of("冻榜加缺采触发 10 日硬刹车不越界", anchor, mixedHardBrake,
                         anchor.minusDays(9), 5, 10, 3, 2, "SUFFICIENT"),
-                Arguments.of("仅 starsAdded 刷新不误杀为冻榜", anchor, starsOnlyRefresh,
+                Arguments.of("连续多日仅滚动 starsAdded 微调归并为 1 份有效更新", anchor, rollingStarsFreeze,
+                        anchor.minusDays(7), 1, 8, 7, 0, "INSUFFICIENT"),
+                Arguments.of("成员相同但每日名次互换不误杀为冻榜", anchor, rankOrderRefresh,
                         anchor.minusDays(6), 7, 7, 0, 0, "SUFFICIENT")
         );
     }

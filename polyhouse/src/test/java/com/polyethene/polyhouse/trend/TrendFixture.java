@@ -51,7 +51,7 @@ final class TrendFixture {
         return new TrendCollection(Instant.parse(capturedAt), new GithubTrendingParser().parse(html()).stream()
                 .map(item -> new TrendCollection.Project(item, "a".repeat(40), "private internal material")).toList());
     }
-    /** 构造带有指定涨星增量的采集快照，用于集成测试区分有效更新日与严格同榜日。 */
+    /** 构造带有指定涨星增量的采集快照，用于模拟真实冻榜下仅滚动 24h 涨星微调的快照。 */
     static TrendCollection collectionWithStarsOffset(String capturedAt, long deltaStars) {
         return new TrendCollection(Instant.parse(capturedAt), new GithubTrendingParser().parse(html()).stream()
                 .map(item -> {
@@ -64,6 +64,30 @@ final class TrendFixture {
                             item.insightStatus(), item.insight(), item.insightReason(), item.presence());
                     return new TrendCollection.Project(shifted, "a".repeat(40), "private internal material");
                 }).toList());
+    }
+    /** 构造互换名次顺序的采集快照（可选附加涨星微调），用于集成测试构造真实有效更新日及其后续冻榜日。 */
+    static TrendCollection collectionWithSwappedRanks(String capturedAt) {
+        return collectionWithSwappedRanks(capturedAt, 0L);
+    }
+    static TrendCollection collectionWithSwappedRanks(String capturedAt, long deltaStars) {
+        var parsed = new GithubTrendingParser().parse(html());
+        int total = parsed.size();
+        var swapped = new java.util.ArrayList<TrendCollection.Project>(total);
+        for (int i = 0; i < total; i++) {
+            var item = parsed.get(total - 1 - i);
+            Long updatedStars = item.starsAdded();
+            if (deltaStars != 0L) {
+                updatedStars = updatedStars == null ? deltaStars : updatedStars + deltaStars;
+            }
+            var reordered = new com.polyethene.polyhouse.model.vo.TrendProjectVO(
+                    i + 1, item.repositoryId(), item.fullName(), item.repoUrl(),
+                    item.description(), item.primaryLanguage(), item.totalStars(), updatedStars,
+                    item.forksCount(), item.license(), item.archived(), item.repoType(),
+                    item.classificationReason(), item.metadataStatus(), item.readmeStatus(),
+                    item.insightStatus(), item.insight(), item.insightReason(), item.presence());
+            swapped.add(new TrendCollection.Project(reordered, "a".repeat(40), "private internal material"));
+        }
+        return new TrendCollection(Instant.parse(capturedAt), swapped);
     }
     static TrendReportVO report() {
         var collection = collection("2026-11-15T22:30:00Z");

@@ -19,6 +19,8 @@
 ```powershell
 java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand --dry-run
 java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand --apply
+# 仅在指纹算法口径变更时追加 --force 重算已有行（仍仅更新 board_fingerprint 列，不动其他业务数据）
+java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand --force --apply
 ```
 
 需要回退时，直接执行 `ALTER TABLE tool_trend_daily DROP COLUMN board_fingerprint;` 即可无损恢复，不影响历史不可变日报 `payload`。

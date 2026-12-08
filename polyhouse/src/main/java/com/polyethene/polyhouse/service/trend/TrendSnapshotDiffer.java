@@ -11,8 +11,9 @@ import java.util.*;
 
 /**
  * 星潮日榜严格同榜判定与指纹计算器（无状态纯算法，不访问数据库、缓存或网络）。
- * 仅当两期日报的条目数、每个名次对应的稳定仓库身份以及双方均非空的 starsAdded 全部一致时，才判定为冻榜未更新（UNCHANGED）；
- * 只要成员、排名或可比涨星出现任一变动，即视为有效更新日（UPDATED）。
+ * 仅当两期日报的条目数以及按 rankNum 升序排列的每个名次对应稳定仓库身份 100% 一致时，才判定为冻榜未更新（UNCHANGED）；
+ * 只要成员、名次顺序或条目数出现任一变动，即视为有效更新日（UPDATED）。
+ * 刻意排除滚动 24 小时实时微调的 starsAdded、总星数与解读字段，避免 GitHub 冻榜期仅涨星漂移导致 0 命中。
  */
 public final class TrendSnapshotDiffer {
     /** 榜单相对前一有效更新日发生实质变动的公开状态码。 */
@@ -24,27 +25,26 @@ public final class TrendSnapshotDiffer {
 
     /**
      * 计算单期日报自身的独立榜单指纹（64 位小写 SHA-256），供持久化轻量摘要与月历邻期秒比共用。
-     * 仅纳入按 rankNum 升序排列的 rankNum、稳定仓库键与 starsAdded，刻意排除 reportId、采集/发布时间、总星数与解读字段。
+     * 仅纳入按 rankNum 升序排列的 rankNum 与稳定仓库键，刻意排除 reportId、采集/发布时间、滚动 24h starsAdded、总星数与解读字段。
      * @param report 单期已发布日报
      * @return 64 位小写十六进制 SHA-256 指纹
      */
     public static String boardFingerprint(TrendReportVO report) {
         Objects.requireNonNull(report, "report");
         List<TrendProjectVO> sorted = sortedByRank(report.items());
-        StringBuilder canonical = new StringBuilder(sorted.size() * 48);
+        StringBuilder canonical = new StringBuilder(sorted.size() * 40);
         for (var item : sorted) {
             String resolvedId = TrendWindowIdentity.validRepositoryId(item.repositoryId())
                     ? item.repositoryId() : null;
             String key = TrendWindowIdentity.repoKey(item, resolvedId);
-            canonical.append(item.rankNum()).append('|').append(key).append('|')
-                    .append(item.starsAdded() == null ? "-" : item.starsAdded()).append('\n');
+            canonical.append(item.rankNum()).append('|').append(key).append('\n');
         }
         return sha256Hex(canonical.toString());
     }
 
     /**
      * 在内存中严格比对两期日榜是否属于同一张未刷新的榜单快照。
-     * 允许因单次抓取抖动导致的单侧 starsAdded 缺失；只要双方均非空则必须严格相等。
+     * 仅比对非空、条目数、每个名次 rankNum 及规范稳定仓库键 100% 一致；忽略会随滚动 24h 微调的 starsAdded 与元信息。
      * @param earlier 较早日期的日报快照
      * @param later 较晚日期的日报快照
      * @param idsByName 窗口内「小写仓库全名 -> 稳定仓库 ID 集合」索引，用于安全归并改名与缺 ID 条目
@@ -65,16 +65,13 @@ public final class TrendSnapshotDiffer {
             String keyA = resolveRepoKey(a, safeIndex);
             String keyB = resolveRepoKey(b, safeIndex);
             if (!keyA.equals(keyB)) return false;
-            if (a.starsAdded() != null && b.starsAdded() != null && !a.starsAdded().equals(b.starsAdded())) {
-                return false;
-            }
         }
         return true;
     }
 
     /**
      * 按日期升序扫描一组已去重（每日最多 1 份）的已发布日报，逐日标注 UPDATED / UNCHANGED 与所属首发有效更新日。
-     * 连续同榜同时校验“与首发日同榜”和“与紧邻前一日同榜”，防止单侧 starsAdded 缺失引发跨日传递漂移。
+     * 连续同榜同时校验“与首发日同榜”和“与紧邻前一日同榜”，保证连续冻榜溯源一致。
      * @param ascReports 按 periodKey 升序排列的已发布日报列表
      * @param idsByName 窗口内稳定仓库 ID 索引
      * @return 不可变的序列去重分析结果

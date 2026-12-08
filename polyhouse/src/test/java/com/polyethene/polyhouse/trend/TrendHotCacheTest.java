@@ -285,15 +285,19 @@ class TrendHotCacheTest {
 
     private static List<TrendReportVO> eligibleReports(LocalDate anchor) {
         return List.of(
-                dailyReport(anchor, 1, 5),
-                dailyReport(anchor.minusDays(1), 1, 5),
-                dailyReport(anchor.minusDays(2), 1, 5));
+                dailyReport(anchor, 1, 5, 5),
+                dailyReport(anchor.minusDays(1), 1, 5, 6),
+                dailyReport(anchor.minusDays(2), 1, 5, 7));
     }
 
     private static TrendReportVO dailyReport(LocalDate date, int startIdx, int count) {
+        return dailyReport(date, startIdx, count, startIdx + count - 1);
+    }
+
+    private static TrendReportVO dailyReport(LocalDate date, int startIdx, int count, int lastRepoIdx) {
         Instant captured = date.atStartOfDay().toInstant(ZoneOffset.UTC);
         var items = java.util.stream.IntStream.range(0, count).mapToObj(i -> {
-            int n = startIdx + i;
+            int n = (i == count - 1) ? lastRepoIdx : (startIdx + i);
             var insight = new TrendInsightVO("AI_AGENT", "定义" + n, "痛点" + n, null,
                     List.of("亮点" + n), List.of(), List.of(), "风向信号" + n, "简明中文说明" + n,
                     captured, "a".repeat(40), TrendAiFixture.settings().model(), TrendInsightCodec.RULE);

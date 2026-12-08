@@ -622,21 +622,24 @@ class TrendAutomationTest {
                 com.polyethene.polyhouse.service.trend.TrendInsightCodec.RULE);
         return List.of(
                 new TrendReportVO("00000000-0000-0000-0000-000000000026", "DAILY", ANCHOR, now, now,
-                        "https://github.com/trending?since=daily", true, itemsWithStars(insight, 220L)),
+                        "https://github.com/trending?since=daily", true, itemsForDay(insight, 220L, 5)),
                 new TrendReportVO("00000000-0000-0000-0000-000000000025", "DAILY", ANCHOR.minusDays(1), now.minusSeconds(86400), now,
-                        "https://github.com/trending?since=daily", true, itemsWithStars(insight, 210L)),
+                        "https://github.com/trending?since=daily", true, itemsForDay(insight, 210L, 6)),
                 new TrendReportVO("00000000-0000-0000-0000-000000000024", "DAILY", ANCHOR.minusDays(2), now.minusSeconds(172800), now,
-                        "https://github.com/trending?since=daily", true, itemsWithStars(insight, 200L))
+                        "https://github.com/trending?since=daily", true, itemsForDay(insight, 200L, 7))
         );
     }
 
-    private static List<com.polyethene.polyhouse.model.vo.TrendProjectVO> itemsWithStars(
-            com.polyethene.polyhouse.model.vo.TrendInsightVO insight, long starsAdded) {
+    private static List<com.polyethene.polyhouse.model.vo.TrendProjectVO> itemsForDay(
+            com.polyethene.polyhouse.model.vo.TrendInsightVO insight, long starsAdded, int fifthRepoIndex) {
         return java.util.stream.IntStream.rangeClosed(1, 5)
-                .mapToObj(i -> new com.polyethene.polyhouse.model.vo.TrendProjectVO(
-                        i, String.valueOf(100 + i), "org/repo-" + i, "https://github.com/org/repo-" + i,
-                        "desc", "Python", 1000L, starsAdded, 50L, "MIT", false, "CODE_PROJECT",
-                        "HAS_LANGUAGE", "AVAILABLE", "AVAILABLE", "ANALYZED", insight))
+                .mapToObj(rank -> {
+                    int idx = rank == 5 ? fifthRepoIndex : rank;
+                    return new com.polyethene.polyhouse.model.vo.TrendProjectVO(
+                            rank, String.valueOf(100 + idx), "org/repo-" + idx, "https://github.com/org/repo-" + idx,
+                            "desc", "Python", 1000L, starsAdded, 50L, "MIT", false, "CODE_PROJECT",
+                            "HAS_LANGUAGE", "AVAILABLE", "AVAILABLE", "ANALYZED", insight);
+                })
                 .toList();
     }
 }

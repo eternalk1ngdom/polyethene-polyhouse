@@ -10,7 +10,7 @@
 | 序号 | 决策维度 | 最终拍板口径 |
 | --- | --- | --- |
 | 1 | **版本与日志节奏** | 先在 `M0` 干净收口 `v1.1.1`（补齐 `CHANGELOG.md` 与 `v1.1.md`）并冻结 `v1.0-dev.36.md`、切分 `v1.0-dev.37.md`；本次包含第一、二、三层全部改动，定号 **`v1.1.2`**，仅推进 `dev` 暂不推 `main` |
-| 2 | **冻榜未更新判定** | **严格同榜才去重**：按稳定 `repoKey` 对比，条目数相同、每个排名顺序 100% 一致、且双方均非空的 `starsAdded` 全部相等才判 `UNCHANGED`；成员相同但排名或涨星刷新仍算有效更新日 `UPDATED` |
+| 2 | **冻榜未更新判定** | **严格同榜才去重（2026-12-08 真实数据修订）**：按稳定 `repoKey` 对比，条目数相同且每个名次 `rankNum` 对应的稳定 `repoKey` 顺序 100% 一致即判 `UNCHANGED`；成员、条目数或名次任一变动即算有效更新日 `UPDATED`。刻意排除会随滚动 24 小时实时微调的 `starsAdded`（实测 GitHub 真实冻榜期成员与排名纹丝不动但 `starsAdded` 仍在波动） |
 | 3 | **七日窗口口径** | **有界弹性有效窗口**：从 `anchorDate` 往回跳过冻榜日与缺采日，**收齐 7 份独立有效日榜即停止，最多回溯 10 个自然日硬刹车**（正常情况精准 7 天，偶发 1～3 天冻榜/缺采自动补足，超 10 天硬停保时效）；样本档位与简报门槛按有效份数（`<3` / `3~4` / `≥5`）判定 |
 | 4 | **单日日报异动** | **同榜日页面静默去虚增**：页头同行胶囊标「与 MM-DD 同榜」并附一键「跳至 MM-DD 更新日」入口（严格 `Δy = 0px` 零跳动），元数据行显示「较 MM-DD 榜单无变动」，当期条目不虚增连榜也不重挂「新上榜」标；次日恢复更新时自动跳过同榜日按有效更新序列衔接 |
 | 5 | **AI 简报省费与沿用** | **样本未变时自动无缝沿用**：今日冻榜且按 10 日弹性窗去重后实际纳入的有效榜单集合与上一有效日完全一致时，自动串联任务零费用跳过；读者查看今日七日风向直接展示上期简报并温和标明「与 MM-DD 样本一致 · 沿用」 |
@@ -30,7 +30,7 @@
 flowchart TD
     Raw["已发布不可变日报<br/>tool_trend_daily + tool_trend_report_version<br/>（原始归档绝不删除）"] --> Digest["004 轻量单列<br/>board_fingerprint CHAR(64)"]
     Digest --> Periods["月历状态接口<br/>GET /api/trend/periods?month=YYYY-MM<br/>（32 行指纹 < 3KB，实时邻期比对）"]
-    Raw --> Differ["TrendSnapshotDiffer<br/>无状态严格同榜判定<br/>（rankNum + repoKey + 可比 starsAdded）"]
+    Raw --> Differ["TrendSnapshotDiffer<br/>无状态严格同榜判定<br/>（条目数 + rankNum + 稳定 repoKey）"]
     Differ --> Window2A["2A 有界弹性聚合 TrendWindowAggregator<br/>目标 7 份有效更新 · 最长 10 日硬刹车<br/>（附带无重叠上期有效窗周环比）"]
     Differ --> Presence["单日异动 TrendPresenceCalculator<br/>同榜日静默去虚增 · 次日跳过同榜衔接"]
     Window2A --> Briefing2B["2B 简报输入 TrendBriefingInputBuilder<br/>去锚点内容指纹 · 同样本跨日无缝沿用<br/>注入黑马与周环比线索（单次调用不增费）"]
@@ -40,13 +40,13 @@ flowchart TD
 
 - **稳定仓库键**：复用现有 `TrendWindowIdentity`，优先使用 GitHub 稳定 `repositoryId`，缺失时安全回查窗口内唯一映射或退化为小写 `owner/repo`（免疫仓库改名误判）。
 - **单期独立指纹 `boardFingerprint(TrendReportVO)`**（供 `004` 迁移落库与月历秒比）：
-  - 仅对按 `rankNum` 升序排列的每一条取 `rankNum|repoKey|starsAdded`（`starsAdded == null` 记空标记）拼接后做 `SHA-256`；
-  - 刻意排除 `reportId`、`periodKey`、`capturedAt`、`publishedAt`、`totalStars`、`forksCount`、`insight` 与 `insightStatus`。
+  - 仅对按 `rankNum` 升序排列的每一条取 `rankNum|repoKey` 拼接后做 `SHA-256`；
+  - 刻意排除 `reportId`、`periodKey`、`capturedAt`、`publishedAt`、滚动 24 小时实时微调的 `starsAdded`、`totalStars`、`forksCount`、`insight` 与 `insightStatus`。
 - **完整对象严格同榜比对 `isSameBoard(TrendReportVO earlier, TrendReportVO later, idsByName)`**（供 2A、2B、单日异动在内存中进行精细核对）：
-  1. 两者条目数必须相等；
-  2. 同一排名位置 `i` 对应的规范 `repoKey` 100% 一致；
-  3. 对每一条，若两边 `starsAdded` 均非空，则数值必须严格相等（允许因单次抓取抖动导致的单侧 `null`，只要所有双方均非空项全部相等即判 `UNCHANGED`）；
-  4. 只要任一条成员变动、排名变动或双方非空的 `starsAdded` 发生刷新，即判为有效更新日 `UPDATED`。
+  1. 两者非空且条目数必须相等；
+  2. 同一排名位置 `i` 的 `rankNum` 与规范稳定 `repoKey` 100% 一致；
+  3. 忽略会随滚动 24 小时微调的 `starsAdded` 与元信息，只要成员、条目数或名次顺序出现任一变动，即判为有效更新日 `UPDATED`。
+- **修订记录（2026-12-08）**：本机真实历史数据（`2026-11-21～12-04` 连续 13 期与 `2026-12-06`）实测表明，GitHub Trending 真实冻榜期间条目数、名次与成员 100% 纹丝不动，但页面上的滚动 24 小时 `starsAdded` 仍在实时微调；旧口径将 `starsAdded` 纳入指纹与同榜比对导致真实冻榜 0 命中。据此去掉 `starsAdded`，并通过 `TrendFingerprintBackfillCommand --force --apply` 重算历史 `board_fingerprint` 列。
 
 ### 3. 「7 份有效更新 · 最长 10 日硬刹车」有界弹性窗口算法
 

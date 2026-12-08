@@ -149,9 +149,9 @@ class TrendArchiveIntegrationTest {
     }
 
     @Test void windowStatsUsesOnlyCurrentPublishedVersionPerDayAndExposesGapsAndFreezeDedup() {
-        // 11-16 同日重发两次（涨星刷新为有效更新），11-14 发布较早基础榜，11-15 缺采；统计只能按最新指针计 2 份有效更新且暴露 11-15 缺采。
+        // 11-16 同日重发两次（名次顺序相对 11-14 发生真实变动，为有效更新），11-14 发布较早基础榜，11-15 缺采；统计只能按最新指针计 2 份有效更新且暴露 11-15 缺采。
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-11-16T01:00:00Z", 50));
-        archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-11-16T03:00:00Z", 80));
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithSwappedRanks("2026-11-16T03:00:00Z"));
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-14T02:00:00Z"));
         var stats = reports.window(new TrendWindowQueryDTO(null, null));
         assertThat(stats.anchorDate()).isEqualTo(LocalDate.of(2026, 11, 16));
@@ -164,8 +164,8 @@ class TrendArchiveIntegrationTest {
         assertThat(stats.recurringRepos().getFirst().appearanceDays()).isEqualTo(2);
         assertThat(stats.recurringRepos().getFirst().consecutiveDays()).isEqualTo(1);
 
-        // 11-17 发布与 11-16 严格同榜（同排名、同成员、同涨星）的冻榜快照：有效更新仍为 2 份，11-17 归入 duplicateDates 且单日日报标 UNCHANGED。
-        archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-11-17T02:00:00Z", 80));
+        // 11-17 发布与 11-16 同排名同成员（即使滚动 24h starsAdded 微调）的真实冻榜快照：有效更新仍为 2 份，11-17 归入 duplicateDates 且单日日报标 UNCHANGED。
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithSwappedRanks("2026-11-17T02:00:00Z", 15));
         var frozenWindow = reports.window(new TrendWindowQueryDTO(null, null));
         assertThat(frozenWindow.anchorDate()).isEqualTo(LocalDate.of(2026, 11, 17));
         assertThat(frozenWindow.effectiveDays()).isEqualTo(2);
@@ -181,13 +181,13 @@ class TrendArchiveIntegrationTest {
     @Test void migration004SupportsUnmigratedGracefulDegradationIdempotentBackfillCrossMonthMarkersAndCleanRollback() throws Exception {
         // 1. 未执行 004 迁移前：发布、按月查询与回填均零报错优雅降级。
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-29T02:00:00Z"));
-        archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-30T02:00:00Z"));
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-11-30T02:00:00Z", 12));
         var unmigratedNov = reports.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2026-11"));
         assertThat(unmigratedNov.items()).containsExactly(LocalDate.of(2026, 11, 30), LocalDate.of(2026, 11, 29));
         assertThat(unmigratedNov.periodStatuses()).isEmpty();
         assertThat(archive.backfillMissingFingerprints(50)).isZero();
 
-        // 2. 执行 004_trend_period_digest.sql 正向迁移，并通过独立运维命令与服务方法验证幂等回填。
+        // 2. 执行 004_trend_period_digest.sql 正向迁移，并通过独立运维命令与服务方法验证幂等回填与 --force 重算。
         boolean migrated = false;
         try {
             try (var connection = Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
@@ -197,15 +197,17 @@ class TrendArchiveIntegrationTest {
                         .isEqualTo(2);
                 assertThat(com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand.run(connection, true, 50))
                         .isEqualTo(2);
-                // 第二次运行严格幂等返回 0。
+                // 第二次普通运行严格幂等返回 0；--force 模式允许按新算法重算已有指纹列。
                 assertThat(com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand.run(connection, true, 50))
                         .isZero();
+                assertThat(com.polyethene.polyhouse.ops.TrendFingerprintBackfillCommand.run(connection, true, 50, true))
+                        .isEqualTo(2);
             }
             assertThat(archive.backfillMissingFingerprints(50)).isZero();
 
-            // 3. 迁移后新发布 12-01（与 11-29/11-30 严格同榜）与 12-02（涨星刷新为有效更新）：自动落指纹且跨月准确溯源首发日 11-29。
-            archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-12-01T02:00:00Z"));
-            archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-12-02T02:00:00Z", 99));
+            // 3. 迁移后新发布 12-01（与 11-29/11-30 同排名同成员仅 starsAdded 微调）与 12-02（名次互换为有效更新）：自动落指纹且跨月准确溯源首发日 11-29。
+            archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-12-01T02:00:00Z", 35));
+            archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithSwappedRanks("2026-12-02T02:00:00Z"));
             var dec = reports.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2026-12"));
             assertThat(dec.items()).containsExactly(LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 1));
             assertThat(dec.periodStatuses()).hasSize(2);
