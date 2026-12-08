@@ -8,6 +8,7 @@ import com.polyethene.polyhouse.model.dto.*;
 import com.polyethene.polyhouse.model.entity.TrendPeriodBounds;
 import com.polyethene.polyhouse.model.entity.TrendPeriodDigest;
 import com.polyethene.polyhouse.model.entity.TrendReportRecord;
+import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.service.TrendReportService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -19,6 +20,7 @@ import org.springframework.jdbc.BadSqlGrammarException;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -63,7 +65,7 @@ class TrendReportServiceTest {
                 .thenReturn(List.of(
                         new TrendPeriodDigest(LocalDate.of(2024, 2, 29), "b".repeat(64)),
                         new TrendPeriodDigest(LocalDate.of(2024, 2, 14), "a".repeat(64))));
-        when(mapper.latestDigestsBefore(LocalDate.of(2024, 2, 14), 10)).thenReturn(List.of());
+        when(mapper.latestDigestsBefore(LocalDate.of(2024, 2, 14), 30)).thenReturn(List.of());
         var result = service.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2024-02"));
         assertThat(result.items()).containsExactly(LocalDate.of(2024, 2, 29), LocalDate.of(2024, 2, 14));
         assertThat(result.nextBefore()).isNull();
@@ -91,7 +93,7 @@ class TrendReportServiceTest {
                         new TrendPeriodDigest(dec03, null),
                         new TrendPeriodDigest(dec02, fpB),
                         new TrendPeriodDigest(dec01, fpA)));
-        when(mapper.latestDigestsBefore(dec01, 10)).thenReturn(List.of(
+        when(mapper.latestDigestsBefore(dec01, 30)).thenReturn(List.of(
                 new TrendPeriodDigest(nov30, fpA),
                 new TrendPeriodDigest(nov29, fpA)));
 
@@ -112,6 +114,42 @@ class TrendReportServiceTest {
         var fallback = service.periods(new TrendPeriodsQueryDTO("DAILY", null, null, "2026-12"));
         assertThat(fallback.items()).containsExactly(dec03, dec02, dec01);
         assertThat(fallback.periodStatuses()).isEmpty();
+    }
+
+    @Test void longFreezeDailyReportTracesTrueOriginBeyondSevenDayLookbackAndDegradesSafelyWhenUnmigrated() throws Exception {
+        LocalDate dec04 = LocalDate.of(2026, 12, 4);
+        LocalDate nov27 = LocalDate.of(2026, 11, 27);
+        LocalDate nov20 = LocalDate.of(2026, 11, 20);
+        LocalDate nov19 = LocalDate.of(2026, 11, 19);
+        var base = TrendFixture.report();
+        var dec04View = new TrendReportVO(UUID.randomUUID().toString(), "DAILY", dec04, base.capturedAt(),
+                base.publishedAt(), base.sourceUrl(), base.insightComplete(), base.items());
+        var nov27View = new TrendReportVO(UUID.randomUUID().toString(), "DAILY", nov27, base.capturedAt(),
+                base.publishedAt(), base.sourceUrl(), base.insightComplete(), base.items());
+        String fp = com.polyethene.polyhouse.service.trend.TrendSnapshotDiffer.boardFingerprint(dec04View);
+
+        when(mapper.published(dec04)).thenReturn(new TrendReportRecord(
+                dec04View.reportId(), dec04, null, TrendFixture.json().writeValueAsString(dec04View)));
+        when(mapper.publishedRange(nov27, LocalDate.of(2026, 12, 3))).thenReturn(List.of(
+                new TrendReportRecord(nov27View.reportId(), nov27, null, TrendFixture.json().writeValueAsString(nov27View))));
+        when(mapper.latestDigestsBefore(nov27, 30)).thenReturn(List.of(
+                new TrendPeriodDigest(LocalDate.of(2026, 11, 26), fp),
+                new TrendPeriodDigest(nov20, fp),
+                new TrendPeriodDigest(nov19, "f".repeat(64))));
+
+        // 1. 已迁移 004：连续冻榜超过 7 天时，单日页沿轻指纹一步溯源到真正首发更新日 11-20（与日历完全一致）。
+        var enriched = service.report(new TrendReportQueryDTO("DAILY", "2026-12-04"));
+        assertThat(enriched.boardStatus()).isEqualTo("UNCHANGED");
+        assertThat(enriched.duplicateOfDate()).isEqualTo(nov20);
+        assertThat(enriched.presenceSummary()).isNull();
+
+        // 2. 未迁移 004 旧库：捕获 BadSqlGrammarException 安全降级保留 7 天窗内最早同榜日 11-27，零报错。
+        service.evictHotCache();
+        when(mapper.latestDigestsBefore(nov27, 30))
+                .thenThrow(new BadSqlGrammarException("digest", "SELECT ...", new SQLException("Unknown column 'board_fingerprint'")));
+        var degraded = service.report(new TrendReportQueryDTO("DAILY", "2026-12-04"));
+        assertThat(degraded.boardStatus()).isEqualTo("UNCHANGED");
+        assertThat(degraded.duplicateOfDate()).isEqualTo(nov27);
     }
 
     @ParameterizedTest(name = "拒绝非法或互斥的按月查询参数：before={0}, month={1}")

@@ -49,8 +49,8 @@ public class TrendReportService {
     private static final int REPORT_CACHE_LIMIT = 24;
     private static final int WINDOW_CACHE_LIMIT = 24;
     private static final int PERIODS_CACHE_LIMIT = 32;
-    /** 跨月/跨页查询同榜首发日时向前多读的轻量指纹条数（最多 10 行 < 1 KB）。 */
-    private static final int DIGEST_PRIOR_LOOKBACK = 10;
+    /** 跨月/跨页及超长连续冻榜溯源首发更新日时向前多读的轻量指纹条数（最多 30 行约 2 KB）。 */
+    private static final int DIGEST_PRIOR_LOOKBACK = 30;
     private static final Duration LATEST_TTL = Duration.ofSeconds(60);
     private static final Duration SPECIFIC_TTL = Duration.ofMinutes(5);
     private static final Duration PERIODS_TTL = Duration.ofSeconds(60);
@@ -184,7 +184,42 @@ public class TrendReportService {
                 LOGGER.warn("星潮历史快照损坏已跳过：periodDate={}", record.periodDate());
             }
         }
-        return new EnrichedReport(TrendPresenceCalculator.enrich(current, priorViews), true);
+        TrendReportVO enriched = TrendPresenceCalculator.enrich(current, priorViews);
+        if (TrendSnapshotDiffer.STATUS_UNCHANGED.equals(enriched.boardStatus())
+                && enriched.duplicateOfDate() != null) {
+            LocalDate trueOrigin = resolveTrueFreezeOrigin(current, enriched.duplicateOfDate());
+            if (!trueOrigin.equals(enriched.duplicateOfDate())) {
+                enriched = enriched.withUnchangedBoard(trueOrigin);
+            }
+        }
+        return new EnrichedReport(enriched, true);
+    }
+
+    /**
+     * 当连续冻榜超过 7 天异动窗口时，通过 004 轻量指纹向前继续回溯最多 30 期，
+     * 使单日页「跳至更新日」一步直达真正首发更新日并与月历保持一致；未迁移旧库时安全保留窗口内首发日零报错。
+     */
+    private LocalDate resolveTrueFreezeOrigin(TrendReportVO current, LocalDate windowOrigin) {
+        String fingerprint = TrendSnapshotDiffer.boardFingerprint(current);
+        final List<TrendPeriodDigest> earlierDigests;
+        try {
+            earlierDigests = mapper.latestDigestsBefore(windowOrigin, DIGEST_PRIOR_LOOKBACK);
+        } catch (DataAccessException unmigratedOrUnavailable) {
+            LOGGER.debug("004 轻量指纹超长冻榜溯源不可用，保留 7 日窗内首发日：origin={}", windowOrigin);
+            return windowOrigin;
+        }
+        if (earlierDigests == null || earlierDigests.isEmpty()) {
+            return windowOrigin;
+        }
+        LocalDate origin = windowOrigin;
+        for (var digest : earlierDigests) {
+            if (fingerprint.equals(digest.boardFingerprint())) {
+                origin = digest.periodDate();
+            } else {
+                break;
+            }
+        }
+        return origin;
     }
 
     /** 支持游标分页与按月查询两种有界模式（互斥），优先命中 60 秒热点缓存，不计算全表 COUNT。 */
