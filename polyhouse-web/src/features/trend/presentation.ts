@@ -18,6 +18,16 @@ export function trendNumber(value: number | null): string {
   return value === null ? '未知' : numberFormatter.format(value)
 }
 
+/** 为「早期潜力仓 / 潜力新星」微胶囊生成通俗易懂的悬停与读屏说明。 */
+export function risingStarDetail(totalStars: number | null, starsAdded: number | null): string {
+  if (totalStars === null || starsAdded === null) {
+    return '早期潜力新星：小体量高爆发项目'
+  }
+  const rateText =
+    totalStars > 0 ? ` · 单日增速 ${Math.round((starsAdded / totalStars) * 100)}%` : ''
+  return `早期潜力新星：总星 ${numberFormatter.format(totalStars)} · 本期 +${numberFormatter.format(starsAdded)}${rateText}`
+}
+
 const insightLabels: Record<string, string> = {
   ANALYZED: '本期解读',
   REUSED: '复用已有解读',

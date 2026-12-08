@@ -91,6 +91,38 @@ export interface TrendProject {
   insightReason: string | null
   insight: TrendInsight | null
   presence: TrendPresence | null
+  /** 服务端单一权威规则 TrendRisingStarRule 判定的早期潜力仓标记；旧后端缺字段默认 false。 */
+  risingStar: boolean
+}
+
+const repoHistoryStatuses = ['READY', 'NOT_FOUND', 'INDEX_UNAVAILABLE'] as const
+
+export type TrendRepoHistoryStatus = (typeof repoHistoryStatuses)[number]
+
+/** 单项目站内历史轨迹单个日期节点。 */
+export interface TrendRepoHistoryPoint {
+  periodDate: string
+  fullName: string
+  rankNum: number
+  starsAdded: number | null
+  totalStars: number | null
+  boardStatus: TrendBoardStatus
+  duplicateOfDate: string | null
+  risingStar: boolean
+}
+
+/** 单项目站内上榜历史轨迹只读视图。 */
+export interface TrendRepoHistory {
+  status: TrendRepoHistoryStatus
+  fullName: string
+  effectiveDays: number
+  firstDate: string | null
+  latestDate: string | null
+  bestRank: number | null
+  peakStarsAdded: number | null
+  latestTotalStars: number | null
+  risingStar: boolean
+  appearances: TrendRepoHistoryPoint[]
 }
 
 const boardStatuses = ['UPDATED', 'UNCHANGED'] as const
@@ -391,6 +423,8 @@ function project(value: unknown): TrendProject {
     insightReason: optional(row.insightReason, text),
     insight: optional(row.insight, insight),
     presence: optional(row.presence, presence),
+    risingStar:
+      row.risingStar === undefined || row.risingStar === null ? false : truth(row.risingStar),
   }
 }
 
@@ -690,4 +724,52 @@ export function getTrendWindow(
   signal?: AbortSignal,
 ): Promise<TrendWindowStats> {
   return apiRequest({ url: '/trend/window', params: { periodKey }, signal }, windowStats)
+}
+
+function repoHistoryPoint(value: unknown): TrendRepoHistoryPoint {
+  const row = object(value)
+  return {
+    periodDate: date(row.periodDate),
+    fullName: text(row.fullName),
+    rankNum: whole(row.rankNum),
+    starsAdded: optional(row.starsAdded, whole),
+    totalStars: optional(row.totalStars, whole),
+    boardStatus: choice(row.boardStatus, boardStatuses),
+    duplicateOfDate: optional(row.duplicateOfDate, date),
+    risingStar:
+      row.risingStar === undefined || row.risingStar === null ? false : truth(row.risingStar),
+  }
+}
+
+function repoHistory(value: unknown): TrendRepoHistory {
+  const row = object(value)
+  return {
+    status: choice(row.status, repoHistoryStatuses),
+    fullName: text(row.fullName),
+    effectiveDays: whole(row.effectiveDays),
+    firstDate: optional(row.firstDate, date),
+    latestDate: optional(row.latestDate, date),
+    bestRank: optional(row.bestRank, whole),
+    peakStarsAdded: optional(row.peakStarsAdded, whole),
+    latestTotalStars: optional(row.latestTotalStars, whole),
+    risingStar:
+      row.risingStar === undefined || row.risingStar === null ? false : truth(row.risingStar),
+    appearances: list(row.appearances, 60, repoHistoryPoint),
+  }
+}
+
+/** 公开查询单项目站内上榜历史轨迹（基于 005 派生双表，旧库未迁移时优雅返回 INDEX_UNAVAILABLE）。 */
+export function getTrendRepoHistory(
+  fullName: string,
+  repositoryId?: string | null,
+  signal?: AbortSignal,
+): Promise<TrendRepoHistory> {
+  return apiRequest(
+    {
+      url: '/trend/repo/history',
+      params: { fullName, repositoryId: repositoryId || undefined },
+      signal,
+    },
+    repoHistory,
+  )
 }

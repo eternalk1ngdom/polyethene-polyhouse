@@ -17,6 +17,7 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
@@ -57,6 +58,8 @@ public class TrendRepoIndexService {
         this.indexMapper = indexMapper;
         this.reports = reports;
         this.transaction = new TransactionTemplate(manager);
+        // 独立新事务：即便被外层事务调用，005 未迁移或同步异常也绝不将外层主发布事务标为 rollback-only。
+        this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.transaction.setTimeout(5);
         this.clock = clock;
     }

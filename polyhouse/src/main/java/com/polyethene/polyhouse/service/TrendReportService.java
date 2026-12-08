@@ -16,6 +16,7 @@ import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.model.vo.TrendWindowStatsVO;
 import com.polyethene.polyhouse.service.trend.TrendMemoryCache;
 import com.polyethene.polyhouse.service.trend.TrendPresenceCalculator;
+import com.polyethene.polyhouse.service.trend.TrendRisingStarRule;
 import com.polyethene.polyhouse.service.trend.TrendSnapshotDiffer;
 import com.polyethene.polyhouse.service.trend.TrendWindowAggregator;
 import org.springframework.dao.DataAccessException;
@@ -171,10 +172,10 @@ public class TrendReportService {
             priorRecords = mapper.publishedRange(anchor.minusDays(TrendPresenceCalculator.LOOKBACK_DAYS), anchor.minusDays(1));
         } catch (DataAccessException failure) {
             LOGGER.warn("星潮前 7 日历史快照读取失败，降级隐藏当期异动标识");
-            return new EnrichedReport(current, false);
+            return new EnrichedReport(attachRisingStars(current), false);
         }
         if (priorRecords == null || priorRecords.isEmpty()) {
-            return new EnrichedReport(current, true);
+            return new EnrichedReport(attachRisingStars(current), true);
         }
         List<TrendReportVO> priorViews = new ArrayList<>(priorRecords.size());
         for (var record : priorRecords) {
@@ -192,7 +193,20 @@ public class TrendReportService {
                 enriched = enriched.withUnchangedBoard(trueOrigin);
             }
         }
-        return new EnrichedReport(enriched, true);
+        return new EnrichedReport(attachRisingStars(enriched), true);
+    }
+
+    /** 统一在公开查询返回视图上附加单一权威规则判定的潜力新星标记，不修改不可变归档 JSON。 */
+    private static TrendReportVO attachRisingStars(TrendReportVO report) {
+        var enrichedItems = report.items().stream()
+                .map(item -> item.withRisingStar(TrendRisingStarRule.isRisingStar(item)))
+                .toList();
+        return new TrendReportVO(
+                report.reportId(), report.periodType(), report.periodKey(),
+                report.capturedAt(), report.publishedAt(), report.sourceUrl(),
+                report.insightComplete(), enrichedItems, report.presenceSummary(),
+                report.boardStatus(), report.duplicateOfDate()
+        );
     }
 
     /**

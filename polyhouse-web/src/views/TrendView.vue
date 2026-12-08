@@ -122,8 +122,12 @@ const category = computed<TrendCategoryFilter | ''>(() =>
   isTrendCategoryFilter(route.query.cat) ? route.query.cat : '',
 )
 const onlyNew = computed(() => route.query.fresh === '1')
+const onlyRising = computed(() => route.query.rising === '1')
 const presenceSummary = computed(() => report.value?.presenceSummary ?? null)
 const newFaceCount = computed(() => presenceSummary.value?.newCount ?? 0)
+const risingStarCount = computed(
+  () => (report.value?.items ?? []).filter((item) => item.risingStar).length,
+)
 const isUnchangedBoard = computed(() => report.value?.boardStatus === 'UNCHANGED')
 const duplicateSourceDate = computed(() => report.value?.duplicateOfDate ?? null)
 const insightStatusTag = computed(() =>
@@ -166,14 +170,17 @@ const categoryOptions = computed(() => {
   }
   return list
 })
-const hasFilter = computed(() => Boolean(language.value || category.value || onlyNew.value))
+const hasFilter = computed(() =>
+  Boolean(language.value || category.value || onlyNew.value || onlyRising.value),
+)
 const entries = computed(
   () =>
     report.value?.items.filter(
       (item) =>
         (!language.value || item.primaryLanguage === language.value) &&
         (!category.value || projectCategory(item.insight?.category) === category.value) &&
-        (!onlyNew.value || isNewFacePresence(item.presence)),
+        (!onlyNew.value || isNewFacePresence(item.presence)) &&
+        (!onlyRising.value || item.risingStar),
     ) ?? [],
 )
 const repoName = computed(() => `${route.params.owner}/${route.params.repo}`)
@@ -190,6 +197,7 @@ function directoryLocation(
   at?: string,
   view?: 'window',
   fresh = false,
+  rising = false,
 ) {
   return {
     name: starTide.name,
@@ -198,6 +206,7 @@ function directoryLocation(
       lang: view === 'window' ? undefined : lang || undefined,
       cat: view === 'window' ? undefined : cat || undefined,
       fresh: view === 'window' ? undefined : fresh ? '1' : undefined,
+      rising: view === 'window' ? undefined : rising ? '1' : undefined,
       view: view === 'window' ? 'window' : undefined,
       at,
     },
@@ -221,6 +230,7 @@ const returnTo = computed(() =>
     project.value?.fullName ?? repoName.value,
     returnView.value,
     onlyNew.value,
+    onlyRising.value,
   ),
 )
 const neighbors = computed(() => {
@@ -233,6 +243,7 @@ const neighborScope = computed(() => {
   if (!neighbors.value?.filtered) return '按本期排名'
   const parts: string[] = []
   if (onlyNew.value) parts.push('仅看新面孔')
+  if (onlyRising.value) parts.push('潜力新星')
   if (language.value) parts.push(language.value)
   if (category.value) {
     parts.push(categoryLabel(category.value === UNCATEGORIZED ? null : category.value))
@@ -253,6 +264,7 @@ function detailLocation(name: string, targetDate?: string) {
       lang: inWindowContext.value ? undefined : language.value || undefined,
       cat: inWindowContext.value ? undefined : category.value || undefined,
       fresh: inWindowContext.value ? undefined : onlyNew.value ? '1' : undefined,
+      rising: inWindowContext.value ? undefined : onlyRising.value ? '1' : undefined,
       view: inWindowContext.value ? 'window' : undefined,
       windowDate:
         inWindowContext.value && windowAnchor && period && windowAnchor !== period
@@ -287,6 +299,7 @@ async function openProject(event: MouseEvent, name: string, targetDate?: string)
     name,
     isWindowView.value ? 'window' : undefined,
     onlyNew.value,
+    onlyRising.value,
   )
   await router.replace({ ...origin, state: { tideScroll: window.scrollY }, force: true })
   await router.push({ ...destination, state: { tideOrigin: router.currentRoute.value.fullPath } })
@@ -294,13 +307,19 @@ async function openProject(event: MouseEvent, name: string, targetDate?: string)
 /** 从七日风向样本脉搏条直接打开某一天的开源日刊。 */
 function openDailyDate(targetDate: string) {
   if (!isTrendDate(targetDate)) return
-  void router.push(directoryLocation(targetDate, '', '', undefined, undefined, false))
+  void router.push(directoryLocation(targetDate, '', '', undefined, undefined, false, false))
 }
 /** 详情页连续阅读采用 replace，不堆叠多条历史；点“返回当期榜单”会定位到最后读的那一篇。 */
 async function openSibling(event: MouseEvent, name: string) {
   if (!ordinaryClick(event) || !report.value) return
   event.preventDefault()
   await router.replace(detailLocation(name))
+}
+/** 从详情页右侧「星潮上榜轨迹」卡片跳转至该仓库的历史某期精读，保留原来源视图上下文。 */
+async function openHistoryDate(event: MouseEvent, targetDate: string, targetFullName: string) {
+  if (!ordinaryClick(event) || !isTrendDate(targetDate)) return
+  event.preventDefault()
+  await router.replace(detailLocation(targetFullName, targetDate))
 }
 function goBack(event: MouseEvent) {
   if (!ordinaryClick(event)) return
@@ -324,6 +343,7 @@ function selectView(view: 'daily' | 'window') {
       undefined,
       view === 'window' ? 'window' : undefined,
       onlyNew.value,
+      onlyRising.value,
     ),
   )
 }
@@ -335,6 +355,7 @@ function selectDate(nextDate: string) {
       '',
       undefined,
       isWindowView.value ? 'window' : undefined,
+      false,
       false,
     ),
   )
@@ -354,6 +375,7 @@ function selectLanguage(event: Event) {
       undefined,
       undefined,
       onlyNew.value,
+      onlyRising.value,
     ),
   )
 }
@@ -366,6 +388,7 @@ function selectCategory(event: Event) {
       undefined,
       undefined,
       onlyNew.value,
+      onlyRising.value,
     ),
   )
 }
@@ -378,6 +401,20 @@ function toggleOnlyNew() {
       undefined,
       undefined,
       !onlyNew.value,
+      onlyRising.value,
+    ),
+  )
+}
+function toggleOnlyRising() {
+  void router.replace(
+    directoryLocation(
+      selectedDate.value,
+      language.value,
+      category.value,
+      undefined,
+      undefined,
+      onlyNew.value,
+      !onlyRising.value,
     ),
   )
 }
@@ -491,18 +528,41 @@ watch(
               </option>
             </select>
           </label>
-          <button
-            v-if="!isWindowView && (report?.items.length || onlyNew)"
-            type="button"
-            class="fresh-toggle"
-            :class="{ active: onlyNew }"
-            :aria-pressed="onlyNew"
-            :disabled="!onlyNew && (!presenceSummary || newFaceCount === 0)"
-            :title="freshToggleTitle"
-            @click="toggleOnlyNew"
+          <div
+            v-if="!isWindowView && (report?.items.length || onlyNew || onlyRising)"
+            class="quick-filters"
+            role="group"
+            aria-label="日刊快捷筛选"
           >
-            {{ presenceSummary || onlyNew ? `只看新面孔 (${newFaceCount})` : '只看新面孔' }}
-          </button>
+            <button
+              type="button"
+              class="fresh-toggle"
+              :class="{ active: onlyNew }"
+              :aria-pressed="onlyNew"
+              :disabled="!onlyNew && (!presenceSummary || newFaceCount === 0)"
+              :title="freshToggleTitle"
+              @click="toggleOnlyNew"
+            >
+              {{ presenceSummary || onlyNew ? `只看新面孔 (${newFaceCount})` : '只看新面孔' }}
+            </button>
+            <button
+              type="button"
+              class="fresh-toggle rising-toggle"
+              :class="{ active: onlyRising }"
+              :aria-pressed="onlyRising"
+              :disabled="!onlyRising && risingStarCount === 0"
+              :title="
+                onlyRising
+                  ? undefined
+                  : risingStarCount === 0
+                    ? '本期暂无符合早期潜力仓标准的项目'
+                    : '仅看小体量高爆发的早期潜力新星'
+              "
+              @click="toggleOnlyRising"
+            >
+              ✦ 潜力新星 ({{ risingStarCount }})
+            </button>
+          </div>
           <RouterLink v-if="owner" :to="starTide.ownerRoute" class="utility owner-link"
             >星潮发布台</RouterLink
           >
@@ -660,7 +720,15 @@ watch(
       </template>
       <section v-else-if="report" ref="detailPanel" aria-label="当期项目详情">
         <template v-if="project">
-          <RouterView :project="project" :report="report" />
+          <RouterView
+            :project="project"
+            :report="report"
+            :resolve-history-href="
+              (targetDate: string, targetName: string) =>
+                router.resolve(detailLocation(targetName, targetDate)).href
+            "
+            @open-history-date="openHistoryDate"
+          />
           <TrendSiblingNav
             v-if="neighbors"
             :previous="
@@ -853,6 +921,12 @@ watch(
   border-color: var(--st-accent);
   text-decoration: none;
 }
+.quick-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .fresh-toggle {
   min-height: 44px;
   padding: 0 14px;
@@ -863,7 +937,13 @@ watch(
   font-size: 13px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
   cursor: pointer;
+}
+.rising-toggle {
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
 }
 .fresh-toggle:hover:not(:disabled) {
   background: var(--st-card-hover);
@@ -1146,7 +1226,24 @@ select:focus-visible {
     width: calc(100% - 28px);
   }
   .toolbar {
-    gap: 6px 12px;
+    gap: 8px 10px;
+  }
+  .control {
+    flex: 1 1 calc(50% - 6px);
+    min-width: 0;
+  }
+  .control select {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+  }
+  .quick-filters {
+    width: 100%;
+  }
+  .fresh-toggle {
+    min-height: 40px;
+    padding: 0 12px;
+    font-size: 12.5px;
   }
   .section-head {
     margin-top: 16px;

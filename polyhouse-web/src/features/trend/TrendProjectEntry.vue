@@ -5,7 +5,13 @@ import { StarFilled } from '@element-plus/icons-vue'
 import type { TrendProject } from '../../api/trend'
 import { prefetchRoute } from '../../utils/routePrefetch'
 import { languageColor } from './languageColors'
-import { categoryLabel, categoryPillStyle, presenceBadge, trendNumber } from './presentation'
+import {
+  categoryLabel,
+  categoryPillStyle,
+  presenceBadge,
+  risingStarDetail,
+  trendNumber,
+} from './presentation'
 
 interface Props {
   /** 排名和星标取自同一期，筛选后仍可与来源逐项核对。 */
@@ -25,6 +31,11 @@ const highlightBadge = computed(() =>
 )
 const streakBadge = computed(() =>
   badge.value && badge.value.tone === 'streak' ? badge.value : null,
+)
+const risingStarTitle = computed(() =>
+  props.project.risingStar
+    ? risingStarDetail(props.project.totalStars, props.project.starsAdded)
+    : '',
 )
 </script>
 <template>
@@ -74,6 +85,13 @@ const streakBadge = computed(() =>
           class="language"
           :style="{ '--lang-color': languageColor(project.primaryLanguage) }"
           >{{ project.primaryLanguage ?? '语言未知' }}</span
+        >
+        <span
+          v-if="project.risingStar"
+          class="rising-pill"
+          :title="risingStarTitle"
+          :aria-label="risingStarTitle"
+          >✦ 潜力新星</span
         >
       </div>
     </div>
@@ -176,6 +194,20 @@ h2 a:focus-visible {
   border-radius: 999px;
   background: var(--st-pill-bg);
   color: var(--st-pill-ink);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.rising-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--st-line);
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
   white-space: nowrap;
   flex-shrink: 0;
 }

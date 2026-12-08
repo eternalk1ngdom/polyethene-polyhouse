@@ -125,4 +125,30 @@ public interface TrendRepoIndexMapper {
         """)
     @Options(timeout = 3)
     TrendRepoAppearanceRecord findFirstAppearanceByDate(@Param("day") LocalDate day);
+
+    /** 按仓库全名查找最近更新的一条目录记录（走 idx_catalog_fullname 索引，兼容未传 repositoryId 的轨迹查询）。 */
+    @Select("""
+        SELECT repo_key, repository_id, full_name, repo_url,
+               first_period_date, latest_period_date, effective_days,
+               best_rank, latest_rank, latest_total_stars, peak_stars_added, latest_stars_added,
+               primary_language, latest_category, has_insight, is_rising_star,
+               latest_definition, description, updated_at
+        FROM tool_trend_repo_catalog
+        WHERE full_name = #{fullName}
+        ORDER BY latest_period_date DESC
+        LIMIT 1
+        """)
+    @Options(timeout = 3)
+    TrendRepoCatalogRecord findLatestCatalogByFullName(@Param("fullName") String fullName);
+
+    /** 按历史曾用仓库全名在流水表反查归并后的稳定 repo_key（走 idx_appearance_fullname 索引，兼容改名仓库老期详情）。 */
+    @Select("""
+        SELECT repo_key
+        FROM tool_trend_repo_appearance
+        WHERE full_name = #{fullName}
+        ORDER BY period_date DESC
+        LIMIT 1
+        """)
+    @Options(timeout = 3)
+    String findLatestRepoKeyByAppearanceFullName(@Param("fullName") String fullName);
 }

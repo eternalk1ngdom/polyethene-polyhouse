@@ -123,12 +123,15 @@ public class TrendArchiveService {
                 LOGGER.debug("004 榜单指纹列尚未迁移，跳过发布期指纹落库：periodDate={}", date);
             }
             newlyPublished[0] = true;
-            // 在外层或本层事务真正提交后再清理热点缓存，防止并发读线程在提交前把旧数据回填进缓存。
+            // 在外层或本层事务真正提交后再清理热点缓存并同步 005 派生双表，避免未迁移异常污染外层事务或并发读到旧数据。
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
                         reports.evictHotCache();
+                        if (repoIndex != null) {
+                            repoIndex.syncPublishedReportSafely(view);
+                        }
                     }
                 });
                 evictionRegistered[0] = true;
@@ -137,9 +140,9 @@ public class TrendArchiveService {
         });
         if (newlyPublished[0] && !evictionRegistered[0]) {
             reports.evictHotCache();
-        }
-        if (newlyPublished[0] && repoIndex != null) {
-            repoIndex.syncPublishedReportSafely(published);
+            if (repoIndex != null) {
+                repoIndex.syncPublishedReportSafely(published);
+            }
         }
         return published;
     }

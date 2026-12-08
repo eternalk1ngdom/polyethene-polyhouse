@@ -132,6 +132,7 @@ test('trend API 解码支持 radar-4 原始简介译文与技术风向字段并�
 test('TrendProjectDetail 渲染分段正文、新标题与可选的技术风向观察卡片', async (t) => {
   const iconsUrl = dataUrl('export const ElIcon = {}, TopRight = {}, StarFilled = {};')
   const assetUrl = dataUrl('export default "voyage.webp";')
+  const historyStubUrl = dataUrl('export default { render() { return null } };')
   const DetailComp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendProjectDetail.vue', import.meta.url),
     'trend-project-detail-test',
@@ -139,6 +140,7 @@ test('TrendProjectDetail 渲染分段正文、新标题与可选的技术风向�
       "from 'element-plus'": `from '${iconsUrl}'`,
       "from '@element-plus/icons-vue'": `from '${iconsUrl}'`,
       "from '../../assets/startide-voyage.webp'": `from '${assetUrl}'`,
+      "from './TrendRepoHistoryCard.vue'": `from '${historyStubUrl}'`,
       "from './languageColors'": `from '${languageColorsUrl}'`,
       "from './presentation'": `from '${presentationUrl}'`,
     },

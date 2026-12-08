@@ -4,8 +4,10 @@ import com.polyethene.polyhouse.config.WebMvcConfig;
 import com.polyethene.polyhouse.controller.TrendController;
 import com.polyethene.polyhouse.model.vo.TrendBriefingVO;
 import com.polyethene.polyhouse.model.vo.TrendPeriodsVO;
+import com.polyethene.polyhouse.model.vo.TrendRepoHistoryVO;
 import com.polyethene.polyhouse.service.AuthService;
 import com.polyethene.polyhouse.service.TrendBriefingService;
+import com.polyethene.polyhouse.service.TrendRepoHistoryService;
 import com.polyethene.polyhouse.service.TrendReportService;
 import com.polyethene.polyhouse.service.trend.TrendWindowAggregator;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,7 @@ class TrendControllerTest {
     @MockBean private AuthService auth;
     @MockBean private TrendReportService reports;
     @MockBean private TrendBriefingService briefings;
+    @MockBean private TrendRepoHistoryService repoHistories;
 
     @Test void anonymousReadsPublishedDataWithoutRestoringIdentity() throws Exception {
         var sampleReport = TrendFixture.report();
@@ -76,6 +79,18 @@ class TrendControllerTest {
         mvc.perform(get("/api/trend/briefing?periodKey=2026-11-16")).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "max-age=300, public"))
                 .andExpect(jsonPath("$.data.status").value("READY"));
+        // 单项目历史轨迹：INDEX_UNAVAILABLE 维持 no-store，READY 返回 300s 公共缓存。
+        when(repoHistories.query(any())).thenReturn(TrendRepoHistoryVO.indexUnavailable("acme/spark"));
+        mvc.perform(get("/api/trend/repo/history?fullName=acme/spark")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.status").value("INDEX_UNAVAILABLE"));
+        when(repoHistories.query(any())).thenReturn(new TrendRepoHistoryVO(
+                TrendRepoHistoryVO.STATUS_READY, "acme/spark", 2, sampleReport.periodKey().minusDays(1),
+                sampleReport.periodKey(), 1, 450L, 1200L, true, List.of()));
+        mvc.perform(get("/api/trend/repo/history?fullName=acme/spark&repositoryId=101")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "max-age=300, public"))
+                .andExpect(jsonPath("$.data.status").value("READY"))
+                .andExpect(jsonPath("$.data.risingStar").value(true));
         verifyNoInteractions(auth);
     }
 
@@ -92,12 +107,16 @@ class TrendControllerTest {
             "/api/trend/periods?month=2026-13",
             "/api/trend/periods?month=2026-00",
             "/api/trend/periods?month=2026-1",
-            "/api/trend/periods?month=bad"
+            "/api/trend/periods?month=bad",
+            "/api/trend/repo/history",
+            "/api/trend/repo/history?fullName=invalid-no-slash",
+            "/api/trend/repo/history?fullName=acme/repo%20bad",
+            "/api/trend/repo/history?fullName=acme/repo&repositoryId=abc"
     })
     void rejectsUnsupportedCycleMalformedDateAndUnboundedPageBeforeService(String path) throws Exception {
         mvc.perform(get(path)).andExpect(status().isBadRequest())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value(40000));
-        verifyNoInteractions(reports, briefings, auth);
+        verifyNoInteractions(reports, briefings, repoHistories, auth);
     }
 }

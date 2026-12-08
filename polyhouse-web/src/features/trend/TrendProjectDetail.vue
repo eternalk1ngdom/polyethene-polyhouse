@@ -4,12 +4,14 @@ import { ElIcon } from 'element-plus'
 import { TopRight, StarFilled } from '@element-plus/icons-vue'
 import voyage from '../../assets/startide-voyage.webp'
 import type { TrendProject, TrendReport } from '../../api/trend'
+import TrendRepoHistoryCard from './TrendRepoHistoryCard.vue'
 import { languageColor } from './languageColors'
 import {
   categoryLabel,
   categoryPillStyle,
   insightLabel,
   insightReasonLabel,
+  risingStarDetail,
   trendNumber,
   trendParagraphs,
   trendTime,
@@ -20,8 +22,19 @@ interface Props {
   project: TrendProject
   /** 期号和采集时间随快照展示，避免误读为实时数据。 */
   report: TrendReport
+  /** 生成历史某期站内精读链接，供右侧上榜轨迹卡直达历史期号。 */
+  resolveHistoryHref?: (targetDate: string, targetFullName: string) => string
+}
+interface Emits {
+  openHistoryDate: [event: MouseEvent, targetDate: string, targetFullName: string]
 }
 const props = defineProps<Props>()
+const emit = defineEmits<Emits>()
+const risingStarTitle = computed(() =>
+  props.project.risingStar
+    ? risingStarDetail(props.project.totalStars, props.project.starsAdded)
+    : '',
+)
 const insight = computed(() => props.project.insight)
 const usageParagraphs = computed(() =>
   insight.value ? trendParagraphs(insight.value.painPoint) : [],
@@ -66,6 +79,13 @@ const facts = computed(() => {
           class="story-category"
           :style="categoryPillStyle(insight.category)"
           >{{ categoryLabel(insight.category) }}</span
+        >
+        <span
+          v-if="project.risingStar"
+          class="rising-pill"
+          :title="risingStarTitle"
+          :aria-label="risingStarTitle"
+          >✦ 潜力新星</span
         >
       </p>
       <h1 tabindex="-1">
@@ -180,6 +200,13 @@ const facts = computed(() => {
           >
         </dl>
         <p class="note">采集于 {{ trendTime(report.capturedAt) }}（北京时间）</p>
+        <TrendRepoHistoryCard
+          :full-name="project.fullName"
+          :repository-id="project.repositoryId"
+          :current-date="report.periodKey"
+          :resolve-date-href="resolveHistoryHref"
+          @open-date="(event, date, name) => emit('openHistoryDate', event, date, name)"
+        />
       </aside>
     </div>
   </article>
@@ -217,6 +244,22 @@ const facts = computed(() => {
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+.rising-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--st-line);
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  flex: none;
 }
 .edition-stamp {
   position: absolute;
@@ -292,8 +335,8 @@ h1 small {
 }
 .spread {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(215px, 28%);
-  gap: clamp(20px, 6vw, 80px);
+  grid-template-columns: minmax(0, 1fr) minmax(268px, 31%);
+  gap: clamp(20px, 5vw, 64px);
   margin-top: 22px;
 }
 .copy {
@@ -464,7 +507,7 @@ aside dd {
 .note {
   margin: 16px 0 0;
 }
-@media (max-width: 700px) {
+@media (max-width: 860px) {
   .spread {
     display: flex;
     flex-direction: column;

@@ -131,7 +131,16 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
         assertThat(report.statusCode()).isEqualTo(200);
         assertThat(data(report).path("insightComplete").asBoolean()).isTrue();
         assertThat(data(report).path("items").get(0).path("insightStatus").asText()).isEqualTo("ANALYZED");
+        assertThat(data(report).path("items").get(0).has("risingStar")).isTrue();
         assertThat(report.body()).doesNotContain(TrendAiFixture.KEY, "readmeText", "credentialVersion", "passwordHash");
+        // 未迁移 005 时历史轨迹接口优雅降级为 INDEX_UNAVAILABLE 且严守 no-store，不报 500。
+        var unmigratedHistory = call("GET", "/api/trend/repo/history?fullName=sample/engine", null, null);
+        assertThat(unmigratedHistory.statusCode()).isEqualTo(200);
+        assertThat(unmigratedHistory.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(data(unmigratedHistory).path("status").asText()).isEqualTo("INDEX_UNAVAILABLE");
+        var badHistory = call("GET", "/api/trend/repo/history?fullName=bad", null, null);
+        assertThat(badHistory.statusCode()).isEqualTo(400);
+        assertThat(badHistory.headers().firstValue("Cache-Control")).contains("no-store");
         var window = call("GET", "/api/trend/window", null, null);
         assertThat(window.statusCode()).isEqualTo(200);
         assertThat(window.headers().firstValue("Cache-Control")).contains("max-age=60, public");
@@ -271,6 +280,45 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
         assertThat(data(ready).path("themes").get(0).path("evidenceRepos").get(0).path("inAnchorDay").asBoolean()).isTrue();
         var feeView = data(call("GET", "/api/manage/trend/fees", ownerToken, null));
         assertThat(feeView.path("accountedMicros").asLong()).isEqualTo(1200L * 2 + 400L * 8);
+    }
+
+    @Test void repoHistoryServesReadyTrajectoryAndRisingStarOverHttpAfter005Migration() throws Exception {
+        boolean migrated = false;
+        try {
+            try (var connection = java.util.Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
+                TrendSchemaFixture.applyRepoIndexUpgrade(connection);
+                migrated = true;
+            }
+            Instant day1 = Instant.parse("2026-12-01T02:00:00Z");
+            Instant day2 = Instant.parse("2026-12-02T02:00:00Z");
+            archive.publish(UUID.randomUUID().toString(), new TrendCollection(day1, List.of(
+                    briefingProject(1, "9000", "acme/anchor-lib", "AI_INFRA", 100L, "稳健基座", day1),
+                    briefingProject(2, "9001", "acme/rising-cli", "DEVTOOLS", 220L, "早期起势", day1))));
+            archive.publish(UUID.randomUUID().toString(), new TrendCollection(day2, List.of(
+                    briefingProject(1, "9001", "acme/rising-cli", "DEVTOOLS", 380L, "持续飙升", day2))));
+
+            var daily = call("GET", "/api/trend/report?periodKey=2026-12-02", null, null);
+            assertThat(daily.statusCode()).isEqualTo(200);
+            assertThat(data(daily).path("items").get(0).path("risingStar").asBoolean()).isTrue();
+
+            var history = call("GET", "/api/trend/repo/history?fullName=acme/rising-cli&repositoryId=9001", null, null);
+            assertThat(history.statusCode()).isEqualTo(200);
+            assertThat(history.headers().firstValue("Cache-Control")).contains("max-age=300, public");
+            var body = data(history);
+            assertThat(body.path("status").asText()).isEqualTo("READY");
+            assertThat(body.path("effectiveDays").asInt()).isEqualTo(2);
+            assertThat(body.path("bestRank").asInt()).isEqualTo(1);
+            assertThat(body.path("peakStarsAdded").asLong()).isEqualTo(380L);
+            assertThat(body.path("risingStar").asBoolean()).isTrue();
+            assertThat(body.path("appearances").size()).isEqualTo(2);
+            assertThat(body.path("appearances").get(0).path("periodDate").asText()).isEqualTo("2026-12-01");
+            assertThat(body.path("appearances").get(1).path("rankNum").asInt()).isEqualTo(1);
+        } finally {
+            if (migrated) {
+                jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_appearance");
+                jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_catalog");
+            }
+        }
     }
 
     private static TrendCollection.Project briefingProject(int rank, String id, String fullName, String category,
