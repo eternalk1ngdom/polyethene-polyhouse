@@ -276,3 +276,81 @@ test('TrendProjectDetail 渲染分段正文、新标题与可选的技术风向�
     assert.ok(collectText(copyNote).includes('本次生成的解读未通过校验'))
   })
 })
+
+test('reportInsightStatusTag 精准区分全员有解读仅沿用旧版与真正缺稿场景', async (t) => {
+  const { reportInsightStatusTag } = await import(presentationUrl)
+  const cases = [
+    {
+      name: '全员最新解读完成时不显示状态胶囊',
+      input: {
+        insightComplete: true,
+        items: [{ insight: { definition: 'a' }, insightStatus: 'ANALYZED' }],
+      },
+      expected: null,
+    },
+    {
+      name: '全员都有解读但含 1 项 STALE 时改示「部分沿用旧解读」而非「部分解读暂缺」',
+      input: {
+        insightComplete: false,
+        items: [
+          { insight: { definition: 'a' }, insightStatus: 'ANALYZED' },
+          { insight: { definition: 'b' }, insightStatus: 'STALE' },
+          { insight: null, insightStatus: 'NOT_REQUIRED' },
+        ],
+      },
+      expected: {
+        tone: 'stale',
+        label: '部分沿用旧解读',
+        title: '本期全部项目均有 AI 解读，其中 1 项沿用旧版解读（最新资料未重新生成）。',
+      },
+    },
+    {
+      name: '存在真实缺失解读时保留「部分解读暂缺」警告态',
+      input: {
+        insightComplete: false,
+        items: [
+          { insight: { definition: 'a' }, insightStatus: 'REUSED' },
+          { insight: null, insightStatus: 'UNAVAILABLE' },
+        ],
+      },
+      expected: {
+        tone: 'missing',
+        label: '部分解读暂缺',
+        title: '本期有 1 项暂缺 AI 解读，榜单资料仍可阅读。',
+      },
+    },
+    {
+      name: '同时存在缺稿与沿用旧版时提示缺稿并在悬停说明同时报出数量',
+      input: {
+        insightComplete: false,
+        items: [
+          { insight: null, insightStatus: 'UNAVAILABLE' },
+          { insight: { definition: 'old' }, insightStatus: 'STALE' },
+        ],
+      },
+      expected: {
+        tone: 'missing',
+        label: '部分解读暂缺',
+        title: '本期有 1 项暂缺 AI 解读、1 项沿用旧版解读，榜单资料仍可阅读。',
+      },
+    },
+    {
+      name: '兜底：insightComplete 为 false 但明细无缺稿也无 STALE 时回退兼容文案',
+      input: {
+        insightComplete: false,
+        items: [{ insight: { definition: 'a' }, insightStatus: 'ANALYZED' }],
+      },
+      expected: {
+        tone: 'missing',
+        label: '部分解读暂缺',
+        title: '部分解读暂缺或沿用旧版，榜单资料仍可阅读。',
+      },
+    },
+  ]
+
+  for (const row of cases) {
+    await t.test(row.name, () => {
+      assert.deepEqual(reportInsightStatusTag(row.input), row.expected)
+    })
+  }
+})

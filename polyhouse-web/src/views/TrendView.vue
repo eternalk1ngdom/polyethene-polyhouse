@@ -20,6 +20,7 @@ import {
   isNewFacePresence,
   isTrendCategoryFilter,
   projectCategory,
+  reportInsightStatusTag,
   shortTrendDate,
   siblingProjects,
   trendCategoryKeys,
@@ -125,6 +126,9 @@ const presenceSummary = computed(() => report.value?.presenceSummary ?? null)
 const newFaceCount = computed(() => presenceSummary.value?.newCount ?? 0)
 const isUnchangedBoard = computed(() => report.value?.boardStatus === 'UNCHANGED')
 const duplicateSourceDate = computed(() => report.value?.duplicateOfDate ?? null)
+const insightStatusTag = computed(() =>
+  report.value ? reportInsightStatusTag(report.value) : null,
+)
 const freshToggleTitle = computed(() => {
   if (onlyNew.value) return undefined
   if (isUnchangedBoard.value) {
@@ -535,11 +539,12 @@ watch(
                 >榜单未刷新</span
               >
               <span
-                v-if="!report.insightComplete"
+                v-if="insightStatusTag"
                 class="status-tag"
+                :class="{ 'status-tag--stale': insightStatusTag.tone === 'stale' }"
                 role="status"
-                title="部分解读暂缺或沿用旧版，榜单资料仍可阅读。"
-                >部分解读暂缺</span
+                :title="insightStatusTag.title"
+                >{{ insightStatusTag.label }}</span
               >
             </div>
             <p class="meta">
@@ -930,7 +935,8 @@ select:focus-visible {
   white-space: nowrap;
 }
 .status-tag--unchanged,
-.status-tag--unchanged-static {
+.status-tag--unchanged-static,
+.status-tag--stale {
   background: var(--st-card-soft);
   border-color: var(--st-line-strong);
   color: var(--st-muted);

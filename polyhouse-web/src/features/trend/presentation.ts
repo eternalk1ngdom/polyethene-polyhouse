@@ -38,6 +38,60 @@ export function insightReasonLabel(reason: string): string {
   return reason === 'NOT_ANALYZED' ? '本次仅采集资料' : insightLabel(reason)
 }
 
+/** 当期日报页头解读完整度提示标签。 */
+export interface TrendInsightStatusTag {
+  /** 视觉语气：缺稿用警告色，仅沿用旧版用柔和中性色。 */
+  tone: 'missing' | 'stale'
+  /** 胶囊短文案。 */
+  label: string
+  /** 悬停详细说明。 */
+  title: string
+}
+
+/**
+ * 按本期项目实际解读状态推导页头提示胶囊：
+ * 仅在真有项目缺解读时提示「部分解读暂缺」；若全员都有解读、仅部分沿用旧版（STALE），
+ * 则改示中性提示「部分沿用旧解读」，避免读者看到全员有解读却挂着「暂缺」产生误会。
+ */
+export function reportInsightStatusTag(report: {
+  insightComplete: boolean
+  items: readonly { insight: unknown; insightStatus: string }[]
+}): TrendInsightStatusTag | null {
+  if (report.insightComplete) return null
+  let missingCount = 0
+  let staleCount = 0
+  for (const item of report.items) {
+    if (item.insightStatus === 'NOT_REQUIRED') continue
+    if (item.insight === null || item.insight === undefined) {
+      missingCount += 1
+    } else if (item.insightStatus === 'STALE') {
+      staleCount += 1
+    }
+  }
+  if (missingCount > 0) {
+    return {
+      tone: 'missing',
+      label: '部分解读暂缺',
+      title:
+        staleCount > 0
+          ? `本期有 ${missingCount} 项暂缺 AI 解读、${staleCount} 项沿用旧版解读，榜单资料仍可阅读。`
+          : `本期有 ${missingCount} 项暂缺 AI 解读，榜单资料仍可阅读。`,
+    }
+  }
+  if (staleCount > 0) {
+    return {
+      tone: 'stale',
+      label: '部分沿用旧解读',
+      title: `本期全部项目均有 AI 解读，其中 ${staleCount} 项沿用旧版解读（最新资料未重新生成）。`,
+    }
+  }
+  return {
+    tone: 'missing',
+    label: '部分解读暂缺',
+    title: '部分解读暂缺或沿用旧版，榜单资料仍可阅读。',
+  }
+}
+
 /** 新增后台状态时仍给读者有意义的提示，不直接展示内部状态码。 */
 export function insightLabel(state: string): string {
   return Object.hasOwn(insightLabels, state) ? insightLabels[state]! : '本期解读暂不可用'
