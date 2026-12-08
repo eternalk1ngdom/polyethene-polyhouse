@@ -110,7 +110,7 @@ class TrendHotCacheTest {
         when(mapper.latestHeader()).thenReturn(header);
         when(mapper.publishedHeader(anchor)).thenReturn(header);
         when(mapper.publishedRange(anchor.minusDays(7), anchor.minusDays(1))).thenReturn(List.of());
-        when(mapper.publishedRange(anchor.minusDays(9), anchor)).thenReturn(List.of(record));
+        when(mapper.publishedRange(anchor.minusDays(19), anchor)).thenReturn(List.of(record));
         when(mapper.periodBounds()).thenReturn(new TrendPeriodBounds(anchor.minusDays(3), anchor));
         when(mapper.periodDigests(null, 15))
                 .thenReturn(List.of(new com.polyethene.polyhouse.model.entity.TrendPeriodDigest(anchor, null)));
@@ -129,7 +129,7 @@ class TrendHotCacheTest {
         assertThat(service.window(new TrendWindowQueryDTO("DAILY", null)).anchorDate()).isEqualTo(anchor);
         assertThat(service.window(new TrendWindowQueryDTO("DAILY", anchor.toString())).anchorDate()).isEqualTo(anchor);
         verify(mapper, times(1)).latestHeader();
-        verify(mapper, times(1)).publishedRange(anchor.minusDays(9), anchor);
+        verify(mapper, times(1)).publishedRange(anchor.minusDays(19), anchor);
 
         // 3. periods：分页与按月查询均命中 60s 热点缓存。
         assertThat(service.periods(new TrendPeriodsQueryDTO("DAILY", null, 14, null)).items()).containsExactly(anchor);
@@ -215,7 +215,7 @@ class TrendHotCacheTest {
         var header = new TrendReportRecord(snapshotReports.getFirst().reportId(), anchor, null, null);
         when(mapper.latestHeader()).thenReturn(header);
         when(mapper.publishedHeader(anchor)).thenReturn(header);
-        when(mapper.publishedRange(anchor.minusDays(9), anchor)).thenReturn(records);
+        when(mapper.publishedRange(anchor.minusDays(19), anchor)).thenReturn(records);
 
         var briefingService = new TrendBriefingService(reports, ledger, codec, gateway, owners,
                 new TrendProperties(true, null), TrendAiFixture.settings(), clock, noOpTxManager());

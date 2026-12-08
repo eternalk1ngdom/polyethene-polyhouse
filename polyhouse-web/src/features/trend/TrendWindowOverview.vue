@@ -23,6 +23,8 @@ import {
   trendNumber,
   trendPercent,
   trendTime,
+  trendWowCountBadge,
+  trendWowDeltaBadge,
 } from './presentation'
 
 interface Props {
@@ -67,12 +69,14 @@ const DEFAULT_RECURRING_LIMIT = 5
 const TOP_LANGUAGE_LIMIT = 6
 const expandedCategories = ref<Record<string, boolean>>({})
 const recurringExpanded = ref(false)
+const scopeOpen = ref(false)
 
 watch(
   () => props.stats?.anchorDate,
   () => {
     expandedCategories.value = {}
     recurringExpanded.value = false
+    scopeOpen.value = false
   },
 )
 
@@ -208,12 +212,45 @@ const languageSegments = computed<LanguageDisplaySegment[]>(() => {
   return segments.filter((seg) => seg.count > 0)
 })
 
-const categoryEntries = computed(() =>
-  (props.stats?.categories ?? []).map((cat) => ({
-    cat,
-    delta: isSmallSample.value ? null : trendDeltaBadge(cat.shareDelta),
-  })),
-)
+const prevRangeHint = computed(() => {
+  const prev = props.stats?.previousComparison
+  if (!prev) return ''
+  return `${shortTrendDate(prev.windowStart)} ～ ${shortTrendDate(prev.windowEnd)}，${prev.effectiveDays} 份有效更新`
+})
+
+const uniqueWowBadge = computed(() => {
+  if (!props.stats || isSmallSample.value || !props.stats.previousComparison) return null
+  const prev = props.stats.previousComparison
+  return trendWowCountBadge(
+    prev.uniqueRepoDelta,
+    prev.uniqueRepoDeltaRate,
+    prev.uniqueRepoCount,
+    prevRangeHint.value,
+  )
+})
+
+const categoryEntries = computed(() => {
+  const prev = props.stats?.previousComparison ?? null
+  const prevByCat = new Map(
+    (prev?.categoryComparisons ?? []).map((item) => [item.category, item]),
+  )
+  return (props.stats?.categories ?? []).map((cat) => {
+    if (isSmallSample.value) {
+      return { cat, delta: null }
+    }
+    const wow = prevByCat.get(cat.category)
+    if (prev && wow && wow.shareDelta !== null) {
+      return {
+        cat,
+        delta: trendWowDeltaBadge(wow.shareDelta, prevRangeHint.value),
+      }
+    }
+    return {
+      cat,
+      delta: trendDeltaBadge(cat.shareDelta),
+    }
+  })
+})
 
 function barWidth(share: number | null): string {
   if (share === null) return '0%'
@@ -322,13 +359,85 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
         <time class="window-range">{{ stats.windowStart }} ～ {{ stats.windowEnd }}</time>
       </header>
 
-      <!-- 窗口样本脉搏条：直观呈现实际弹性窗口内每一自然日的更新、同榜与缺采状态，有归档的日槽可直接点击跳转该期日刊。 -->
-      <section v-if="stats.dailyPulse.length" class="pulse-card" aria-label="窗口样本脉搏">
-        <div class="pulse-head">
-          <span class="pulse-title">窗口样本脉搏</span>
-          <span class="pulse-summary">{{ pulseSummaryText }}</span>
+      <TrendWindowBriefing
+        :briefing="briefing ?? null"
+        :resolve-detail-href="resolveDetailHref"
+        @open-project="(event, name, targetDate) => emit('openProject', event, name, targetDate)"
+      />
+
+      <div class="kpi-strip" aria-label="窗口核心覆盖指标">
+        <div class="kpi-item tone-ocean">
+          <span class="kpi-label">去重独立仓库</span>
+          <div class="kpi-value-row">
+            <strong class="kpi-value">{{ stats.windowSummary.uniqueRepoCount }}</strong>
+            <span
+              v-if="uniqueWowBadge"
+              class="delta-badge kpi-wow"
+              :class="uniqueWowBadge.tone"
+              :title="uniqueWowBadge.detail"
+            >
+              <span v-if="uniqueWowBadge.arrow" aria-hidden="true">{{ uniqueWowBadge.arrow }}</span>
+              {{ uniqueWowBadge.label }}
+            </span>
+          </div>
+          <span class="kpi-sub">
+            <template v-if="stats.turnoverRate !== null">
+              有效日均换新 {{ trendPercent(stats.turnoverRate) }} · 累计
+              {{ stats.windowSummary.totalAppearances }} 人次
+            </template>
+            <template v-else>累计 {{ stats.windowSummary.totalAppearances }} 上榜人次</template>
+          </span>
         </div>
-        <div class="pulse-grid">
+        <div class="kpi-item tone-teal">
+          <span class="kpi-label">已分类仓库</span>
+          <strong class="kpi-value">{{ stats.windowSummary.classifiedRepoCount }}</strong>
+          <span class="kpi-sub"
+            >占比分母 · 清单 {{ stats.windowSummary.docListRepoCount }} / 待解读
+            {{ stats.windowSummary.missingInsightRepoCount }}</span
+          >
+        </div>
+        <div class="kpi-item tone-gold">
+          <span class="kpi-label">多日上榜仓库</span>
+          <strong class="kpi-value">{{ stats.recurringRepos.length }}</strong>
+          <span class="kpi-sub">窗口内至少上榜 2 份有效日</span>
+        </div>
+        <div class="kpi-item tone-dusk">
+          <span class="kpi-label">有效涨星样本</span>
+          <strong class="kpi-value"
+            >{{ stats.windowSummary.starsKnownRepoCount }}/{{
+              stats.windowSummary.uniqueRepoCount
+            }}</strong
+          >
+          <span class="kpi-sub">缺失涨星严格不计零</span>
+        </div>
+      </div>
+
+      <!-- 样本不足 3 份有效更新时外露温和提醒；常规样本脉搏与统计口径融为一体紧承 KPI 下方。 -->
+      <p v-if="isSmallSample" class="small-sample-banner" role="status">
+        当前窗口仅含 {{ effectiveDays }} 份有效更新（不足 3
+        份），以下仅列举基础覆盖与代表项目，不做分类占比变化或风向排名。
+      </p>
+
+      <section class="sample-base-card" aria-label="窗口样本脉搏与统计口径">
+        <div class="sample-base-head">
+          <div class="pulse-title-group">
+            <span class="pulse-title">窗口样本脉搏</span>
+            <span v-if="pulseSummaryText" class="pulse-summary">{{ pulseSummaryText }}</span>
+          </div>
+          <button
+            type="button"
+            class="scope-toggle"
+            :aria-expanded="scopeOpen"
+            aria-controls="window-scope-notes"
+            @click="scopeOpen = !scopeOpen"
+          >
+            <span class="scope-toggle-label">统计口径与样本说明</span>
+            <span class="scope-hint">{{ scopeSummaryHint }}</span>
+            <span class="scope-caret" :class="{ open: scopeOpen }" aria-hidden="true">▸</span>
+          </button>
+        </div>
+
+        <div v-if="stats.dailyPulse.length" class="pulse-rail" role="group" aria-label="逐日样本状态">
           <template v-for="day in stats.dailyPulse" :key="day.date">
             <button
               v-if="day.status !== 'MISSING'"
@@ -366,64 +475,17 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
             </div>
           </template>
         </div>
-      </section>
 
-      <TrendWindowBriefing
-        :briefing="briefing ?? null"
-        :resolve-detail-href="resolveDetailHref"
-        @open-project="(event, name, targetDate) => emit('openProject', event, name, targetDate)"
-      />
-
-      <div class="kpi-strip" aria-label="窗口核心覆盖指标">
-        <div class="kpi-item tone-ocean">
-          <span class="kpi-label">去重独立仓库</span>
-          <strong class="kpi-value">{{ stats.windowSummary.uniqueRepoCount }}</strong>
-          <span class="kpi-sub">
-            <template v-if="stats.turnoverRate !== null">
-              有效日均换新 {{ trendPercent(stats.turnoverRate) }} · 累计
-              {{ stats.windowSummary.totalAppearances }} 人次
-            </template>
-            <template v-else>累计 {{ stats.windowSummary.totalAppearances }} 上榜人次</template>
-          </span>
-        </div>
-        <div class="kpi-item tone-teal">
-          <span class="kpi-label">已分类仓库</span>
-          <strong class="kpi-value">{{ stats.windowSummary.classifiedRepoCount }}</strong>
-          <span class="kpi-sub"
-            >占比分母 · 清单 {{ stats.windowSummary.docListRepoCount }} / 待解读
-            {{ stats.windowSummary.missingInsightRepoCount }}</span
-          >
-        </div>
-        <div class="kpi-item tone-gold">
-          <span class="kpi-label">多日上榜仓库</span>
-          <strong class="kpi-value">{{ stats.recurringRepos.length }}</strong>
-          <span class="kpi-sub">窗口内至少上榜 2 份有效日</span>
-        </div>
-        <div class="kpi-item tone-dusk">
-          <span class="kpi-label">有效涨星样本</span>
-          <strong class="kpi-value"
-            >{{ stats.windowSummary.starsKnownRepoCount }}/{{
-              stats.windowSummary.uniqueRepoCount
-            }}</strong
-          >
-          <span class="kpi-sub">缺失涨星严格不计零</span>
-        </div>
-      </div>
-
-      <!-- 样本不足 3 份有效更新时外露温和提醒；常规口径、同榜去重、缺采日与旧稿归类统一折叠收口。 -->
-      <p v-if="isSmallSample" class="small-sample-banner" role="status">
-        当前窗口仅含 {{ effectiveDays }} 份有效更新（不足 3
-        份），以下仅列举基础覆盖与代表项目，不做分类占比变化或风向排名。
-      </p>
-
-      <details class="scope-disclosure">
-        <summary class="scope-summary">
-          <span>统计口径与样本说明</span>
-          <span class="scope-hint">{{ scopeSummaryHint }}</span>
-        </summary>
-        <div class="scope-notes">
+        <div v-if="scopeOpen" id="window-scope-notes" class="scope-notes">
           <p>
             零模型费用 · 收齐 7 份独立有效更新（最长回溯 10 个自然日硬刹车） · 非 GitHub 官方周榜。
+          </p>
+          <p v-if="stats.previousComparison">
+            周环比对照：紧邻上期有效窗 {{ stats.previousComparison.windowStart }} ～
+            {{ stats.previousComparison.windowEnd }}（{{
+              stats.previousComparison.effectiveDays
+            }}
+            份有效更新，去重 {{ stats.previousComparison.uniqueRepoCount }} 个仓库，与本期严格零重叠）。
           </p>
           <p v-if="stats.duplicateDates.length">
             同榜去重日期：{{ duplicateDatesText }}（成员与名次顺序和前有效日完全一致，折合不虚增样本与连榜）。
@@ -452,7 +514,7 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
             个仓库在窗口内缺少稳定 GitHub 编号，暂按仓库全名去重。
           </p>
         </div>
-      </details>
+      </section>
 
       <section class="editorial-section" aria-labelledby="window-categories-heading">
         <div class="section-bar">
@@ -965,119 +1027,6 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
-/* 窗口样本脉搏条：紧凑展示 7～10 天更新/同榜/缺采态，有归档的日槽可直接点击跳转该期日刊。 */
-.pulse-card {
-  margin: 0 0 24px;
-  padding: 12px 16px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--st-line);
-  background: var(--st-card-soft);
-}
-.pulse-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
-  margin-bottom: 10px;
-}
-.pulse-title {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: var(--st-ink);
-}
-.pulse-summary {
-  font-size: 12px;
-  color: var(--st-muted);
-  font-variant-numeric: tabular-nums;
-}
-.pulse-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
-  gap: 8px;
-}
-.pulse-slot {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 48px;
-  padding: 6px 6px;
-  border-radius: 10px;
-  border: 1px solid var(--st-line);
-  background: var(--st-card);
-  color: var(--st-ink);
-  font-family: inherit;
-  font-variant-numeric: tabular-nums;
-  transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease;
-}
-button.pulse-slot {
-  cursor: pointer;
-}
-button.pulse-slot:hover {
-  background: var(--st-card-hover);
-  border-color: var(--st-line-strong);
-}
-button.pulse-slot:active {
-  border-color: var(--st-accent);
-  background: var(--st-card-hover);
-}
-button.pulse-slot:focus-visible {
-  outline: none;
-  border-color: var(--st-accent);
-  box-shadow: inset 0 0 0 1px var(--st-accent);
-}
-.pulse-slot.is-unchanged {
-  background: var(--st-card-soft);
-  color: var(--st-muted);
-}
-.pulse-slot.is-missing {
-  border-style: dashed;
-  background: transparent;
-  color: var(--st-muted);
-  opacity: 0.72;
-}
-.pulse-date {
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 1.2;
-}
-.pulse-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.2;
-  color: var(--st-muted);
-}
-.pulse-slot.is-updated .pulse-badge {
-  color: var(--st-link);
-}
-.pulse-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: none;
-}
-.pulse-dot.solid {
-  background: var(--st-accent);
-}
-.pulse-dot.hollow {
-  width: 6.5px;
-  height: 6.5px;
-  border: 1.5px solid var(--st-muted);
-  background: transparent;
-}
-.pulse-dot.missing {
-  width: 4px;
-  height: 4px;
-  background: var(--st-muted);
-  opacity: 0.65;
-}
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1092,6 +1041,18 @@ button.pulse-slot:focus-visible {
   border-radius: 14px;
   border: 1px solid var(--st-line);
   background: var(--st-card-soft);
+}
+.kpi-value-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+}
+.kpi-wow {
+  font-size: 11px;
+  padding: 1px 7px;
+  line-height: 1.45;
+  white-space: nowrap;
 }
 .kpi-item.tone-ocean {
   background: var(--st-card-soft);
@@ -1147,50 +1108,184 @@ button.pulse-slot:focus-visible {
   font-weight: 600;
   line-height: 1.55;
 }
-.scope-disclosure {
+/* 方案 A：紧承 KPI 下方的一体化轻薄「样本脉搏与口径」底座卡，少一层割裂边框且直达跳日刊。 */
+.sample-base-card {
   margin-top: 14px;
-  padding: 2px 14px;
-  border-radius: 12px;
+  padding: 10px 14px 12px;
+  border-radius: 13px;
   background: var(--st-card-soft);
   border: 1px solid var(--st-line);
 }
-.scope-summary {
+.sample-base-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px 14px;
-  min-height: 44px;
-  padding: 8px 0;
-  cursor: pointer;
+}
+.pulse-title-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+.pulse-title {
   font-size: 12.5px;
   font-weight: 650;
   color: var(--st-ink);
-  list-style: none;
 }
-.scope-summary::-webkit-details-marker {
-  display: none;
-}
-.scope-summary > span:first-child::before {
-  content: '▸';
-  display: inline-block;
-  margin-right: 7px;
+.pulse-summary {
+  font-size: 12px;
   color: var(--st-muted);
-  transition: transform 0.16s ease;
+  font-variant-numeric: tabular-nums;
 }
-.scope-disclosure[open] .scope-summary > span:first-child::before {
-  transform: rotate(90deg);
+.scope-toggle {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--st-ink);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
 }
-.scope-summary:hover {
-  color: var(--st-ink-deep);
+.scope-toggle:hover {
+  background: var(--st-card-hover);
+}
+.scope-toggle:active {
+  border-color: var(--st-accent);
+  background: var(--st-card-hover);
+}
+.scope-toggle:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.scope-toggle-label {
+  font-weight: 650;
+  color: var(--st-ink);
+  white-space: nowrap;
+  flex: none;
 }
 .scope-hint {
   font-weight: 500;
   color: var(--st-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scope-caret {
+  display: inline-block;
+  color: var(--st-muted);
+  flex: none;
+  transition: transform 0.16s ease;
+}
+.scope-caret.open {
+  transform: rotate(90deg);
+}
+.pulse-rail {
+  margin-top: 9px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: 6px;
+}
+.pulse-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 38px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--st-card);
+  color: var(--st-ink);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+button.pulse-slot {
+  cursor: pointer;
+}
+button.pulse-slot:hover {
+  background: var(--st-card-hover);
+  border-color: var(--st-line-strong);
+}
+button.pulse-slot:active {
+  border-color: var(--st-accent);
+  background: var(--st-card-hover);
+}
+button.pulse-slot:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.pulse-slot.is-unchanged {
+  background: transparent;
+  border-color: var(--st-line);
+  color: var(--st-muted);
+}
+.pulse-slot.is-missing {
+  border: 1px dashed var(--st-line);
+  background: transparent;
+  color: var(--st-muted);
+  opacity: 0.72;
+}
+.pulse-date {
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.pulse-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--st-muted);
+}
+.pulse-slot.is-updated .pulse-badge {
+  color: var(--st-link);
+}
+.pulse-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  flex: none;
+}
+.pulse-dot.solid {
+  background: var(--st-accent);
+}
+.pulse-dot.hollow {
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--st-muted);
+  background: transparent;
+}
+.pulse-dot.missing {
+  width: 4px;
+  height: 4px;
+  background: var(--st-muted);
+  opacity: 0.65;
 }
 .scope-notes {
-  padding: 6px 0 12px;
+  margin-top: 10px;
+  padding: 10px 0 2px;
   border-top: 1px solid var(--st-line);
   display: flex;
   flex-direction: column;
@@ -1832,13 +1927,18 @@ button.pulse-slot:focus-visible {
   .language-overview {
     padding: 12px 14px;
   }
-  .pulse-card {
-    padding: 10px 12px 12px;
-    margin-bottom: 18px;
+  .sample-base-card {
+    padding: 10px 12px;
   }
-  .pulse-grid {
-    grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
-    gap: 6px;
+  .scope-toggle {
+    padding: 4px 6px;
+  }
+  .scope-hint {
+    display: none;
+  }
+  .pulse-rail {
+    grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
+    gap: 5px;
   }
   .category-item {
     padding: 16px;

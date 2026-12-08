@@ -30,6 +30,7 @@ import java.util.List;
  * @param breakoutRepos 窗口内单日爆发黑马列表（最多 5 条，与多日上榜前排零重复互补）
  * @param languages 窗口内全部去重仓库的主语言分布（100% 覆盖未解读与资料清单项目）
  * @param turnoverRate 窗口内相邻有效更新日之间的平均榜单换血率（0～1，四位小数；不足 2 份有效更新时为 null）
+ * @param previousComparison 紧邻且严格零重叠的上期有效窗周环比对比；上期不足 3 份有效更新时为 null
  */
 public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalDate windowStart, LocalDate windowEnd,
                                  int windowDays, int coveredDays, List<LocalDate> coveredDates,
@@ -41,7 +42,8 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
                                  List<DailyPulse> dailyPulse,
                                  List<BreakoutRepo> breakoutRepos,
                                  List<LanguageStat> languages,
-                                 @JsonInclude(JsonInclude.Include.NON_NULL) Double turnoverRate) {
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) Double turnoverRate,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) PreviousComparison previousComparison) {
     /** 冻结所有集合字段，防止返回后被外部修改导致统计视图不一致。 */
     public TrendWindowStatsVO {
         coveredDates = List.copyOf(coveredDates);
@@ -53,6 +55,24 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
         dailyPulse = dailyPulse == null ? List.of() : List.copyOf(dailyPulse);
         breakoutRepos = breakoutRepos == null ? List.of() : List.copyOf(breakoutRepos);
         languages = languages == null ? List.of() : List.copyOf(languages);
+    }
+
+    /** 保留既有 21 参构造兼容 M3 测试与历史序列化夹具。 */
+    public TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalDate windowStart, LocalDate windowEnd,
+                              int windowDays, int coveredDays, List<LocalDate> coveredDates,
+                              List<LocalDate> missingDates, String sampleStatus,
+                              AnchorSummary anchorSummary, WindowSummary windowSummary,
+                              List<CategoryStat> categories, List<RecurringRepo> recurringRepos,
+                              int effectiveDays, int naturalSpanDays,
+                              List<LocalDate> effectiveDates, List<LocalDate> duplicateDates,
+                              List<DailyPulse> dailyPulse,
+                              List<BreakoutRepo> breakoutRepos,
+                              List<LanguageStat> languages,
+                              Double turnoverRate) {
+        this(periodType, anchorDate, windowStart, windowEnd, windowDays, coveredDays, coveredDates,
+                missingDates, sampleStatus, anchorSummary, windowSummary, categories, recurringRepos,
+                effectiveDays, naturalSpanDays, effectiveDates, duplicateDates, dailyPulse,
+                breakoutRepos, languages, turnoverRate, null);
     }
 
     /** 保留既有 18 参构造兼容 M1/M2 测试与历史序列化夹具。 */
@@ -67,7 +87,7 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
         this(periodType, anchorDate, windowStart, windowEnd, windowDays, coveredDays, coveredDates,
                 missingDates, sampleStatus, anchorSummary, windowSummary, categories, recurringRepos,
                 effectiveDays, naturalSpanDays, effectiveDates, duplicateDates, dailyPulse,
-                List.of(), List.of(), null);
+                List.of(), List.of(), null, null);
     }
 
     /** 保留既有 13 参构造兼容历史测试与序列化夹具。 */
@@ -80,7 +100,7 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
                 missingDates, sampleStatus, anchorSummary, windowSummary, categories, recurringRepos,
                 coveredDays,
                 windowStart != null && windowEnd != null ? (int) (windowEnd.toEpochDay() - windowStart.toEpochDay() + 1) : windowDays,
-                coveredDates, List.of(), List.of(), List.of(), List.of(), null);
+                coveredDates, List.of(), List.of(), List.of(), List.of(), null, null);
     }
 
     /**
@@ -275,4 +295,47 @@ public record TrendWindowStatsVO(String periodType, LocalDate anchorDate, LocalD
             int windowUniqueCount,
             int windowAppearances,
             Double windowShare) { }
+
+    /**
+     * 单个技术分类相对紧邻无重叠上期有效窗的占比周环比变化。
+     * @param category 固定 8 大类代号
+     * @param previousUniqueCount 上期有效窗内该类去重仓库数
+     * @param previousShare 上期该类占上期已分类数的比例（0～1，四位小数；上期已分类分母为 0 时为 null）
+     * @param shareDelta 本期占比减去上期占比（四位小数，如 +0.0800 表示 +8 个百分点；任一侧分母为 0 时为 null）
+     */
+    public record CategoryComparison(
+            String category,
+            int previousUniqueCount,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Double previousShare,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Double shareDelta) { }
+
+    /**
+     * 紧邻且与本期严格零重叠的上期有效窗周环比对比视图；仅当上期有效更新 >= 3 份时输出。
+     * @param windowStart 上期有效窗起始自然日（含）
+     * @param windowEnd 上期有效窗结束自然日（含，严格早于本期 windowStart）
+     * @param effectiveDays 上期有效窗实际纳入的独立有效更新份数（3～7）
+     * @param uniqueRepoCount 上期去重独立仓库总数
+     * @param uniqueRepoDelta 本期较上期去重独立仓库数增减（可为负）
+     * @param uniqueRepoDeltaRate 本期较上期去重独立仓库数相对变化率（四位小数；上期为 0 时为 null）
+     * @param classifiedRepoCount 上期已分类仓库总数
+     * @param turnoverRate 上期有效日均换血率，不可计算时为 null
+     * @param turnoverRateDelta 本期较上期换血率百分点差值（四位小数；任一侧缺失时为 null）
+     * @param categoryComparisons 本期各上榜分类相对上期的占比周环比列表
+     */
+    public record PreviousComparison(
+            LocalDate windowStart,
+            LocalDate windowEnd,
+            int effectiveDays,
+            int uniqueRepoCount,
+            int uniqueRepoDelta,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Double uniqueRepoDeltaRate,
+            int classifiedRepoCount,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Double turnoverRate,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Double turnoverRateDelta,
+            List<CategoryComparison> categoryComparisons) {
+        /** 冻结分类周环比列表。 */
+        public PreviousComparison {
+            categoryComparisons = categoryComparisons == null ? List.of() : List.copyOf(categoryComparisons);
+        }
+    }
 }

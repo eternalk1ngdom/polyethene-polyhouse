@@ -221,6 +221,33 @@ class TrendBriefingInputBuilderTest {
         assertThat(droppedOldOnD4.contentFingerprint()).isNotEqualTo(withOldOnD3.contentFingerprint());
     }
 
+    @Test void injectsWhitelistedBreakoutReposAndPreviousComparisonIntoBriefingInput2WithinBudget() {
+        LocalDate anchor = LocalDate.of(2026, 12, 14);
+        List<TrendReportVO> twoWeeks = new ArrayList<>();
+        // 本期 7 天（12-08..12-14）：每日 1 个单日爆发仓（均带 radar-3）
+        for (int i = 0; i < 7; i++) {
+            LocalDate day = anchor.minusDays(i);
+            twoWeeks.add(report(day, List.of(
+                    radarRepo(1, String.valueOf(300 + i), "acme/burst-" + i, "AI_AGENT", 500L + i * 50, "单日爆发信号-" + i)
+            )));
+        }
+        // 上期 3 天（12-07..12-05）：形成严格无重叠上期对比窗
+        for (int i = 7; i < 10; i++) {
+            LocalDate day = anchor.minusDays(i);
+            twoWeeks.add(report(day, List.of(
+                    radarRepo(1, String.valueOf(300 + i), "acme/prev-" + i, "DEVTOOLS", 200L + i * 10, "上期信号-" + i)
+            )));
+        }
+        var built = TrendBriefingInputBuilder.build(anchor, twoWeeks);
+        assertThat(TrendBriefingInputBuilder.FINGERPRINT_VERSION).isEqualTo("briefing-input-2");
+        assertThat(built.eligible()).isTrue();
+        assertThat(built.materialJson()).contains("\"breakoutRepos\"");
+        assertThat(built.materialJson()).contains("\"previousComparison\"");
+        assertThat(built.materialJson()).contains("\"acme/burst-6\"");
+        assertThat(built.materialJson().getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
+                .isLessThanOrEqualTo(TrendBriefingInputBuilder.MAX_ESCAPED_MATERIAL_BYTES);
+    }
+
     private static TrendReportVO report(LocalDate day, List<TrendProjectVO> items) {
         return new TrendReportVO(UUID.randomUUID().toString(), "DAILY", day, NOW, NOW,
                 GithubTrendingParser.SOURCE, false, items);

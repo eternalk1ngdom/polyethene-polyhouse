@@ -463,6 +463,56 @@ class TrendWindowAggregatorTest {
         assertThat(singleStats.turnoverRate()).isNull();
     }
 
+    @Test void computesNonOverlappingPreviousWindowComparisonAndHidesWhenPriorInsufficient() {
+        LocalDate anchor = LocalDate.of(2026, 12, 14);
+        Instant now = Instant.parse("2026-12-14T02:00:00Z");
+
+        // 本期 7 天（12-08..12-14）：每日 1 个 AI_AGENT 独立仓库 -> 共 7 个 AI_AGENT（100%）。
+        List<TrendReportVO> currentWeek = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            LocalDate day = anchor.minusDays(i);
+            currentWeek.add(report(day, day + "T02:00:00Z", List.of(
+                    projectWithLang(1, String.valueOf(100 + i), "acme/cur-" + i, "Python", 300L + i * 10,
+                            "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "s"))
+            )));
+        }
+
+        // 上期仅 2 份有效更新（12-07、12-06）：不足 3 份，previousComparison 必须为 null（静默隐藏不造假趋势）。
+        List<TrendReportVO> twoPrior = new ArrayList<>(currentWeek);
+        twoPrior.add(report(LocalDate.of(2026, 12, 7), "2026-12-07T02:00:00Z", List.of(
+                projectWithLang(1, "201", "acme/prev-1", "Go", 200L, "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "s"))
+        )));
+        twoPrior.add(report(LocalDate.of(2026, 12, 6), "2026-12-06T02:00:00Z", List.of(
+                projectWithLang(1, "202", "acme/prev-2", "Go", 210L, "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "s"))
+        )));
+        var insufficientPrev = TrendWindowAggregator.aggregate(anchor, twoPrior);
+        assertThat(insufficientPrev.previousComparison()).isNull();
+
+        // 补足第 3 份上期有效更新（12-05，加上 12-04 的冻榜同 12-05 不虚增）：上期窗 12-05..12-07 与本期 12-08..12-14 严格零重叠！
+        // 上期共 4 个独立仓：1 个 AI_AGENT（25%）+ 3 个 DEVTOOLS（75%）。
+        List<TrendReportVO> threePrior = new ArrayList<>(twoPrior);
+        threePrior.add(report(LocalDate.of(2026, 12, 5), "2026-12-05T02:00:00Z", List.of(
+                projectWithLang(1, "203", "acme/prev-3", "Rust", 220L, "CODE_PROJECT", "ANALYZED", insight("AI_AGENT", now, "radar-3", "s")),
+                projectWithLang(2, "204", "acme/prev-4", "Go", 180L, "CODE_PROJECT", "ANALYZED", insight("DEVTOOLS", now, "radar-3", "s"))
+        )));
+        var withPrev = TrendWindowAggregator.aggregate(anchor, threePrior);
+        var prev = withPrev.previousComparison();
+        assertThat(prev).isNotNull();
+        assertThat(prev.windowStart()).isEqualTo(LocalDate.of(2026, 12, 5));
+        assertThat(prev.windowEnd()).isEqualTo(LocalDate.of(2026, 12, 7));
+        assertThat(prev.windowEnd()).isBefore(withPrev.windowStart());
+        assertThat(prev.effectiveDays()).isEqualTo(3);
+        assertThat(prev.uniqueRepoCount()).isEqualTo(4);
+        assertThat(prev.uniqueRepoDelta()).isEqualTo(3);
+        assertThat(prev.uniqueRepoDeltaRate()).isEqualTo(0.75);
+        // 本期 AI_AGENT 占比 100%，上期 AI_AGENT 占比 25% -> 周环比 +0.7500（+75 个百分点）。
+        var aiComp = prev.categoryComparisons().stream()
+                .filter(c -> "AI_AGENT".equals(c.category())).findFirst().orElseThrow();
+        assertThat(aiComp.previousUniqueCount()).isEqualTo(1);
+        assertThat(aiComp.previousShare()).isEqualTo(0.25);
+        assertThat(aiComp.shareDelta()).isEqualTo(0.75);
+    }
+
     private static TrendProjectVO projectWithLang(int rank, String repoId, String fullName, String language,
                                                   Long starsAdded, String repoType, String insightStatus,
                                                   TrendInsightVO insight) {

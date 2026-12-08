@@ -27,8 +27,8 @@ public final class TrendBriefingInputBuilder {
     public static final int MAX_CANDIDATE_REPOS = 45;
     /** 用户材料在 JSON 字符串转义后的最大 UTF-8 字节预算，为系统提示词留足空间以确保总请求体严格 <= 24 KiB。 */
     public static final int MAX_ESCAPED_MATERIAL_BYTES = 16_000;
-    /** 指纹口径版本；输入结构变化时更新，确保旧简报自动识别为已过期。 */
-    public static final String FINGERPRINT_VERSION = "briefing-input-1";
+    /** 指纹口径版本；M4 纳入爆发黑马与无重叠周环比线索后升级为 briefing-input-2，自动识别旧简报为待刷新同时保持旧 briefing-1 可读。 */
+    public static final String FINGERPRINT_VERSION = "briefing-input-2";
 
     private static final int MAX_DEFINITION_SNIPPET = 100;
     private static final int MAX_TREND_SIGNAL_SNIPPET = 220;
@@ -44,7 +44,7 @@ public final class TrendBriefingInputBuilder {
      */
     public static BriefingInput build(LocalDate anchorDate, List<TrendReportVO> reports) {
         var selection = TrendWindowAggregator.selectWindow(anchorDate, reports);
-        var stats = TrendWindowAggregator.aggregate(selection);
+        var stats = TrendWindowAggregator.aggregate(selection, reports);
         var effectiveReports = selection.effectiveReports();
         LocalDate latestEffectiveDate = effectiveReports.getFirst().periodKey();
         Map<String, Set<String>> idsByName = selection.idsByName();
@@ -81,14 +81,15 @@ public final class TrendBriefingInputBuilder {
             }
         }
 
-        // 先构造窗口固定摘要，再按优先级逐条装入候选仓库，同时满足「最多 45 条」与「转义后用户材料 <= 16 KiB」双硬界。
-        // 发给模型的 recurringRepos 必须与已入选候选白名单保持严格子集一致，避免模型引用资料中的多日仓后被防幻觉校验误拒。
+        // 先构造窗口固定摘要（含无重叠周环比），再按优先级逐条装入候选仓库，同时满足「最多 45 条」与「转义后用户材料 <= 16 KiB」双硬界。
+        // 发给模型的 recurringRepos 与 breakoutRepos 必须与已入选候选白名单保持严格子集一致，避免模型引用未入白名单仓库被防幻觉校验误拒。
         Map<String, Object> baseMaterial = buildBaseMaterial(stats);
         List<CandidateRepo> selected = new ArrayList<>();
         Set<String> selectedLowerNames = new HashSet<>();
         List<Map<String, Object>> candidatePayload = new ArrayList<>();
         List<Map<String, Object>> finalRecurringPayload = List.of();
-        String materialJson = writeCanonicalMaterial(baseMaterial, finalRecurringPayload, candidatePayload);
+        List<Map<String, Object>> finalBreakoutPayload = List.of();
+        String materialJson = writeCanonicalMaterial(baseMaterial, finalRecurringPayload, finalBreakoutPayload, candidatePayload);
 
         for (var candidate : uniqueByName) {
             if (selected.size() >= MAX_CANDIDATE_REPOS) break;
@@ -97,7 +98,8 @@ public final class TrendBriefingInputBuilder {
             candidatePayload.add(entry);
             selectedLowerNames.add(lower);
             List<Map<String, Object>> recurringAttempt = filterRecurringSummary(stats, selectedLowerNames);
-            String attempt = writeCanonicalMaterial(baseMaterial, recurringAttempt, candidatePayload);
+            List<Map<String, Object>> breakoutAttempt = filterBreakoutSummary(stats, selectedLowerNames);
+            String attempt = writeCanonicalMaterial(baseMaterial, recurringAttempt, breakoutAttempt, candidatePayload);
             if (escapedJsonStringBytes(attempt) > MAX_ESCAPED_MATERIAL_BYTES) {
                 candidatePayload.removeLast();
                 selectedLowerNames.remove(lower);
@@ -105,6 +107,7 @@ public final class TrendBriefingInputBuilder {
             }
             selected.add(candidate);
             finalRecurringPayload = recurringAttempt;
+            finalBreakoutPayload = breakoutAttempt;
             materialJson = attempt;
         }
 
@@ -128,9 +131,9 @@ public final class TrendBriefingInputBuilder {
         }
 
         // 内容指纹剥离纯日历锚点包装（anchorDate / windowEnd / naturalSpanDays / duplicateDates），
-        // 仅由实际纳入的有效更新日集合与去重聚合内容决定，从而支持冻榜且样本未变时跨日零费用无缝沿用。
+        // 仅由实际纳入的有效更新日集合、周环比与去重聚合内容决定，从而支持冻榜且样本未变时跨日零费用无缝沿用。
         String canonicalContentJson = writeCanonicalMaterial(
-                buildFingerprintBaseMaterial(stats), finalRecurringPayload, candidatePayload);
+                buildFingerprintBaseMaterial(stats), finalRecurringPayload, finalBreakoutPayload, candidatePayload);
         String contentFingerprint = sha256Hex(FINGERPRINT_VERSION + "\n" + canonicalContentJson);
         return new BriefingInput(stats, selected, allowedByLower, candidateByLower, materialJson,
                 contentFingerprint, ineligibleReason == null, ineligibleReason, selection.anchorDuplicateOfDate());
@@ -167,6 +170,9 @@ public final class TrendBriefingInputBuilder {
         root.put("uniqueRepoCount", stats.windowSummary().uniqueRepoCount());
         root.put("classifiedRepoCount", stats.windowSummary().classifiedRepoCount());
         root.put("radar3ReadyCount", stats.windowSummary().radar3ReadyCount());
+        if (stats.turnoverRate() != null) {
+            root.put("turnoverRate", stats.turnoverRate());
+        }
 
         List<Map<String, Object>> categorySummary = new ArrayList<>();
         for (var cat : stats.categories()) {
@@ -180,6 +186,28 @@ public final class TrendBriefingInputBuilder {
             categorySummary.add(item);
         }
         root.put("categorySummary", categorySummary);
+
+        if (stats.previousComparison() != null) {
+            var prev = stats.previousComparison();
+            Map<String, Object> comp = new LinkedHashMap<>();
+            comp.put("windowStart", prev.windowStart().toString());
+            comp.put("windowEnd", prev.windowEnd().toString());
+            comp.put("effectiveDays", prev.effectiveDays());
+            comp.put("uniqueRepoCount", prev.uniqueRepoCount());
+            comp.put("uniqueRepoDelta", prev.uniqueRepoDelta());
+            comp.put("uniqueRepoDeltaRate", prev.uniqueRepoDeltaRate());
+            comp.put("turnoverRateDelta", prev.turnoverRateDelta());
+            List<Map<String, Object>> catComps = new ArrayList<>(prev.categoryComparisons().size());
+            for (var c : prev.categoryComparisons()) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("category", c.category());
+                row.put("previousUniqueCount", c.previousUniqueCount());
+                row.put("shareDelta", c.shareDelta());
+                catComps.add(row);
+            }
+            comp.put("categoryComparisons", catComps);
+            root.put("previousComparison", comp);
+        }
     }
 
     /** 仅向模型提供已入选候选池（白名单）的多日上榜仓库，防止模型引用未入白名单仓库触发 UNLISTED_EVIDENCE_REPO。 */
@@ -201,6 +229,25 @@ public final class TrendBriefingInputBuilder {
         return recurringSummary;
     }
 
+    /** 仅向模型提供已入选候选池（白名单）的爆发黑马 Top 5，保持严格实名引用边界与单次调用零增费。 */
+    private static List<Map<String, Object>> filterBreakoutSummary(
+            TrendWindowStatsVO stats, Set<String> selectedLowerNames) {
+        List<Map<String, Object>> breakoutSummary = new ArrayList<>();
+        for (var brk : stats.breakoutRepos()) {
+            if (!selectedLowerNames.contains(TrendWindowIdentity.lowerName(brk.fullName()))) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("fullName", brk.fullName());
+            item.put("category", brk.category());
+            item.put("bestRank", brk.bestRank());
+            item.put("peakStarsAdded", brk.peakStarsAdded());
+            item.put("appearanceDays", brk.appearanceDays());
+            breakoutSummary.add(item);
+        }
+        return breakoutSummary;
+    }
+
     private static Map<String, Object> candidateToMap(CandidateRepo candidate) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("fullName", candidate.fullName());
@@ -215,9 +262,13 @@ public final class TrendBriefingInputBuilder {
     private static String writeCanonicalMaterial(
             Map<String, Object> baseMaterial,
             List<Map<String, Object>> recurringSummary,
+            List<Map<String, Object>> breakoutSummary,
             List<Map<String, Object>> candidates) {
         Map<String, Object> full = new LinkedHashMap<>(baseMaterial);
         full.put("recurringRepos", recurringSummary);
+        if (!breakoutSummary.isEmpty()) {
+            full.put("breakoutRepos", breakoutSummary);
+        }
         full.put("candidates", candidates);
         try {
             return CANONICAL_JSON.writeValueAsString(full);

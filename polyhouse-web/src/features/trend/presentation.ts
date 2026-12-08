@@ -325,6 +325,71 @@ export function trendDeltaBadge(value: number | null): TrendDeltaBadge | null {
   }
 }
 
+/** 将分类周环比占比差值转换为通俗短标签，悬停保留上期有效窗区间与严谨百分点口径。 */
+export function trendWowDeltaBadge(
+  value: number | null,
+  prevRangeHint?: string,
+): TrendDeltaBadge | null {
+  if (value === null) return null
+  const points = Math.round(value * 100)
+  const scopePrefix = prevRangeHint ? `较上期有效窗（${prevRangeHint}）` : '较上期有效窗'
+  if (points > 0) {
+    return {
+      tone: 'up',
+      arrow: '↑',
+      label: `较上期 +${points}%`,
+      detail: `${scopePrefix}占比变化 +${points} 个百分点`,
+    }
+  }
+  if (points < 0) {
+    return {
+      tone: 'down',
+      arrow: '↓',
+      label: `较上期 ${points}%`,
+      detail: `${scopePrefix}占比变化 ${points} 个百分点`,
+    }
+  }
+  return {
+    tone: 'flat',
+    arrow: '',
+    label: '较上期持平',
+    detail: `${scopePrefix}占比持平（0 个百分点）`,
+  }
+}
+
+/** 将去重仓库总数周环比增减转换为温和 KPI 徽标，悬停展示上期基准数量与对比区间。 */
+export function trendWowCountBadge(
+  delta: number,
+  deltaRate: number | null,
+  previousCount: number,
+  prevRangeHint?: string,
+): TrendDeltaBadge {
+  const scopePrefix = prevRangeHint ? `上期有效窗（${prevRangeHint}）` : '上期有效窗'
+  const pct = deltaRate !== null ? Math.round(deltaRate * 100) : null
+  if (delta > 0) {
+    return {
+      tone: 'up',
+      arrow: '↑',
+      label: pct !== null && pct !== 0 ? `较上期 +${pct}%` : `较上期 +${delta}`,
+      detail: `${scopePrefix}去重 ${previousCount} 个仓库，本期增加 ${delta} 个`,
+    }
+  }
+  if (delta < 0) {
+    return {
+      tone: 'down',
+      arrow: '↓',
+      label: pct !== null && pct !== 0 ? `较上期 ${pct}%` : `较上期 ${delta}`,
+      detail: `${scopePrefix}去重 ${previousCount} 个仓库，本期减少 ${Math.abs(delta)} 个`,
+    }
+  }
+  return {
+    tone: 'flat',
+    arrow: '',
+    label: '较上期持平',
+    detail: `${scopePrefix}去重 ${previousCount} 个仓库，本期数量持平`,
+  }
+}
+
 /** 中位数可能因偶数样本出现 .5，整数保留千分位，小数保留一位；缺失不显示为 0。 */
 export function trendMedianNumber(value: number | null): string {
   if (value === null) return '未知'

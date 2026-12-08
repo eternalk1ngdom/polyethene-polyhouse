@@ -365,7 +365,7 @@ public class TrendReportService {
 
     private record EnrichedReport(TrendReportVO view, boolean cacheable) { }
 
-    /** 读取指定锚点日（默认最新已发布日）最长 10 个自然日的已发布日报快照，供 2A 弹性窗统计与 2B 简报共用同一数据口径。 */
+    /** 读取指定锚点日（默认最新已发布日）最长 20 个自然日的已发布日报快照（前 10 日当前弹性窗 + 紧邻不重叠上期窗），供 2A 统计与 2B 跨周简报共用。 */
     public WindowSnapshot windowSnapshot(String periodKey) {
         requireEnabled();
         LocalDate requested = date(periodKey);
@@ -373,7 +373,7 @@ public class TrendReportService {
             var header = requested == null ? mapper.latestHeader() : mapper.publishedHeader(requested);
             if (header == null) throw new BusinessException(ErrorCode.NOT_FOUND);
             LocalDate anchor = header.periodDate();
-            LocalDate start = anchor.minusDays(TrendWindowAggregator.MAX_LOOKBACK_DAYS - 1);
+            LocalDate start = anchor.minusDays(TrendWindowAggregator.MAX_COMPARISON_LOOKBACK_DAYS - 1);
             var records = mapper.publishedRange(start, anchor);
             if (records == null || records.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND);
             var decoded = records.stream().map(this::decode).toList();

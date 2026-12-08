@@ -53,6 +53,10 @@ export function nonNegativeNumber(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : invalid()
 }
 
+export function signedNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : invalid()
+}
+
 /** 校验仓库名与 GitHub 链接一一对应，阻止非白名单外链混入公开卡片。 */
 export function repoIdentity(row: Record<string, unknown>): { fullName: string; repoUrl: string } {
   const fullName = text(row.fullName)

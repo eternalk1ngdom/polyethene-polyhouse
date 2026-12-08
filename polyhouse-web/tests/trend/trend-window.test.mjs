@@ -195,6 +195,7 @@ function makeWindowPayload(patch = {}) {
       { language: null, windowUniqueCount: 1, windowAppearances: 1, windowShare: 0.1429 },
     ],
     turnoverRate: 0.4375,
+    previousComparison: null,
     ...patch,
   }
 }
@@ -209,6 +210,8 @@ test('presentation 分类与统计格式化函数处理缺失值、.5 中位数�
     trendPercent,
     trendDeltaPercent,
     trendMedianNumber,
+    trendWowDeltaBadge,
+    trendWowCountBadge,
     shortTrendDate,
   } = await import(presentationUrl)
 
@@ -243,6 +246,19 @@ test('presentation 分类与统计格式化函数处理缺失值、.5 中位数�
   assert.equal(trendMedianNumber(1200), '1,200')
   assert.equal(trendMedianNumber(1200.5), '1,200.5')
   assert.equal(shortTrendDate('2026-11-22'), '11-22')
+
+  const wowUp = trendWowDeltaBadge(0.08, '11-09 ～ 11-15，7 份有效更新')
+  assert.equal(wowUp.tone, 'up')
+  assert.equal(wowUp.label, '较上期 +8%')
+  assert.match(wowUp.detail, /11-09 ～ 11-15.*?\+8 个百分点/)
+  assert.equal(trendWowDeltaBadge(-0.04).label, '较上期 -4%')
+  assert.equal(trendWowDeltaBadge(0).label, '较上期持平')
+  assert.equal(trendWowDeltaBadge(null), null)
+
+  const countUp = trendWowCountBadge(6, 1.5, 4, '11-09 ～ 11-15')
+  assert.equal(countUp.label, '较上期 +150%')
+  assert.match(countUp.detail, /去重 4 个仓库，本期增加 6 个/)
+  assert.equal(trendWowCountBadge(0, 0, 4).label, '较上期持平')
 })
 
 test('languageColor 返回 GitHub Linguist 官方主色与未知/冷门语言兜底色', async () => {
@@ -280,12 +296,36 @@ test('getTrendWindow 严格解码 7 日统计结构并拒绝越界比例或非�
   assert.equal(ok.coveredDays, 5)
   assert.equal(ok.effectiveDays, 5)
   assert.equal(ok.turnoverRate, 0.4375)
+  assert.equal(ok.previousComparison, null)
   assert.equal(ok.breakoutRepos[0].fullName, 'acme/rocket')
   assert.equal(ok.languages.at(-1).language, null)
   assert.equal(ok.categories[0].medianStarsAdded, 200.5)
   assert.equal(ok.recurringRepos[1].medianStarsAdded, 375.5)
   assert.equal(ok.recurringRepos[1].latestAppearedDate, '2026-11-19')
   assert.equal(ok.recurringRepos[1].appearedHistory.length, 2)
+
+  await t.test('支持解码无重叠上期有效窗周环比（含翻倍变化率）', async () => {
+    globalThis.__polyhouseWindowTestPayload = makeWindowPayload({
+      previousComparison: {
+        windowStart: '2026-11-09',
+        windowEnd: '2026-11-15',
+        effectiveDays: 5,
+        uniqueRepoCount: 4,
+        uniqueRepoDelta: 6,
+        uniqueRepoDeltaRate: 1.5,
+        classifiedRepoCount: 4,
+        turnoverRate: 0.35,
+        turnoverRateDelta: 0.0875,
+        categoryComparisons: [
+          { category: 'DEVTOOLS', previousUniqueCount: 1, previousShare: 0.25, shareDelta: 0.15 },
+        ],
+      },
+    })
+    const decoded = await getTrendWindow('2026-11-22')
+    assert.equal(decoded.previousComparison.effectiveDays, 5)
+    assert.equal(decoded.previousComparison.uniqueRepoDeltaRate, 1.5)
+    assert.equal(decoded.previousComparison.categoryComparisons[0].shareDelta, 0.15)
+  })
 
   await t.test('允许超过旧上限 8 的温和分类扩展而不误报 502', async () => {
     const expanded = makeWindowPayload()
@@ -382,8 +422,20 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
     assert.ok(deltaBadgeNode)
     assert.equal(deltaBadgeNode.props.title, '较前序窗口占比变化 +25 个百分点')
     assert.ok(fullText.includes('+375.5'))
-    assert.ok(fullText.includes('旧稿归类提示'))
-    assert.ok(fullText.includes('缺采日期：11-20、11-16'))
+    // 方案 A 融合底座卡默认折叠文字口径明细，点击按钮原地展开。
+    assert.ok(!fullText.includes('旧稿归类提示'))
+    const scopeToggleBtn = findAll(
+      root,
+      (n) => n.tag === 'button' && n.props?.class === 'scope-toggle',
+    )[0]
+    assert.ok(scopeToggleBtn)
+    assert.equal(scopeToggleBtn.props['aria-expanded'], false)
+    scopeToggleBtn.props.onClick()
+    await nextTick()
+    const expandedScopeText = collectText(root)
+    assert.equal(scopeToggleBtn.props['aria-expanded'], true)
+    assert.ok(expandedScopeText.includes('旧稿归类提示'))
+    assert.ok(expandedScopeText.includes('缺采日期：11-20、11-16'))
     assert.ok(findAll(root, (n) => n.props?.class === 'share-track').length > 0)
     assert.ok(fullText.includes('acme/lint'))
     assert.ok(!fullText.includes('acme/fourth-tool'))
@@ -515,7 +567,40 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
     )
   })
 
-  await t.test('小样本展示温和警告且不显示占比条与涨跌标签', (st) => {
+  await t.test('M4 周环比就绪时优先展示 KPI 与分类周环比徽标并在口径展开区注明上期无重叠区间', async (st) => {
+    const { root } = mountHeadless(st, OverviewComp, {
+      stats: makeWindowPayload({
+        previousComparison: {
+          windowStart: '2026-11-09',
+          windowEnd: '2026-11-15',
+          effectiveDays: 5,
+          uniqueRepoCount: 5,
+          uniqueRepoDelta: 2,
+          uniqueRepoDeltaRate: 0.4,
+          classifiedRepoCount: 5,
+          turnoverRate: 0.36,
+          turnoverRateDelta: 0.0775,
+          categoryComparisons: [
+            { category: 'DEVTOOLS', previousUniqueCount: 1, previousShare: 0.2, shareDelta: 0.2 },
+          ],
+        },
+      }),
+      loading: false,
+      error: '',
+      resolveDetailHref: (name, targetDate) =>
+        `#/tools/star-tide/${targetDate ?? '2026-11-22'}/${name}?view=window`,
+    })
+    const text = collectText(root)
+    assert.ok(text.includes('较上期 +40%'))
+    assert.ok(text.includes('较上期 +20%'))
+    assert.ok(!text.includes('升温 +25%'))
+    const scopeBtn = findAll(root, (n) => n.tag === 'button' && n.props?.class === 'scope-toggle')[0]
+    scopeBtn.props.onClick()
+    await nextTick()
+    assert.ok(collectText(root).includes('周环比对照：紧邻上期有效窗 2026-11-09 ～ 2026-11-15'))
+  })
+
+  await t.test('小样本展示温和警告且不显示占比条与涨跌标签', async (st) => {
     const { root } = mountHeadless(st, OverviewComp, {
       stats: makeWindowPayload({
         coveredDays: 2,
@@ -535,10 +620,13 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
     const smallText = collectText(root)
     assert.ok(smallText.includes('样本偏少'))
     assert.ok(smallText.includes('不足 3 份'))
-    assert.ok(smallText.includes('同榜去重日期：11-20'))
     assert.ok(!smallText.includes('升温'))
     assert.ok(!smallText.includes('回落'))
     assert.ok(!smallText.includes('热度持平'))
     assert.equal(findAll(root, (n) => n.props?.class === 'share-track').length, 0)
+    const scopeBtn = findAll(root, (n) => n.tag === 'button' && n.props?.class === 'scope-toggle')[0]
+    scopeBtn.props.onClick()
+    await nextTick()
+    assert.ok(collectText(root).includes('同榜去重日期：11-20'))
   })
 })

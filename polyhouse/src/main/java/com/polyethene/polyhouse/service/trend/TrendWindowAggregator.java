@@ -19,6 +19,10 @@ public final class TrendWindowAggregator {
     public static final int WINDOW_DAYS = 7;
     /** 有界弹性窗最长回溯自然日数硬刹车（含锚点日，即 [anchorDate - 9, anchorDate]），超限即停保时效。 */
     public static final int MAX_LOOKBACK_DAYS = 10;
+    /** 含无重叠上期有效窗周环比对比时的单次最长查询自然日数（当前窗最多 10 日 + 上期窗最多 10 日）。 */
+    public static final int MAX_COMPARISON_LOOKBACK_DAYS = MAX_LOOKBACK_DAYS * 2;
+    /** 输出周环比对比所需的上期最低有效更新份数，不足时静默隐藏不造假趋势。 */
+    public static final int MIN_COMPARISON_EFFECTIVE_DAYS = 3;
     /** 单类去重仓库上限：窗口单类通常仅十余条，返回最多 50 条供前端默认看前 3 并按需展开全部。 */
     private static final int MAX_SAMPLE_REPOS = 50;
     private static final int MAX_RECURRING_REPOS = 15;
@@ -29,19 +33,44 @@ public final class TrendWindowAggregator {
     private TrendWindowAggregator() { }
 
     /**
-     * 基于有界弹性窗内的已发布日报快照生成确定性风向统计。
+     * 基于有界弹性窗内的已发布日报快照生成确定性风向统计；
+     * 若候选列表中包含紧邻且无重叠的上期有效窗（>= 3 份有效更新），同步计算周环比对比。
      * @param anchorDate 观察窗口锚点日期（北京时间）
-     * @param reports 最长 10 个自然日内已发布日报候选列表（调用方应已校验完整性）
+     * @param reports 最长 20 个自然日内已发布日报候选列表（调用方应已校验完整性）
      * @return 冻结的确定性风向统计结果
      */
     public static TrendWindowStatsVO aggregate(LocalDate anchorDate, List<TrendReportVO> reports) {
-        return aggregate(selectWindow(anchorDate, reports));
+        WindowSelection selection = selectWindow(anchorDate, reports);
+        return aggregate(selection, reports);
     }
 
     /**
-     * 按已切分并去重的弹性窗口快照执行聚合，供 2B 简报输入构造复用同一切片结果，避免重复扫描。
+     * 按已切分并去重的弹性窗口快照执行聚合（无上期对比），兼容既有单窗内部调用。
      */
     static TrendWindowStatsVO aggregate(WindowSelection selection) {
+        return aggregateCore(selection, null);
+    }
+
+    /**
+     * 按已切分的弹性窗口与完整历史候选执行聚合，同步输出无重叠上期有效窗周环比（供 2A 统计与 2B 跨周简报共用）。
+     */
+    static TrendWindowStatsVO aggregate(WindowSelection selection, List<TrendReportVO> allReports) {
+        TrendWindowStatsVO base = aggregateCore(selection, null);
+        TrendWindowStatsVO.PreviousComparison comparison = computePreviousComparison(selection, base, allReports);
+        if (comparison == null) {
+            return base;
+        }
+        return new TrendWindowStatsVO(
+                base.periodType(), base.anchorDate(), base.windowStart(), base.windowEnd(),
+                base.windowDays(), base.coveredDays(), base.coveredDates(), base.missingDates(),
+                base.sampleStatus(), base.anchorSummary(), base.windowSummary(), base.categories(),
+                base.recurringRepos(), base.effectiveDays(), base.naturalSpanDays(),
+                base.effectiveDates(), base.duplicateDates(), base.dailyPulse(),
+                base.breakoutRepos(), base.languages(), base.turnoverRate(), comparison);
+    }
+
+    private static TrendWindowStatsVO aggregateCore(WindowSelection selection,
+                                                    TrendWindowStatsVO.PreviousComparison comparison) {
         LocalDate anchorDate = selection.anchorDate();
         List<TrendReportVO> effectiveReports = selection.effectiveReports();
         TrendReportVO latestEffectiveReport = effectiveReports.getFirst();
@@ -242,7 +271,86 @@ public final class TrendWindowAggregator {
                 anchorSummary, windowSummary, categories, recurring,
                 effectiveDays, selection.naturalSpanDays(),
                 selection.effectiveDates(), selection.duplicateDates(), selection.dailyPulse(),
-                breakoutRepos, languages, turnoverRate);
+                breakoutRepos, languages, turnoverRate, comparison);
+    }
+
+    /**
+     * 紧贴当前窗起始日前一日（currentWindowStart - 1）往回切分严格零重叠的上期有效窗；
+     * 仅当上期实际纳入 >= 3 份有效更新时输出周环比对比，避免不足两期时产生残缺假趋势。
+     */
+    private static TrendWindowStatsVO.PreviousComparison computePreviousComparison(
+            WindowSelection currentSelection, TrendWindowStatsVO currentStats, List<TrendReportVO> allReports) {
+        if (allReports == null || allReports.isEmpty()) {
+            return null;
+        }
+        LocalDate prevMaxEnd = currentSelection.windowStart().minusDays(1);
+        LocalDate prevMinStart = prevMaxEnd.minusDays(MAX_LOOKBACK_DAYS - 1);
+        LocalDate prevAnchor = null;
+        List<TrendReportVO> priorPool = new ArrayList<>();
+        for (var report : allReports) {
+            if (report == null || report.periodKey() == null) continue;
+            LocalDate day = report.periodKey();
+            if (!day.isAfter(prevMaxEnd)) {
+                priorPool.add(report);
+                if (!day.isBefore(prevMinStart) && (prevAnchor == null || day.isAfter(prevAnchor))) {
+                    prevAnchor = day;
+                }
+            }
+        }
+        if (prevAnchor == null) {
+            return null;
+        }
+        WindowSelection prevSelection = selectWindow(prevAnchor, priorPool);
+        if (prevSelection.effectiveDates().size() < MIN_COMPARISON_EFFECTIVE_DAYS) {
+            return null;
+        }
+        TrendWindowStatsVO prevStats = aggregateCore(prevSelection, null);
+
+        int curUnique = currentStats.windowSummary().uniqueRepoCount();
+        int prevUnique = prevStats.windowSummary().uniqueRepoCount();
+        int uniqueDelta = curUnique - prevUnique;
+        Double uniqueDeltaRate = prevUnique > 0
+                ? BigDecimal.valueOf(uniqueDelta)
+                        .divide(BigDecimal.valueOf(prevUnique), 4, RoundingMode.HALF_UP)
+                        .doubleValue()
+                : null;
+
+        Double turnoverDelta = (currentStats.turnoverRate() != null && prevStats.turnoverRate() != null)
+                ? BigDecimal.valueOf(currentStats.turnoverRate())
+                        .subtract(BigDecimal.valueOf(prevStats.turnoverRate()))
+                        .setScale(4, RoundingMode.HALF_UP)
+                        .doubleValue()
+                : null;
+
+        Map<String, TrendWindowStatsVO.CategoryStat> prevCatByCode = new HashMap<>();
+        for (var cat : prevStats.categories()) {
+            prevCatByCode.put(cat.category(), cat);
+        }
+        int curClassified = currentStats.windowSummary().classifiedRepoCount();
+        int prevClassified = prevStats.windowSummary().classifiedRepoCount();
+        List<TrendWindowStatsVO.CategoryComparison> categoryComparisons = new ArrayList<>(currentStats.categories().size());
+        for (var curCat : currentStats.categories()) {
+            var prevCat = prevCatByCode.get(curCat.category());
+            int prevCount = prevCat == null ? 0 : prevCat.windowUniqueCount();
+            Double prevShare = prevClassified > 0 ? share(prevCount, prevClassified) : null;
+            Double shareDelta = (curClassified > 0 && prevClassified > 0)
+                    ? delta(curCat.windowUniqueCount(), curClassified, prevCount, prevClassified)
+                    : null;
+            categoryComparisons.add(new TrendWindowStatsVO.CategoryComparison(
+                    curCat.category(), prevCount, prevShare, shareDelta));
+        }
+
+        return new TrendWindowStatsVO.PreviousComparison(
+                prevStats.windowStart(),
+                prevStats.windowEnd(),
+                prevStats.effectiveDays(),
+                prevUnique,
+                uniqueDelta,
+                uniqueDeltaRate,
+                prevClassified,
+                prevStats.turnoverRate(),
+                turnoverDelta,
+                categoryComparisons);
     }
 
     private static List<TrendWindowStatsVO.LanguageStat> buildLanguageStats(

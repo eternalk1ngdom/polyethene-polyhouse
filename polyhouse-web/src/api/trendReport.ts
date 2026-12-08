@@ -11,6 +11,7 @@ import {
   ratio,
   repoIdentity,
   signedInt,
+  signedNumber,
   signedRatio,
   text,
   truth,
@@ -254,6 +255,28 @@ export interface TrendWindowLanguageStat {
   windowShare: number | null
 }
 
+/** 单个技术分类相对无重叠上期有效窗的周环比变化。 */
+export interface TrendWindowCategoryComparison {
+  category: string
+  previousUniqueCount: number
+  previousShare: number | null
+  shareDelta: number | null
+}
+
+/** 紧邻且与本期严格零重叠的上期有效窗周环比对比视图；上期不足 3 份有效更新时为 null。 */
+export interface TrendWindowPreviousComparison {
+  windowStart: string
+  windowEnd: string
+  effectiveDays: number
+  uniqueRepoCount: number
+  uniqueRepoDelta: number
+  uniqueRepoDeltaRate: number | null
+  classifiedRepoCount: number
+  turnoverRate: number | null
+  turnoverRateDelta: number | null
+  categoryComparisons: TrendWindowCategoryComparison[]
+}
+
 /** 7 日榜内风向确定性统计视图，全部指标来自已发布日报快照。 */
 export interface TrendWindowStats {
   periodType: 'DAILY'
@@ -285,6 +308,8 @@ export interface TrendWindowStats {
   languages: TrendWindowLanguageStat[]
   /** 窗口内相邻有效更新日之间的平均换血率（0～1）；不足 2 份有效更新时为 null。 */
   turnoverRate: number | null
+  /** 紧邻且严格零重叠的上期有效窗周环比对比；上期不足 3 份有效更新时为 null。 */
+  previousComparison: TrendWindowPreviousComparison | null
 }
 
 function insight(value: unknown): TrendInsight {
@@ -556,6 +581,35 @@ function windowLanguageStat(value: unknown): TrendWindowLanguageStat {
   }
 }
 
+function windowCategoryComparison(value: unknown): TrendWindowCategoryComparison {
+  const row = object(value)
+  return {
+    category: text(row.category),
+    previousUniqueCount: whole(row.previousUniqueCount),
+    previousShare: optional(row.previousShare, ratio),
+    shareDelta: optional(row.shareDelta, signedRatio),
+  }
+}
+
+function windowPreviousComparison(value: unknown): TrendWindowPreviousComparison {
+  const row = object(value)
+  return {
+    windowStart: date(row.windowStart),
+    windowEnd: date(row.windowEnd),
+    effectiveDays: whole(row.effectiveDays),
+    uniqueRepoCount: whole(row.uniqueRepoCount),
+    uniqueRepoDelta: signedInt(row.uniqueRepoDelta),
+    uniqueRepoDeltaRate: optional(row.uniqueRepoDeltaRate, signedNumber),
+    classifiedRepoCount: whole(row.classifiedRepoCount),
+    turnoverRate: optional(row.turnoverRate, ratio),
+    turnoverRateDelta: optional(row.turnoverRateDelta, signedRatio),
+    categoryComparisons:
+      row.categoryComparisons === undefined || row.categoryComparisons === null
+        ? []
+        : list(row.categoryComparisons, MAX_WINDOW_CATEGORIES, windowCategoryComparison),
+  }
+}
+
 /** 7 日窗口分类统计列表上限：留出温和扩展余量，避免后端新增分类时前端硬编码 8 触发 502。 */
 const MAX_WINDOW_CATEGORIES = 32
 const MAX_WINDOW_LANGUAGES = 64
@@ -608,6 +662,7 @@ function windowStats(value: unknown): TrendWindowStats {
         ? []
         : list(row.languages, MAX_WINDOW_LANGUAGES, windowLanguageStat),
     turnoverRate: optional(row.turnoverRate, ratio),
+    previousComparison: optional(row.previousComparison, windowPreviousComparison),
   }
 }
 

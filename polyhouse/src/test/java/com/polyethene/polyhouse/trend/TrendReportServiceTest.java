@@ -226,7 +226,7 @@ class TrendReportServiceTest {
         var header = new TrendReportRecord(view.reportId(), anchor, null, null);
         var full = new TrendReportRecord(view.reportId(), anchor, null, TrendFixture.json().writeValueAsString(view));
         when(mapper.latestHeader()).thenReturn(header);
-        when(mapper.publishedRange(anchor.minusDays(9), anchor)).thenReturn(List.of(full));
+        when(mapper.publishedRange(anchor.minusDays(19), anchor)).thenReturn(List.of(full));
         var stats = service.window(new TrendWindowQueryDTO(null, null));
         assertThat(stats.anchorDate()).isEqualTo(anchor);
         assertThat(stats.coveredDays()).isEqualTo(1);
@@ -236,7 +236,7 @@ class TrendReportServiceTest {
 
         // 清空进程内热点缓存后模拟区间内快照损坏，确认回源拒绝伪装为完整窗口统计。
         service.evictHotCache();
-        when(mapper.publishedRange(anchor.minusDays(9), anchor))
+        when(mapper.publishedRange(anchor.minusDays(19), anchor))
                 .thenReturn(List.of(full, new TrendReportRecord("bad-id", anchor.minusDays(1), null, "{}")));
         assertCode(() -> service.window(new TrendWindowQueryDTO("DAILY", null)), ErrorCode.SERVICE_UNAVAILABLE);
     }

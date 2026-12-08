@@ -4,7 +4,7 @@
 
 ## 当前焦点
 
-- **dev.37（星潮 v1.1.2）**：M0～M3 与冻榜口径修正已验完合入本地 `dev`（本机 20 行指纹已重算），待用户确认后推进 M4（见[计划](docs/plans/startide-v1.1.2-sample-dedup-and-window.md)）。
+- **dev.37（星潮 v1.1.2）**：M0～M4 全闭环（冻榜去重、`004` 指纹、日历双形态、七日风向深化、周环比与跨周简报）已验完合入本地 `dev`，待确认推送 `origin/dev`（不合 `main`，见[计划](docs/plans/startide-v1.1.2-sample-dedup-and-window.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 
