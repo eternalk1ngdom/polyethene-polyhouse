@@ -266,6 +266,77 @@ class GithubTrendClientTest {
         assertThat(calls).hasValue(2);
     }
 
+    @Test void acceptsLargeValidReadmeUpTo768KiBAndRejectsAboveLimit() {
+        String largeReadme = "# Large Guide\n\n## Overview\nUseful large project overview.\n\n"
+                + "Detail line for large repository documentation.\n".repeat(9000);
+        assertThat(largeReadme.getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
+                .isBetween(300 * 1024, 700 * 1024);
+        String tooLargeReadme = "x".repeat(768 * 1024 + 1);
+
+        var projects = client((uri, token) -> {
+            if (uri.getHost().equals("github.com")) return reply(TrendFixture.htmlWithStarIdentity());
+            boolean first = uri.getPath().contains("/engine");
+            if (uri.getPath().endsWith("/readme")) {
+                return reply(TrendFixture.readme(first ? largeReadme : tooLargeReadme));
+            }
+            if (uri.getPath().endsWith("/contents")) {
+                return reply("[{\"name\":\"go.mod\",\"type\":\"file\"},{\"name\":\"cmd\",\"type\":\"dir\"}]");
+            }
+            return reply("{\"id\":" + (first ? "1" : "2") + ",\"private\":false,\"full_name\":\"sample/"
+                    + (first ? "engine" : "awesome-books") + "\",\"language\":\"Go\"}");
+        }).collect().projects();
+
+        // 400KB+ 合法大 README（Base64 > 512KiB、原始 <= 768KiB）应正常解码并摘要至 5000 字符内，不再误判 UNAVAILABLE。
+        var validLarge = projects.getFirst();
+        assertThat(validLarge.snapshot().readmeStatus()).isEqualTo("AVAILABLE");
+        assertThat(validLarge.readmeText()).contains("Useful large project overview");
+        assertThat(validLarge.readmeText().length()).isLessThanOrEqualTo(5000);
+
+        // 超过 768KiB 的异常大 README 仍须安全拒绝为 UNAVAILABLE，守住 1MiB 防爆内存红线。
+        var rejectedHuge = projects.getLast();
+        assertThat(rejectedHuge.snapshot().readmeStatus()).isEqualTo("UNAVAILABLE");
+        assertThat(rejectedHuge.readmeText()).isEmpty();
+    }
+
+    @Test void classifiesCuratedAwesomeListWithHelperScriptsAsDocListWithoutMisclassifyingRealCode() {
+        String html = TrendFixture.htmlWithStarIdentity()
+                .replace("sample / awesome-books", "avelino / awesome-go")
+                .replace("/sample/awesome-books", "/avelino/awesome-go")
+                .replace("sample%2Fawesome-books", "avelino%2Fawesome-go")
+                .replace("sample / engine", "sample / awesome-engine")
+                .replace("/sample/engine", "/sample/awesome-engine")
+                .replace("sample%2Fengine", "sample%2Fawesome-engine");
+
+        var projects = client((uri, token) -> {
+            if (uri.getHost().equals("github.com")) return reply(html);
+            boolean awesomeGo = uri.getPath().contains("awesome-go");
+            if (uri.getPath().endsWith("/readme")) return reply(TrendFixture.readme("Repository documentation"));
+            if (uri.getPath().endsWith("/contents")) {
+                // 两者根目录均自带 go.mod + cmd，用于模拟 awesome-go 自带死链校验/建站脚本的真实结构。
+                return reply("[{\"name\":\"README.md\",\"type\":\"file\"},{\"name\":\"go.mod\",\"type\":\"file\"},{\"name\":\"cmd\",\"type\":\"dir\"}]");
+            }
+            if (awesomeGo) {
+                return reply("{\"id\":2,\"private\":false,\"full_name\":\"avelino/awesome-go\","
+                        + "\"description\":\"A curated list of awesome Go frameworks, libraries and software\","
+                        + "\"language\":\"Go\",\"license\":{\"spdx_id\":\"MIT\"}}");
+            }
+            return reply("{\"id\":1,\"private\":false,\"full_name\":\"sample/awesome-engine\","
+                    + "\"description\":\"A high-performance distributed Go execution engine\","
+                    + "\"language\":\"Go\",\"license\":{\"spdx_id\":\"MIT\"}}");
+        }).collect().projects();
+
+        // 真实代码项目即使名字含 awesome，简介未自述为 curated list，仍必须识别为 CODE_PROJECT。
+        var realCode = projects.getFirst().snapshot();
+        assertThat(realCode.repoType()).isEqualTo("CODE_PROJECT");
+        assertThat(realCode.insightStatus()).isEqualTo("NOT_ANALYZED");
+
+        // 经典 awesome-* + curated list of 签名即使自带校验脚本，也精准识别为 DOC_LIST（免解读、不标缺稿）。
+        var curatedList = projects.getLast().snapshot();
+        assertThat(curatedList.repoType()).isEqualTo("DOC_LIST");
+        assertThat(curatedList.classificationReason()).isEqualTo("CURATED_AWESOME_LIST");
+        assertThat(curatedList.insightStatus()).isEqualTo("NOT_REQUIRED");
+    }
+
     private static GithubTrendClient client(TrendSourceTransport transport) {
         return new GithubTrendClient(transport, new GithubTrendingParser(), TrendFixture.json(), new TrendProperties(true, "fake-fixture-token"));
     }

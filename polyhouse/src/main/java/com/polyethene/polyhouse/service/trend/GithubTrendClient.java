@@ -23,11 +23,20 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** 串行补资料，一旦上游不可用即停止本轮 API 补全，避免限流后继续轰击；有效基础榜单仍可归档。 */
 @Component
 public class GithubTrendClient {
     private static final Logger LOGGER = LoggerFactory.getLogger(GithubTrendClient.class);
+    /** 对齐 GithubTrendHttp 的 1 MiB 响应上限：Base64 编码后约膨胀 1.356 倍，原始 README 上限取 768 KiB 既覆盖大型文档又守住内存边界。 */
+    private static final int MAX_README_BYTES = 768 * 1024;
+    private static final int MAX_JSON_STRING_LENGTH = 1024 * 1024;
+    /** 经典 awesome 清单的仓库名签名（仅检查 repo 名段），须与官方简介中的精选清单自述同时满足才直接归入 DOC_LIST。 */
+    private static final Pattern AWESOME_REPO_NAME = Pattern.compile(
+            "^[^/]+/(?:awesome(?:[-_.].*)?|.*[-_.]awesome)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CURATED_LIST_DESCRIPTION = Pattern.compile(
+            "(?i)\\bcurated\\s+list\\s+of\\b|精选清单|资源汇总|资料合集");
     private static final Set<String> BUILDS = Set.of("pom.xml", "build.gradle", "build.gradle.kts", "package.json",
             "cargo.toml", "go.mod", "pyproject.toml", "setup.py", "cmakelists.txt", "makefile", "gemfile");
     private final TrendSourceTransport transport;
@@ -55,7 +64,7 @@ public class GithubTrendClient {
         this.parser = parser;
         this.json = json.copy();
         this.json.getFactory().setStreamReadConstraints(StreamReadConstraints.builder()
-                .maxNestingDepth(64).maxStringLength(512 * 1024).maxNumberLength(32).build());
+                .maxNestingDepth(64).maxStringLength(MAX_JSON_STRING_LENGTH).maxNumberLength(32).build());
         this.settings = settings;
     }
 
@@ -156,7 +165,7 @@ public class GithubTrendClient {
         var material = object(reply);
         if (!"base64".equals(material.path("encoding").asText())
                 || !material.path("size").isIntegralNumber() || !material.path("size").canConvertToInt()
-                || material.path("size").asInt() < 0 || material.path("size").asInt() > 256 * 1024
+                || material.path("size").asInt() < 0 || material.path("size").asInt() > MAX_README_BYTES
                 || !material.path("content").isTextual()
                 || !material.path("sha").asText().matches("(?:[a-f0-9]{40}|[a-f0-9]{64})")) throw invalid();
         byte[] bytes;
@@ -290,6 +299,7 @@ public class GithubTrendClient {
             else if ("dir".equals(file.path("type").asText())) dirs.add(name);
             else complete = false;
         }
+        boolean curatedAwesome = isCuratedAwesomeList(item);
         boolean build = names.stream().anyMatch(BUILDS::contains);
         boolean source = dirs.stream().anyMatch(Set.of("src", "lib", "app", "cmd", "crates", "packages")::contains);
         boolean namedResource = item.fullName().toLowerCase(Locale.ROOT)
@@ -297,12 +307,21 @@ public class GithubTrendClient {
         boolean docsOnly = complete && dirs.stream().allMatch(Set.of("docs", "images", "assets", ".github", "examples")::contains)
                 && names.stream().allMatch(name -> name.endsWith(".md") || name.endsWith(".txt")
                 || Set.of("license", "licence", ".gitignore", ".gitattributes").contains(name));
-        String type = build && source ? "CODE_PROJECT" : namedResource && docsOnly ? "DOC_LIST" : "UNKNOWN";
-        String reason = type.equals("CODE_PROJECT") ? "BUILD_AND_SOURCE" : type.equals("DOC_LIST")
-                ? "RESOURCE_NAME_AND_DOC_FILES" : "INSUFFICIENT_EVIDENCE";
+        String type = curatedAwesome ? "DOC_LIST" : build && source ? "CODE_PROJECT" : namedResource && docsOnly ? "DOC_LIST" : "UNKNOWN";
+        String reason = curatedAwesome ? "CURATED_AWESOME_LIST" : type.equals("CODE_PROJECT") ? "BUILD_AND_SOURCE"
+                : type.equals("DOC_LIST") ? "RESOURCE_NAME_AND_DOC_FILES" : "INSUFFICIENT_EVIDENCE";
         return new TrendProjectVO(item.rankNum(), item.repositoryId(), item.fullName(), item.repoUrl(), item.description(),
                 item.primaryLanguage(), item.totalStars(), item.starsAdded(), item.forksCount(), item.license(), item.archived(),
                 type, reason, item.metadataStatus(), readmeStatus, type.equals("DOC_LIST") ? "NOT_REQUIRED" : "NOT_ANALYZED");
+    }
+
+    /** 经典 awesome 清单常自带死链校验或建站脚本；仅当仓库名与官方简介同时明确声明为精选清单时才直接判 DOC_LIST，防误伤真实代码库。 */
+    private static boolean isCuratedAwesomeList(TrendProjectVO item) {
+        if (item.fullName() == null || item.description() == null || item.description().isBlank()) {
+            return false;
+        }
+        return AWESOME_REPO_NAME.matcher(item.fullName()).matches()
+                && CURATED_LIST_DESCRIPTION.matcher(item.description()).find();
     }
 
     private static String string(JsonNode object, String field, int max) {
