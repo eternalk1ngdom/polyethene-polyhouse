@@ -6,7 +6,8 @@
 
 | 计划 | 状态 | 所属阶段 |
 | --- | --- | --- |
-| [星潮 v1.1.2：样本去重、变动标识与七日风向深化](startide-v1.1.2-sample-dedup-and-window.md) | M0～M4 全闭环已验完合入本地 `dev`，待确认推送 `origin/dev`（暂不合入 `main`） | [dev.37](../dev-log/v1.0-dev.37.md) |
+| [星潮 v1.2.0：双层总览融合、全站资料库、历史轨迹、多周期风向与 RSS](startide-v1.2-archive-insights-and-ux.md) | 已立项实施中（M0 已验完合入本地 `dev` 待过目，后续 M1～M5 待续，暂不推远端） | [dev.38](../dev-log/v1.0-dev.38.md) |
+| [星潮 v1.1.2：样本去重、变动标识与七日风向深化](startide-v1.1.2-sample-dedup-and-window.md) | M0～M4 全闭环已验完并同步 `origin/dev`（`84bf4a1`，暂不合入 `main`） | [dev.37](../dev-log/v1.0-dev.37.md) |
 | [归档日历二期精修：防折行、手动输入融合与架构优化](archive-date-picker-v2-refinement.md) | C1～C3 及日历图标前置微调已全部完成，快进合入 `dev` 并推送 `origin/dev` | [dev.26](../dev-log/v1.0-dev.26.md) |
 | [可复用归档日历选择器与星潮日期体验升级](reusable-archive-date-picker.md) | B1～B4 及[二期精修](archive-date-picker-v2-refinement.md) C1～C3 均已合入 `dev` 并推送 `origin/dev` | [dev.26](../dev-log/v1.0-dev.26.md) |
 | [测试体系升级与仓库维护修复验收计划](testing-upgrade-and-maintenance-verification.md) | 本地 `dev` 已收口（阶段 A～C 与 D1/D2）；`#16` 远端 Pages 双作业首轮发布验收与推送待确认 | [dev.21](../dev-log/v1.0-dev.21.md) |

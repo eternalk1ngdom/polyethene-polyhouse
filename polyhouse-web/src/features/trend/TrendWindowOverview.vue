@@ -516,21 +516,28 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
         </div>
       </section>
 
-      <section class="editorial-section" aria-labelledby="window-categories-heading">
+      <section class="editorial-section" aria-labelledby="window-structure-heading">
         <div class="section-bar">
-          <h3 id="window-categories-heading">分类分布</h3>
+          <h3 id="window-structure-heading">结构分布总览</h3>
           <span class="section-denom"
-            >分母：7 日已分类去重 {{ stats.windowSummary.classifiedRepoCount }} 个仓库</span
+            >已分类 {{ stats.windowSummary.classifiedRepoCount }} / 去重
+            {{ stats.windowSummary.uniqueRepoCount }} 个仓库</span
           >
         </div>
-        <p v-if="!stats.categories.length" class="empty-note">
-          当前窗口暂无具备有效分类的解读（资料清单
-          {{ stats.windowSummary.docListRepoCount }} 个，待解读
-          {{ stats.windowSummary.missingInsightRepoCount }} 个）。
-        </p>
-        <template v-else>
-          <!-- 样本充足时展示 100% 堆叠份额总览条与文字图例，帮助读者快速感知整体赛道格局。 -->
-          <div v-if="proportionSegments.length" class="proportion-overview">
+
+        <!-- 方案一：技术赛道占比与编程语言风向融于同一张双层总览卡，置于分类明细之前形成“总览 → 明细”连贯动线。 -->
+        <div
+          v-if="proportionSegments.length || languageSegments.length"
+          class="structure-overview-card"
+          aria-label="技术赛道与编程语言结构总览"
+        >
+          <div v-if="proportionSegments.length" class="structure-layer proportion-overview">
+            <div class="structure-layer-head">
+              <span class="structure-layer-title">技术赛道占比</span>
+              <span class="structure-layer-denom"
+                >已分类去重 {{ stats.windowSummary.classifiedRepoCount }} 个仓库</span
+              >
+            </div>
             <div class="stacked-bar" aria-hidden="true">
               <span
                 v-for="seg in proportionSegments"
@@ -539,7 +546,7 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
                 :style="{ flexGrow: seg.share, backgroundColor: seg.color }"
               />
             </div>
-            <ul class="proportion-legend" aria-label="分类占比总览">
+            <ul class="proportion-legend" aria-label="技术赛道占比总览">
               <li v-for="seg in proportionSegments" :key="seg.category">
                 <span
                   class="legend-dot"
@@ -552,7 +559,46 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
             </ul>
           </div>
 
-          <div class="category-grid">
+          <div
+            v-if="languageSegments.length"
+            class="structure-layer language-overview"
+            :class="{ 'has-divider': proportionSegments.length > 0 }"
+            aria-label="编程语言风向分布"
+          >
+            <div class="structure-layer-head">
+              <span class="structure-layer-title">编程语言风向</span>
+              <span class="structure-layer-denom"
+                >覆盖全部 {{ stats.windowSummary.uniqueRepoCount }} 个去重仓库</span
+              >
+            </div>
+            <div class="stacked-bar" aria-hidden="true">
+              <span
+                v-for="seg in languageSegments"
+                :key="seg.key"
+                class="stacked-seg"
+                :style="{ flexGrow: seg.share, backgroundColor: seg.color }"
+              />
+            </div>
+            <ul class="proportion-legend" aria-label="编程语言占比总览">
+              <li v-for="seg in languageSegments" :key="seg.key">
+                <span
+                  class="legend-dot"
+                  :style="{ backgroundColor: seg.color }"
+                  aria-hidden="true"
+                />
+                <span class="legend-name">{{ seg.label }}</span>
+                <span class="legend-share">{{ seg.count }} · {{ seg.shareText }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <p v-if="!stats.categories.length" class="empty-note">
+          当前窗口暂无具备有效分类的解读（资料清单
+          {{ stats.windowSummary.docListRepoCount }} 个，待解读
+          {{ stats.windowSummary.missingInsightRepoCount }} 个）。
+        </p>
+        <div v-else class="category-grid">
             <article
               v-for="{ cat, delta } in categoryEntries"
               :key="cat.category"
@@ -694,40 +740,6 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
               </div>
             </article>
           </div>
-        </template>
-
-        <!-- 编程语言风向：100% 覆盖未解读与资料清单项目，复用 GitHub 语言标识色。 -->
-        <div
-          v-if="languageSegments.length"
-          class="language-overview"
-          aria-label="编程语言风向分布"
-        >
-          <div class="language-head">
-            <span class="language-title">编程语言风向</span>
-            <span class="language-denom"
-              >覆盖全部 {{ stats.windowSummary.uniqueRepoCount }} 个去重仓库</span
-            >
-          </div>
-          <div class="stacked-bar" aria-hidden="true">
-            <span
-              v-for="seg in languageSegments"
-              :key="seg.key"
-              class="stacked-seg"
-              :style="{ flexGrow: seg.share, backgroundColor: seg.color }"
-            />
-          </div>
-          <ul class="proportion-legend">
-            <li v-for="seg in languageSegments" :key="seg.key">
-              <span
-                class="legend-dot"
-                :style="{ backgroundColor: seg.color }"
-                aria-hidden="true"
-              />
-              <span class="legend-name">{{ seg.label }}</span>
-              <span class="legend-share">{{ seg.count }} · {{ seg.shareText }}</span>
-            </li>
-          </ul>
-        </div>
       </section>
 
       <!-- 本周爆发黑马（Top 5）：与多日上榜前排严格零重复，扫读免点击。 -->
@@ -1334,24 +1346,49 @@ button.pulse-slot:focus-visible {
   font-size: 13.5px;
   color: var(--st-muted);
 }
-.proportion-overview {
+/* 方案一双层结构总览融合卡：赛道占比与语言风向同卡上下分层，以轻虚线分隔不再起双框。 */
+.structure-overview-card {
   margin-top: 18px;
   padding: 14px 18px;
   border-radius: 14px;
   background: var(--st-card-soft);
   border: 1px solid var(--st-line);
 }
+.structure-layer.has-divider {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--st-line);
+}
+.structure-layer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+.structure-layer-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--st-ink-deep);
+  white-space: nowrap;
+}
+.structure-layer-denom {
+  font-size: 12px;
+  color: var(--st-muted);
+  font-variant-numeric: tabular-nums;
+}
 .stacked-bar {
   display: flex;
-  gap: 3px;
+  gap: 2px;
   height: 10px;
   border-radius: 999px;
   overflow: hidden;
   background: var(--st-card-hover);
 }
 .stacked-seg {
-  min-width: 6px;
-  border-radius: 3px;
+  min-width: 4px;
+  border-radius: 2px;
 }
 .proportion-legend {
   list-style: none;
@@ -1368,6 +1405,7 @@ button.pulse-slot:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 .legend-dot {
   width: 8px;
@@ -1378,9 +1416,12 @@ button.pulse-slot:focus-visible {
 .legend-name {
   font-weight: 600;
   color: var(--st-ink);
+  overflow-wrap: anywhere;
 }
 .legend-share {
   color: var(--st-muted);
+  white-space: nowrap;
+  flex: none;
 }
 .category-grid {
   display: grid;
@@ -1624,32 +1665,6 @@ button.pulse-slot:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 1.5px var(--st-accent);
   color: var(--st-ink-deep);
-}
-/* 编程语言风向条：复用 GitHub 语言色，100% 覆盖未解读与资料清单项目。 */
-.language-overview {
-  margin-top: 18px;
-  padding: 14px 18px;
-  border-radius: 14px;
-  background: var(--st-card-soft);
-  border: 1px solid var(--st-line);
-}
-.language-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 12px;
-  margin-bottom: 10px;
-}
-.language-title {
-  font-size: 13.5px;
-  font-weight: 650;
-  color: var(--st-ink-deep);
-}
-.language-denom {
-  font-size: 12px;
-  color: var(--st-muted);
-  font-variant-numeric: tabular-nums;
 }
 /* 本周爆发黑马独立板块与多日上榜共享圆角卡片节奏。 */
 .breakout-list {
@@ -1923,9 +1938,18 @@ button.pulse-slot:focus-visible {
   .editorial-section {
     margin-top: 30px;
   }
-  .proportion-overview,
-  .language-overview {
+  .structure-overview-card {
     padding: 12px 14px;
+  }
+  .structure-layer.has-divider {
+    margin-top: 12px;
+    padding-top: 12px;
+  }
+  .proportion-legend {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px 12px;
+    font-size: 12px;
   }
   .sample-base-card {
     padding: 10px 12px;

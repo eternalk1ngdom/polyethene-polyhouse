@@ -1,10 +1,10 @@
 # 聚妙屋：当前状态与日志索引
 
-更新时间：2026-12-08（Asia/Shanghai）。**v1.1.1 已上线。** 当前阶段：[v1.0-dev.37.md](docs/dev-log/v1.0-dev.37.md)。
+更新时间：2026-12-08（Asia/Shanghai）。**v1.1.1 已上线。** 当前阶段：[v1.0-dev.38.md](docs/dev-log/v1.0-dev.38.md)。
 
 ## 当前焦点
 
-- **dev.37（星潮 v1.1.2）**：M0～M4 全闭环（冻榜去重、`004` 指纹、日历双形态、七日风向深化、周环比与跨周简报）已验完合入本地 `dev`，待确认推送 `origin/dev`（不合 `main`，见[计划](docs/plans/startide-v1.1.2-sample-dedup-and-window.md)）。
+- **dev.38（星潮 v1.2.0）**：立项推进 M0～M5（双层融合卡/`005` 索引/历史轨迹/资料库/30 日/RSS），仅合本地 `dev`（见[计划](docs/plans/startide-v1.2-archive-insights-and-ux.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 
@@ -19,9 +19,9 @@
 
 | 阶段 | 已完成摘要 |
 | --- | --- |
-| [dev.36](docs/dev-log/v1.0-dev.36.md) | `v1.1.1` 全天补采与双唤醒、切日零跳动、调度瘦身、版本体系及全栈排雷 13 项上线（`main` `358d520`） |
-| [dev.35](docs/dev-log/v1.0-dev.35.md) | v1.1 全量集成上线（TiDB `003`、星潮 90 分钟窗口/排雷、`username` 审核、卡面秒出、个人浮层重构，`main` `249c0a9`） |
-| [dev.34](docs/dev-log/v1.0-dev.34.md) | 全站深浅色与星潮夜读、首入提速、全量体检及 TiDB `002`/Render/`main` `a128192` 云端上线 |
-| [dev.33](docs/dev-log/v1.0-dev.33.md) | 星潮四层缓存/限流治理与 `Test-Quiet.ps1` agent 自动挂载（本地 `dev` `808c1c4`） |
+| [dev.37](docs/dev-log/v1.0-dev.37.md) | `v1.1.2` 冻榜去重、`004` 指纹、双形态日历、M3 深化、方案 A 底座与周环比（`origin/dev` `84bf4a1`） |
+| [dev.36](docs/dev-log/v1.0-dev.36.md) | `v1.1.1` 全天补采、切日零跳动、调度瘦身、版本体系与全栈排雷 13 项上线（`main` `358d520`） |
+| [dev.35](docs/dev-log/v1.0-dev.35.md) | v1.1 上线（TiDB `003`、90 分钟窗口/排雷、`username` 审核、卡面秒出、个人浮层，`main` `249c0a9`） |
+| [dev.34](docs/dev-log/v1.0-dev.34.md) | 全站深浅色与星潮夜读、首入提速、全量体检及 TiDB `002`/Render/`main` `a128192` 上线 |
 
-更早阶段（dev.32 ～ dev.1）及备忘见 [归档](docs/dev-log/ARCHIVE.md)；阶段号与历史测试不等于正式发布。
+更早阶段（dev.33 ～ dev.1）及备忘见 [归档](docs/dev-log/ARCHIVE.md)；阶段号与历史测试不等于正式发布。

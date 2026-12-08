@@ -404,9 +404,28 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
     assert.ok(fullText.includes('七日风向观察'))
     assert.ok(fullText.includes('窗口样本脉搏'))
     assert.ok(fullText.includes('有效日均换新 44%'))
+    assert.ok(fullText.includes('结构分布总览'))
+    assert.ok(fullText.includes('技术赛道占比'))
     assert.ok(fullText.includes('编程语言风向'))
     assert.ok(fullText.includes('TypeScript'))
     assert.ok(fullText.includes('未标注'))
+    // 方案一契约：赛道占比与语言风向融于同一张结构总览卡，且整体置于分类明细双列网格之前。
+    const hasClass = (node, className) =>
+      typeof node.props?.class === 'string' && node.props.class.split(/\s+/).includes(className)
+    const structureCards = findAll(root, (n) => hasClass(n, 'structure-overview-card'))
+    assert.equal(structureCards.length, 1)
+    const structureLayers = findAll(structureCards[0], (n) => hasClass(n, 'structure-layer'))
+    assert.equal(structureLayers.length, 2)
+    assert.ok(collectText(structureLayers[0]).includes('技术赛道占比'))
+    assert.ok(collectText(structureLayers[1]).includes('编程语言风向'))
+    assert.ok(hasClass(structureLayers[1], 'has-divider'))
+    const sectionOrderNodes = findAll(
+      root,
+      (n) => hasClass(n, 'structure-overview-card') || hasClass(n, 'category-grid'),
+    )
+    assert.equal(sectionOrderNodes.length, 2)
+    assert.ok(hasClass(sectionOrderNodes[0], 'structure-overview-card'))
+    assert.ok(hasClass(sectionOrderNodes[1], 'category-grid'))
     assert.ok(fullText.includes('本周爆发黑马'))
     assert.ok(fullText.includes('acme/rocket'))
     assert.ok(fullText.includes('11-19 爆发'))
@@ -628,5 +647,100 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
     scopeBtn.props.onClick()
     await nextTick()
     assert.ok(collectText(root).includes('同榜去重日期：11-20'))
+  })
+
+  await t.test('双层结构总览融合卡在边界场景下优雅降级且不留空壳与多余分隔线', async (st) => {
+    const cases = [
+      {
+        name: '小样本模式隐藏赛道占比层，仅保留编程语言单层且无分隔线',
+        patch: {
+          coveredDays: 2,
+          effectiveDays: 2,
+          sampleStatus: 'INSUFFICIENT',
+        },
+        expectCardCount: 1,
+        expectProportionLayer: false,
+        expectLanguageLayer: true,
+        expectDivider: false,
+        expectCategoryGrid: true,
+        expectEmptyNote: false,
+      },
+      {
+        name: '全员未分类时仅保留编程语言单层并紧随无分类说明',
+        patch: {
+          categories: [],
+          windowSummary: {
+            ...makeWindowPayload().windowSummary,
+            classifiedRepoCount: 0,
+            unclassifiedRepoCount: 7,
+          },
+        },
+        expectCardCount: 1,
+        expectProportionLayer: false,
+        expectLanguageLayer: true,
+        expectDivider: false,
+        expectCategoryGrid: false,
+        expectEmptyNote: true,
+      },
+      {
+        name: '赛道与语言均为空时不渲染空融合卡壳',
+        patch: {
+          categories: [],
+          languages: [],
+          windowSummary: {
+            ...makeWindowPayload().windowSummary,
+            classifiedRepoCount: 0,
+            uniqueRepoCount: 0,
+          },
+        },
+        expectCardCount: 0,
+        expectProportionLayer: false,
+        expectLanguageLayer: false,
+        expectDivider: false,
+        expectCategoryGrid: false,
+        expectEmptyNote: true,
+      },
+    ]
+
+    for (const item of cases) {
+      await st.test(item.name, async (caseT) => {
+        const { root } = mountHeadless(caseT, OverviewComp, {
+          stats: makeWindowPayload(item.patch),
+          loading: false,
+          error: '',
+          resolveDetailHref: (name, targetDate) =>
+            `#/tools/star-tide/${targetDate ?? '2026-11-22'}/${name}?view=window`,
+        })
+        const cards = findAll(
+          root,
+          (n) =>
+            typeof n.props?.class === 'string' &&
+            n.props.class.includes('structure-overview-card'),
+        )
+        assert.equal(cards.length, item.expectCardCount)
+        const propLayers = findAll(
+          root,
+          (n) =>
+            typeof n.props?.class === 'string' && n.props.class.includes('proportion-overview'),
+        )
+        const langLayers = findAll(
+          root,
+          (n) => typeof n.props?.class === 'string' && n.props.class.includes('language-overview'),
+        )
+        assert.equal(propLayers.length > 0, item.expectProportionLayer)
+        assert.equal(langLayers.length > 0, item.expectLanguageLayer)
+        if (item.expectLanguageLayer) {
+          assert.equal(langLayers[0].props.class.includes('has-divider'), item.expectDivider)
+        }
+        assert.equal(
+          findAll(root, (n) => n.props?.class === 'category-grid').length > 0,
+          item.expectCategoryGrid,
+        )
+        assert.equal(
+          collectText(root).includes('当前窗口暂无具备有效分类的解读'),
+          item.expectEmptyNote,
+        )
+      })
+    }
   })
 })
