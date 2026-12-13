@@ -41,6 +41,7 @@ import {
 import { useTrendEdition } from '../features/trend/useTrendEdition'
 import type { ArchiveQueryPatch } from '../features/trend/TrendArchiveCatalog.vue'
 import TrendProjectEntry from '../features/trend/TrendProjectEntry.vue'
+import TrendRssDialog from '../features/trend/TrendRssDialog.vue'
 import TrendSiblingNav from '../features/trend/TrendSiblingNav.vue'
 import TrendSkeleton from '../features/trend/TrendSkeleton.vue'
 
@@ -239,6 +240,19 @@ const project = computed(() =>
 )
 const listHeading = ref<HTMLElement>()
 const detailPanel = ref<HTMLElement>()
+const rssDialogOpen = ref(false)
+const rssTriggerBtn = ref<HTMLButtonElement | null>(null)
+
+function openRssDialog() {
+  rssDialogOpen.value = true
+}
+
+function closeRssDialog() {
+  rssDialogOpen.value = false
+  void nextTick(() => {
+    rssTriggerBtn.value?.focus({ preventScroll: true })
+  })
+}
 
 function archiveQueryFields(override?: ArchiveQueryPatch) {
   const q = override?.q !== undefined ? override.q : archiveQ.value
@@ -582,9 +596,34 @@ watch(
             <h1>星潮 <em lang="en">StarTide</em></h1>
             <div class="cover-sub-row">
               <p class="cover-sub">{{ headerMeta.subtitle }}</p>
-              <RouterLink v-if="owner" :to="starTide.ownerRoute" class="cover-action-link"
-                >星潮发布台</RouterLink
-              >
+              <div class="cover-actions">
+                <button
+                  ref="rssTriggerBtn"
+                  type="button"
+                  class="cover-action-link cover-rss-btn"
+                  aria-haspopup="dialog"
+                  :aria-expanded="rssDialogOpen"
+                  @click="openRssDialog"
+                >
+                  <svg
+                    class="rss-icon"
+                    viewBox="0 0 16 16"
+                    width="13"
+                    height="13"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <circle cx="3.2" cy="12.8" r="1.7" />
+                    <path
+                      d="M1.8 6.8a7.4 7.4 0 0 1 7.4 7.4H7.1a5.3 5.3 0 0 0-5.3-5.3V6.8Zm0-4.8a12.2 12.2 0 0 1 12.2 12.2h-2.1A10.1 10.1 0 0 0 1.8 4.1V2Z"
+                    />
+                  </svg>
+                  <span>RSS 订阅</span>
+                </button>
+                <RouterLink v-if="owner" :to="starTide.ownerRoute" class="cover-action-link"
+                  >星潮发布台</RouterLink
+                >
+              </div>
             </div>
           </div>
           <div v-if="headerMeta.watermark" class="cover-watermark" aria-hidden="true">
@@ -949,6 +988,7 @@ watch(
           <p>可返回当期榜单查看已发布的项目。</p>
         </div>
       </section>
+      <TrendRssDialog :open="rssDialogOpen" @close="closeRssDialog" />
     </div>
   </div>
 </template>
@@ -1016,6 +1056,12 @@ watch(
   align-items: center;
   gap: 8px 12px;
 }
+.cover-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .cover-sub {
   margin: 0;
   color: var(--st-muted);
@@ -1027,16 +1073,19 @@ watch(
 .cover-action-link {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   min-height: 28px;
   padding: 0 11px;
   border: 1px solid var(--st-line-strong);
   border-radius: 999px;
   background: var(--st-card);
   color: var(--st-link);
+  font-family: inherit;
   font-size: 12px;
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
+  cursor: pointer;
   transition:
     background-color 0.14s ease,
     border-color 0.14s ease;
@@ -1045,10 +1094,17 @@ watch(
   background: var(--st-card-hover);
   border-color: var(--st-accent);
 }
+.cover-action-link:active {
+  border-color: var(--st-accent);
+  background: var(--st-card-hover);
+}
 .cover-action-link:focus-visible {
   outline: none;
   border-color: var(--st-accent);
   box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.rss-icon {
+  flex: none;
 }
 .cover-watermark {
   position: absolute;

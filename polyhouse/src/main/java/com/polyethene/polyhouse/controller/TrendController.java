@@ -7,6 +7,7 @@ import com.polyethene.polyhouse.model.dto.TrendBriefingQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendPeriodsQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendRepoHistoryQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendReportQueryDTO;
+import com.polyethene.polyhouse.model.dto.TrendRssQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendWindowQueryDTO;
 import com.polyethene.polyhouse.model.vo.TrendArchiveSearchVO;
 import com.polyethene.polyhouse.model.vo.TrendBriefingVO;
@@ -18,11 +19,14 @@ import com.polyethene.polyhouse.service.TrendArchiveSearchService;
 import com.polyethene.polyhouse.service.TrendBriefingService;
 import com.polyethene.polyhouse.service.TrendRepoHistoryService;
 import com.polyethene.polyhouse.service.TrendReportService;
+import com.polyethene.polyhouse.service.TrendRssService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.concurrent.TimeUnit;
@@ -36,26 +40,37 @@ import java.util.concurrent.TimeUnit;
 public class TrendController {
     private static final String PUBLIC_SHORT = CacheControl.maxAge(60, TimeUnit.SECONDS).cachePublic().getHeaderValue();
     private static final String PUBLIC_HISTORY = CacheControl.maxAge(300, TimeUnit.SECONDS).cachePublic().getHeaderValue();
+    private static final MediaType RSS_MEDIA_TYPE = MediaType.parseMediaType("application/rss+xml;charset=UTF-8");
 
     private final TrendReportService reports;
     private final TrendBriefingService briefings;
     private final TrendRepoHistoryService repoHistories;
     private final TrendArchiveSearchService archiveSearch;
+    private final TrendRssService rss;
 
     /** 兼容既有控制器测试的 2 参构造。 */
     public TrendController(TrendReportService reports, TrendBriefingService briefings) {
-        this(reports, briefings, null, null);
+        this(reports, briefings, null, null, null);
+    }
+
+    /** 兼容既有控制器测试的 4 参构造。 */
+    public TrendController(TrendReportService reports, TrendBriefingService briefings,
+                           TrendRepoHistoryService repoHistories,
+                           TrendArchiveSearchService archiveSearch) {
+        this(reports, briefings, repoHistories, archiveSearch, null);
     }
 
     /** 只访问查询服务，不注入采集和发布组件，确保阅读没有外部调用副作用。 */
     @Autowired
     public TrendController(TrendReportService reports, TrendBriefingService briefings,
                            @Autowired(required = false) TrendRepoHistoryService repoHistories,
-                           @Autowired(required = false) TrendArchiveSearchService archiveSearch) {
+                           @Autowired(required = false) TrendArchiveSearchService archiveSearch,
+                           @Autowired(required = false) TrendRssService rss) {
         this.reports = reports;
         this.briefings = briefings;
         this.repoHistories = repoHistories;
         this.archiveSearch = archiveSearch;
+        this.rss = rss;
     }
 
     /** 只返回已发布日期，无报告时是空列表；日历日期及分页边界必须校验。 */
@@ -137,5 +152,25 @@ public class TrendController {
             response.setHeader(HttpHeaders.CACHE_CONTROL, PUBLIC_SHORT);
         }
         return Result.success(view);
+    }
+
+    /**
+     * 公开只读跳冻榜 RSS 2.0 订阅源（输出最近 3 个独立有效更新日，最多 60 条，不信任 Host 头）。
+     * 正常响应返回 application/rss+xml;charset=UTF-8 与 300 秒公共缓存；非法参数或异常自动回落默认 no-store。
+     */
+    @SkipBearerAuth
+    @GetMapping(value = "/rss.xml", produces = "application/rss+xml;charset=UTF-8")
+    public ResponseEntity<String> rss(@Valid @ModelAttribute TrendRssQueryDTO request,
+                                      HttpServletResponse response) {
+        if (rss == null) {
+            throw new com.polyethene.polyhouse.common.exception.BusinessException(
+                    com.polyethene.polyhouse.common.constant.ErrorCode.SERVICE_UNAVAILABLE);
+        }
+        String xml = rss.renderFeed(request);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, PUBLIC_HISTORY);
+        return ResponseEntity.ok()
+                .contentType(RSS_MEDIA_TYPE)
+                .header(HttpHeaders.CACHE_CONTROL, PUBLIC_HISTORY)
+                .body(xml);
     }
 }

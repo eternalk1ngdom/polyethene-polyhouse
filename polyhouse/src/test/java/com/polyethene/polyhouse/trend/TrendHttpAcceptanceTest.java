@@ -347,6 +347,19 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
             var badDays = call("GET", "/api/trend/window?days=14", null, null);
             assertThat(badDays.statusCode()).isEqualTo(400);
             assertThat(badDays.headers().firstValue("Cache-Control")).contains("no-store");
+
+            // 验证跳冻榜 RSS 2.0 订阅源：Content-Type、300s 公共缓存、条目指向配置公网基准地址且非法 cat 返 400 + no-store。
+            var rssResp = call("GET", "/api/trend/rss.xml", null, null);
+            assertThat(rssResp.statusCode()).isEqualTo(200);
+            assertThat(rssResp.headers().firstValue("Content-Type").orElse("")).contains("application/rss+xml");
+            assertThat(rssResp.headers().firstValue("Cache-Control")).contains("max-age=300, public");
+            assertThat(rssResp.body()).contains("<rss version=\"2.0\">");
+            assertThat(rssResp.body()).contains("https://eternalk1ngdom.github.io/polyethene-polyhouse/#/trend/2026-12-02/acme/rising-cli");
+            assertThat(rssResp.body()).doesNotContain("127.0.0.1");
+
+            var badRss = call("GET", "/api/trend/rss.xml?cat=HACKED", null, null);
+            assertThat(badRss.statusCode()).isEqualTo(400);
+            assertThat(badRss.headers().firstValue("Cache-Control")).contains("no-store");
         } finally {
             if (migrated) {
                 jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_appearance");

@@ -50,6 +50,8 @@ polyhouse:
   trend:
     enabled: ${POLYHOUSE_TREND_ENABLED:false}
     github-token: ${POLYHOUSE_GITHUB_TOKEN:}
+    # RSS 订阅源条目指向的公网前端基准地址，严禁信任请求头 Host 拼接链接。
+    public-base-url: ${POLYHOUSE_TREND_PUBLIC_BASE_URL:https://eternalk1ngdom.github.io/polyethene-polyhouse}
     # 手动任务依赖增量表，开关独立于后面的每日调度。
     jobs:
       enabled: ${POLYHOUSE_TREND_JOBS_ENABLED:false}

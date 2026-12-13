@@ -1,10 +1,10 @@
 # 聚妙屋：当前状态与日志索引
 
-更新时间：2026-12-08（Asia/Shanghai）。**v1.1.1 已上线。** 当前阶段：[v1.0-dev.38.md](docs/dev-log/v1.0-dev.38.md)。
+更新时间：2026-12-13（Asia/Shanghai）。**v1.1.1 已上线。** 当前阶段：[v1.0-dev.38.md](docs/dev-log/v1.0-dev.38.md)。
 
 ## 当前焦点
 
-- **dev.38（星潮 v1.2.0）**：立项推进 M0～M5（双层融合卡/`005` 索引/历史轨迹/资料库/30 日/RSS），仅合本地 `dev`（见[计划](docs/plans/startide-v1.2-archive-insights-and-ux.md)）。
+- **dev.38（星潮 v1.2.0）**：M0～M5 全闭环验完合本地 `dev`（融合卡/`005`/轨迹/资料库/30日/RSS），待授权推远端与合 `main`（[计划](docs/plans/startide-v1.2-archive-insights-and-ux.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 

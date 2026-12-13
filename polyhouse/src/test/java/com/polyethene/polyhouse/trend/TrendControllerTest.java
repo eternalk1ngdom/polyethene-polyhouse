@@ -11,6 +11,7 @@ import com.polyethene.polyhouse.service.TrendArchiveSearchService;
 import com.polyethene.polyhouse.service.TrendBriefingService;
 import com.polyethene.polyhouse.service.TrendRepoHistoryService;
 import com.polyethene.polyhouse.service.TrendReportService;
+import com.polyethene.polyhouse.service.TrendRssService;
 import com.polyethene.polyhouse.service.trend.TrendWindowAggregator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -38,6 +39,7 @@ class TrendControllerTest {
     @MockBean private TrendBriefingService briefings;
     @MockBean private TrendRepoHistoryService repoHistories;
     @MockBean private TrendArchiveSearchService archiveSearch;
+    @MockBean private TrendRssService rss;
 
     @Test void anonymousReadsPublishedDataWithoutRestoringIdentity() throws Exception {
         var sampleReport = TrendFixture.report();
@@ -113,6 +115,13 @@ class TrendControllerTest {
                 .andExpect(header().string("Cache-Control", "max-age=60, public"))
                 .andExpect(jsonPath("$.data.status").value("READY"))
                 .andExpect(jsonPath("$.data.catalogTotal").value(53));
+        // 公开 RSS 2.0 订阅源：返回 application/rss+xml;charset=UTF-8 与 300s 公共缓存，不恢复身份。
+        when(rss.renderFeed(any())).thenReturn("<?xml version=\"1.0\" encoding=\"UTF-8\"?><rss version=\"2.0\"><channel></channel></rss>");
+        mvc.perform(get("/api/trend/rss.xml").param("cat", "DEVTOOLS").param("lang", "C++"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/rss+xml;charset=UTF-8"))
+                .andExpect(header().string("Cache-Control", "max-age=300, public"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("<rss version=\"2.0\">")));
         verifyNoInteractions(auth);
     }
 
@@ -144,12 +153,14 @@ class TrendControllerTest {
             "/api/trend/archive/search?page=51",
             "/api/trend/archive/search?size=0",
             "/api/trend/archive/search?size=21",
-            "/api/trend/archive/search?q=12345678901234567890123456789012345678901234567890123456789012345"
+            "/api/trend/archive/search?q=12345678901234567890123456789012345678901234567890123456789012345",
+            "/api/trend/rss.xml?cat=INVALID_CAT",
+            "/api/trend/rss.xml?lang=Rust;DROP"
     })
     void rejectsUnsupportedCycleMalformedDateAndUnboundedPageBeforeService(String path) throws Exception {
         mvc.perform(get(path)).andExpect(status().isBadRequest())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.code").value(40000));
-        verifyNoInteractions(reports, briefings, repoHistories, archiveSearch, auth);
+        verifyNoInteractions(reports, briefings, repoHistories, archiveSearch, rss, auth);
     }
 }
