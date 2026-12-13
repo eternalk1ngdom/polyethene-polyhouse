@@ -78,7 +78,7 @@ public class TrendController {
         return Result.success(data);
     }
 
-    /** 基于已入库的近 7 日已发布日报做确定性风向统计，零模型费用且绝不自动生成。 */
+    /** 基于已入库的近 7 日或近 30 日已发布日报做确定性风向统计，零模型费用且绝不自动生成。 */
     @SkipBearerAuth
     @GetMapping("/window")
     public Result<TrendWindowStatsVO> window(@Valid @ModelAttribute TrendWindowQueryDTO request,

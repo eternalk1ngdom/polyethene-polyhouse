@@ -259,4 +259,39 @@ public interface TrendRepoIndexMapper {
                                                @Param("sort") String sort,
                                                @Param("limit") int limit,
                                                @Param("offset") int offset);
+
+    /**
+     * 按自然日闭区间查询 005 逐期上榜流水（走 idx_appearance_date 索引），支撑 30 日多周期风向轻聚合免读大 JSON。
+     */
+    @Select("""
+        SELECT repo_key, period_date, full_name, rank_num,
+               total_stars, stars_added, primary_language, category,
+               insight_status, board_status, duplicate_of_date, is_rising_star
+        FROM tool_trend_repo_appearance
+        WHERE period_date BETWEEN #{startDate} AND #{endDate}
+        ORDER BY period_date DESC, rank_num ASC
+        """)
+    @Options(timeout = 5)
+    List<TrendRepoAppearanceRecord> findAppearancesInDateRange(@Param("startDate") LocalDate startDate,
+                                                               @Param("endDate") LocalDate endDate);
+
+    /**
+     * 按规范主键批量读取去重目录元数据（repoUrl / repositoryId / latestDefinition），供 30 日聚合补齐展示字段。
+     */
+    @Select("""
+        <script>
+        SELECT repo_key, repository_id, full_name, repo_url,
+               first_period_date, latest_period_date, effective_days,
+               best_rank, latest_rank, latest_total_stars, peak_stars_added, latest_stars_added,
+               primary_language, latest_category, has_insight, is_rising_star,
+               latest_definition, description, updated_at
+        FROM tool_trend_repo_catalog
+        WHERE repo_key IN
+        <foreach collection="repoKeys" item="key" open="(" separator="," close=")">
+            #{key}
+        </foreach>
+        </script>
+        """)
+    @Options(timeout = 5)
+    List<TrendRepoCatalogRecord> findCatalogByRepoKeys(@Param("repoKeys") List<String> repoKeys);
 }

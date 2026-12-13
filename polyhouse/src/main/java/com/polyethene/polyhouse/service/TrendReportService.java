@@ -6,15 +6,19 @@ import com.polyethene.polyhouse.common.constant.ErrorCode;
 import com.polyethene.polyhouse.common.exception.BusinessException;
 import com.polyethene.polyhouse.config.TrendProperties;
 import com.polyethene.polyhouse.mapper.TrendMapper;
+import com.polyethene.polyhouse.mapper.TrendRepoIndexMapper;
 import com.polyethene.polyhouse.model.dto.TrendPeriodsQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendReportQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendWindowQueryDTO;
 import com.polyethene.polyhouse.model.entity.TrendPeriodDigest;
+import com.polyethene.polyhouse.model.entity.TrendRepoAppearanceRecord;
+import com.polyethene.polyhouse.model.entity.TrendRepoCatalogRecord;
 import com.polyethene.polyhouse.model.entity.TrendReportRecord;
 import com.polyethene.polyhouse.model.vo.TrendPeriodsVO;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.model.vo.TrendWindowStatsVO;
 import com.polyethene.polyhouse.service.trend.TrendMemoryCache;
+import com.polyethene.polyhouse.service.trend.TrendMonthWindowAggregator;
 import com.polyethene.polyhouse.service.trend.TrendPresenceCalculator;
 import com.polyethene.polyhouse.service.trend.TrendRisingStarRule;
 import com.polyethene.polyhouse.service.trend.TrendSnapshotDiffer;
@@ -60,6 +64,7 @@ public class TrendReportService {
     private final ObjectMapper json;
     private final TrendProperties settings;
     private final TrendReportCache cache;
+    private final TrendRepoIndexMapper indexMapper;
     private final AtomicLong cacheEpoch = new AtomicLong();
     private final TrendMemoryCache<String, TrendReportVO> reportHotCache;
     private final TrendMemoryCache<String, TrendWindowStatsVO> windowHotCache;
@@ -67,22 +72,30 @@ public class TrendReportService {
 
     /** 延迟到实际查询才访问新表，未迁移的既有应用仍可正常启动。 */
     public TrendReportService(TrendMapper mapper, ObjectMapper json, TrendProperties settings) {
-        this(mapper, json, settings, null, Clock.systemUTC());
+        this(mapper, json, settings, null, Clock.systemUTC(), null);
     }
 
     /** 兼容既有测试构造：使用默认 UTC 时钟初始化进程内热点缓存。 */
     public TrendReportService(TrendMapper mapper, ObjectMapper json, TrendProperties settings, TrendReportCache cache) {
-        this(mapper, json, settings, cache, Clock.systemUTC());
+        this(mapper, json, settings, cache, Clock.systemUTC(), null);
     }
 
-    /** 内容缓存独立开关，统一注入时钟驱动进程内有界热点缓存过期与主动失效。 */
-    @Autowired
+    /** 兼容既有 5 参测试构造（不依赖 005 派生双表）。 */
     public TrendReportService(TrendMapper mapper, ObjectMapper json, TrendProperties settings,
                               TrendReportCache cache, Clock clock) {
+        this(mapper, json, settings, cache, clock, null);
+    }
+
+    /** 内容缓存独立开关，可选注入 005 派生双表 Mapper 支撑 30 日轻聚合，统一由时钟驱动有界热点缓存。 */
+    @Autowired
+    public TrendReportService(TrendMapper mapper, ObjectMapper json, TrendProperties settings,
+                              TrendReportCache cache, Clock clock,
+                              @Autowired(required = false) TrendRepoIndexMapper indexMapper) {
         this.mapper = mapper;
         this.json = json;
         this.settings = settings;
         this.cache = cache;
+        this.indexMapper = indexMapper;
         Clock effectiveClock = clock == null ? Clock.systemUTC() : clock;
         this.reportHotCache = new TrendMemoryCache<>(REPORT_CACHE_LIMIT, effectiveClock);
         this.windowHotCache = new TrendMemoryCache<>(WINDOW_CACHE_LIMIT, effectiveClock);
@@ -354,27 +367,84 @@ public class TrendReportService {
         return orderedDesc;
     }
 
-    /** 基于已发布日榜做 7 日窗口确定性统计；优先命中进程内热点缓存，锚点无日报返回 404，绝不触发采集或模型调用。 */
+    /**
+     * 基于已发布日榜做 7 日或 30 日窗口确定性统计；优先命中进程内热点缓存，锚点无日报返回 404，绝不触发采集或模型调用。
+     * 30 日窗口直读 005 派生双表免反序列化大 JSON；旧库未迁移 005 时返回明确服务提示且不影响 7 日风向。
+     */
     public TrendWindowStatsVO window(TrendWindowQueryDTO request) {
-        if (request == null || !"DAILY".equals(request.periodType())) throw invalid();
+        if (request == null || !"DAILY".equals(request.periodType()) || !request.isValidDays()) throw invalid();
         requireEnabled();
+        int days = request.days();
         LocalDate requested = date(request.periodKey());
-        String cacheKey = requested == null ? LATEST_KEY : requested.toString();
+        String cacheKey = days + ":" + (requested == null ? LATEST_KEY : requested);
         long epoch = cacheEpoch.get();
         TrendWindowStatsVO cached = windowHotCache.get(cacheKey, epoch);
         if (cached != null) {
             return cached;
         }
-        var snapshot = windowSnapshot(request.periodKey());
-        var stats = TrendWindowAggregator.aggregate(snapshot.anchorDate(), snapshot.reports());
+        TrendWindowStatsVO stats = days == TrendMonthWindowAggregator.WINDOW_DAYS
+                ? computeMonthWindow(requested)
+                : computeWeekWindow(request.periodKey());
         if (epoch == cacheEpoch.get()) {
             Duration ttl = requested == null ? LATEST_TTL : SPECIFIC_TTL;
             windowHotCache.put(cacheKey, stats, ttl, epoch);
             if (requested == null) {
-                windowHotCache.put(stats.anchorDate().toString(), stats, SPECIFIC_TTL, epoch);
+                windowHotCache.put(days + ":" + stats.anchorDate(), stats, SPECIFIC_TTL, epoch);
             }
         }
         return stats;
+    }
+
+    private TrendWindowStatsVO computeWeekWindow(String periodKey) {
+        var snapshot = windowSnapshot(periodKey);
+        return TrendWindowAggregator.aggregate(snapshot.anchorDate(), snapshot.reports());
+    }
+
+    private TrendWindowStatsVO computeMonthWindow(LocalDate requested) {
+        LocalDate anchor;
+        try {
+            var header = requested == null ? mapper.latestHeader() : mapper.publishedHeader(requested);
+            if (header == null) throw new BusinessException(ErrorCode.NOT_FOUND);
+            anchor = header.periodDate();
+        } catch (DataAccessException failure) {
+            throw unavailable();
+        }
+        if (indexMapper == null) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "30 日风向需先完成 005 索引迁移，请暂先查看近 7 日风向");
+        }
+        LocalDate start = anchor.minusDays(TrendMonthWindowAggregator.MAX_LOOKBACK_DAYS - 1);
+        List<TrendRepoAppearanceRecord> appearances;
+        try {
+            appearances = indexMapper.findAppearancesInDateRange(start, anchor);
+        } catch (BadSqlGrammarException unmigrated) {
+            LOGGER.warn("30 日风向查询遇到未迁移的 005 派生表，优雅提示用户切换 7 日风向");
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "30 日风向需先完成 005 索引迁移，请暂先查看近 7 日风向");
+        } catch (DataAccessException failure) {
+            throw unavailable();
+        }
+        if (appearances == null || appearances.isEmpty()
+                || appearances.stream().noneMatch(row -> anchor.equals(row.periodDate()))) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "30 日风向索引正在补齐，请稍后重试或先查看近 7 日风向");
+        }
+        List<String> repoKeys = appearances.stream()
+                .map(TrendRepoAppearanceRecord::repoKey)
+                .filter(k -> k != null && !k.isBlank())
+                .distinct()
+                .toList();
+        Map<String, TrendRepoCatalogRecord> catalogByKey = new HashMap<>(repoKeys.size() * 2);
+        if (!repoKeys.isEmpty()) {
+            try {
+                List<TrendRepoCatalogRecord> catalogRows = indexMapper.findCatalogByRepoKeys(repoKeys);
+                if (catalogRows != null) {
+                    for (var row : catalogRows) {
+                        catalogByKey.put(row.repoKey(), row);
+                    }
+                }
+            } catch (DataAccessException failure) {
+                LOGGER.warn("30 日风向目录元数据补充失败，降级仅用流水表聚合");
+            }
+        }
+        return TrendMonthWindowAggregator.aggregate(anchor, appearances, catalogByKey);
     }
 
     private record EnrichedReport(TrendReportVO view, boolean cacheable) { }

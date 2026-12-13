@@ -7,6 +7,7 @@ import type {
   TrendWindowAppearancePoint,
   TrendWindowCategoryStat,
   TrendWindowDailyPulse,
+  TrendWindowDays,
   TrendWindowRecurringRepo,
   TrendWindowSampleRepo,
   TrendWindowStats,
@@ -28,11 +29,13 @@ import {
 } from './presentation'
 
 interface Props {
-  /** 7 日确定性统计数据，加载中或失败时为 null。 */
+  /** 7/30 日确定性统计数据，加载中或失败时为 null。 */
   stats: TrendWindowStats | null
-  /** 可选 7 日 AI 风口简报；未生成（ABSENT）或加载失败时为 null，无缝保持纯净 2A 统计。 */
+  /** 可选 7 日 AI 风口简报；30 日模式、未生成（ABSENT）或加载失败时为 null，无缝保持纯净确定性统计。 */
   briefing?: TrendBriefing | null
-  /** 正在请求近 7 日统计。 */
+  /** 当前观察周期天数（7 或 30），缺省默认 7。 */
+  windowDays?: TrendWindowDays
+  /** 正在请求风向统计。 */
   loading: boolean
   /** 加载失败提示。 */
   error: string
@@ -42,6 +45,7 @@ interface Props {
 
 interface Emits {
   retry: []
+  updateWindowDays: [days: TrendWindowDays]
   openProject: [event: MouseEvent, fullName: string, targetDate?: string]
   openDate: [date: string]
 }
@@ -67,18 +71,31 @@ const emit = defineEmits<Emits>()
 const DEFAULT_SAMPLE_LIMIT = 3
 const DEFAULT_RECURRING_LIMIT = 5
 const TOP_LANGUAGE_LIMIT = 6
+const pulseLegendItems = [
+  { dot: 'solid', label: '更新' },
+  { dot: 'hollow', label: '同榜' },
+  { dot: 'missing', label: '缺采' },
+] as const
 const expandedCategories = ref<Record<string, boolean>>({})
 const recurringExpanded = ref(false)
 const scopeOpen = ref(false)
 
 watch(
-  () => props.stats?.anchorDate,
+  [() => props.stats?.anchorDate, () => props.windowDays ?? props.stats?.windowDays ?? 7],
   () => {
     expandedCategories.value = {}
     recurringExpanded.value = false
     scopeOpen.value = false
   },
 )
+
+const activeWindowDays = computed<TrendWindowDays>(() =>
+  props.windowDays === 30 || (props.windowDays === undefined && props.stats?.windowDays === 30)
+    ? 30
+    : 7,
+)
+const isMonthWindow = computed(() => activeWindowDays.value === 30)
+const isCompactPulse = computed(() => (props.stats?.dailyPulse.length ?? 0) > 10)
 
 const hasMoreRecurring = computed(
   () => (props.stats?.recurringRepos.length ?? 0) > DEFAULT_RECURRING_LIMIT,
@@ -287,6 +304,16 @@ function recurringTargetDate(repo: TrendWindowRecurringRepo): string | null {
   return null
 }
 
+function pulseHeatTone(day: TrendWindowDailyPulse): string {
+  if (day.status === 'MISSING') return 'is-missing'
+  if (day.status === 'UNCHANGED') return 'is-unchanged'
+  if (day.newFaceCount === null || day.itemCount <= 0) return 'is-updated heat-mid'
+  const ratio = day.newFaceCount / day.itemCount
+  if (ratio >= 0.45) return 'is-updated heat-high'
+  if (ratio >= 0.2) return 'is-updated heat-mid'
+  return 'is-updated heat-low'
+}
+
 function pulseSlotAriaLabel(day: TrendWindowDailyPulse): string {
   if (day.status === 'MISSING') return `${day.date}，当日缺采`
   if (day.status === 'UNCHANGED') {
@@ -342,24 +369,61 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
 </script>
 
 <template>
-  <section class="window-view" aria-label="七日风向观察">
-    <div v-if="loading && !stats" class="state" role="status">正在汇总七日风向统计…</div>
+  <section class="window-view" :aria-label="isMonthWindow ? '近 30 日风向观察' : '七日风向观察'">
+    <header class="window-head">
+      <div class="head-title">
+        <h2>{{ isMonthWindow ? '近 30 日风向观察' : '七日风向观察' }}</h2>
+        <span v-if="stats" class="status-tag" :class="stats.sampleStatus.toLowerCase()">
+          {{ windowCoverageLabel }}
+        </span>
+      </div>
+      <div class="head-controls">
+        <div class="window-cycle-switch" role="group" aria-label="观察周期切换">
+          <button
+            type="button"
+            class="cycle-btn"
+            :class="{ active: !isMonthWindow }"
+            :aria-pressed="!isMonthWindow"
+            @click="emit('updateWindowDays', 7)"
+          >
+            近 7 日
+          </button>
+          <button
+            type="button"
+            class="cycle-btn"
+            :class="{ active: isMonthWindow }"
+            :aria-pressed="isMonthWindow"
+            @click="emit('updateWindowDays', 30)"
+          >
+            近 30 日
+          </button>
+        </div>
+        <time v-if="stats" class="window-range"
+          >{{ stats.windowStart }} ～ {{ stats.windowEnd }}</time
+        >
+      </div>
+    </header>
+
+    <div v-if="loading && !stats" class="state" role="status">
+      正在汇总{{ isMonthWindow ? '近 30 日' : '七日' }}风向统计…
+    </div>
     <div v-else-if="error && !stats" class="state" role="alert">
       <p>{{ error }}</p>
-      <button type="button" class="retry-btn" @click="emit('retry')">重试统计</button>
+      <div class="state-actions">
+        <button type="button" class="retry-btn" @click="emit('retry')">重试统计</button>
+        <button
+          v-if="isMonthWindow"
+          type="button"
+          class="retry-btn secondary"
+          @click="emit('updateWindowDays', 7)"
+        >
+          切回近 7 日
+        </button>
+      </div>
     </div>
     <template v-else-if="stats">
-      <header class="window-head">
-        <div class="head-title">
-          <h2>七日风向观察</h2>
-          <span class="status-tag" :class="stats.sampleStatus.toLowerCase()">
-            {{ windowCoverageLabel }}
-          </span>
-        </div>
-        <time class="window-range">{{ stats.windowStart }} ～ {{ stats.windowEnd }}</time>
-      </header>
-
       <TrendWindowBriefing
+        v-if="!isMonthWindow"
         :briefing="briefing ?? null"
         :resolve-detail-href="resolveDetailHref"
         @open-project="(event, name, targetDate) => emit('openProject', event, name, targetDate)"
@@ -412,10 +476,18 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
         </div>
       </div>
 
-      <!-- 样本不足 3 份有效更新时外露温和提醒；常规样本脉搏与统计口径融为一体紧承 KPI 下方。 -->
+      <!-- 样本不足 3 份有效更新时外露温和提醒；30 日归档不足 30 期时展示渐进积累提示。 -->
       <p v-if="isSmallSample" class="small-sample-banner" role="status">
         当前窗口仅含 {{ effectiveDays }} 份有效更新（不足 3
         份），以下仅列举基础覆盖与代表项目，不做分类占比变化或风向排名。
+      </p>
+      <p
+        v-else-if="isMonthWindow && effectiveDays < 30"
+        class="progressive-banner"
+        role="status"
+      >
+        当前已归档 {{ effectiveDays }} 份有效更新，展示近 {{ effectiveDays }} 份累计风向（满 30
+        份后自动滚动更新，零模型费用）。
       </p>
 
       <section class="sample-base-card" aria-label="窗口样本脉搏与统计口径">
@@ -437,7 +509,55 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
           </button>
         </div>
 
-        <div v-if="stats.dailyPulse.length" class="pulse-rail" role="group" aria-label="逐日样本状态">
+        <!-- 30 日多周期（>10 格）：紧凑热力微条阵列（桌面单行、平板 15 列、手机 10 列），绝不撑破窄屏。 -->
+        <div
+          v-if="stats.dailyPulse.length && isCompactPulse"
+          class="pulse-heatmap-wrap"
+          role="group"
+          aria-label="近 30 日逐日样本热力脉搏"
+        >
+          <div class="pulse-heatmap-meta">
+            <span class="pulse-heatmap-span"
+              >{{ shortTrendDate(stats.windowStart) }} ～ {{ shortTrendDate(stats.windowEnd) }} ·
+              点击色块直达当日日刊</span
+            >
+            <span class="pulse-heatmap-legend" aria-hidden="true">
+              <span v-for="item in pulseLegendItems" :key="item.dot" class="legend-chip">
+                <i class="pulse-dot" :class="item.dot" />{{ item.label }}
+              </span>
+            </span>
+          </div>
+          <div
+            class="pulse-heatmap"
+            :style="{ '--pulse-cols': String(stats.dailyPulse.length) }"
+          >
+            <template v-for="day in stats.dailyPulse" :key="day.date">
+              <button
+                v-if="day.status !== 'MISSING'"
+                type="button"
+                class="pulse-heat-cell"
+                :class="pulseHeatTone(day)"
+                :title="pulseSlotAriaLabel(day)"
+                :aria-label="pulseSlotAriaLabel(day)"
+                @click="emit('openDate', day.date)"
+              />
+              <span
+                v-else
+                class="pulse-heat-cell is-missing"
+                role="img"
+                :title="pulseSlotAriaLabel(day)"
+                :aria-label="pulseSlotAriaLabel(day)"
+              />
+            </template>
+          </div>
+        </div>
+
+        <div
+          v-else-if="stats.dailyPulse.length"
+          class="pulse-rail"
+          role="group"
+          aria-label="逐日样本状态"
+        >
           <template v-for="day in stats.dailyPulse" :key="day.date">
             <button
               v-if="day.status !== 'MISSING'"
@@ -477,7 +597,10 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
         </div>
 
         <div v-if="scopeOpen" id="window-scope-notes" class="scope-notes">
-          <p>
+          <p v-if="isMonthWindow">
+            零模型费用 · 基于 005 派生索引轻聚合 · 收齐 30 份独立有效更新（最长回溯 45 个自然日硬刹车） · 非 GitHub 官方月榜。
+          </p>
+          <p v-else>
             零模型费用 · 收齐 7 份独立有效更新（最长回溯 10 个自然日硬刹车） · 非 GitHub 官方周榜。
           </p>
           <p v-if="stats.previousComparison">
@@ -750,7 +873,8 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
       >
         <div class="section-bar">
           <h3 id="window-breakout-heading">
-            本周爆发黑马<span class="section-count">（Top {{ stats.breakoutRepos.length }}）</span>
+            {{ isMonthWindow ? '近 30 日爆发黑马' : '本周爆发黑马'
+            }}<span class="section-count">（Top {{ stats.breakoutRepos.length }}）</span>
           </h3>
           <span class="section-denom">单日冲榜峰值 · 与多日上榜互补</span>
         </div>
@@ -909,6 +1033,7 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
                 <div
                   v-if="stats.dailyPulse.length"
                   class="trajectory-strip"
+                  :class="{ 'is-compact': isCompactPulse }"
                   role="img"
                   :aria-label="`在榜轨迹：${repo.appearedDates.map(shortTrendDate).join('、')}`"
                 >
@@ -974,6 +1099,12 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
 .state p {
   margin: 0 0 12px;
 }
+.state-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
 .retry-btn {
   display: inline-flex;
   align-items: center;
@@ -988,6 +1119,9 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   font-weight: 650;
   cursor: pointer;
 }
+.retry-btn.secondary {
+  background: var(--st-card-soft);
+}
 .retry-btn:hover {
   background: var(--st-card-hover);
 }
@@ -995,12 +1129,17 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   border-color: var(--st-accent);
   background: var(--st-card-hover);
 }
+.retry-btn:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
+}
 .window-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
+  gap: 10px 16px;
   margin: 26px 0 20px;
 }
 .head-title {
@@ -1008,6 +1147,58 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+.head-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.window-cycle-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--st-line-strong);
+  background: var(--st-card-soft);
+  gap: 2px;
+}
+.cycle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--st-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+.cycle-btn:hover {
+  background: var(--st-card-hover);
+  color: var(--st-ink);
+}
+.cycle-btn:active {
+  border-color: var(--st-accent);
+}
+.cycle-btn:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.cycle-btn.active {
+  background: var(--st-card);
+  border-color: var(--st-line-strong);
+  color: var(--st-ink-deep);
 }
 .window-head h2 {
   margin: 0;
@@ -1120,6 +1311,18 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   font-weight: 600;
   line-height: 1.55;
 }
+.progressive-banner {
+  margin: 14px 0 0;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--st-card-soft);
+  border: 1px solid var(--st-line);
+  color: var(--st-ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
 /* 方案 A：紧承 KPI 下方的一体化轻薄「样本脉搏与口径」底座卡，少一层割裂边框且直达跳日刊。 */
 .sample-base-card {
   margin-top: 14px;
@@ -1211,6 +1414,91 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
   gap: 6px;
+}
+/* 30 日多周期紧凑脉搏热力微条：桌面单行阵列、平板 15 列、手机 10 列，悬停浮现详情，点击直达日刊。 */
+.pulse-heatmap-wrap {
+  margin-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.pulse-heatmap-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 11.5px;
+  color: var(--st-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pulse-heatmap-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pulse-heatmap {
+  display: grid;
+  grid-template-columns: repeat(var(--pulse-cols, 30), minmax(0, 1fr));
+  gap: 4px;
+}
+.pulse-heat-cell {
+  display: block;
+  width: 100%;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: var(--st-card);
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    opacity 0.14s ease;
+}
+button.pulse-heat-cell {
+  cursor: pointer;
+}
+.pulse-heat-cell.is-updated {
+  background: var(--st-accent);
+}
+.pulse-heat-cell.is-updated.heat-low {
+  opacity: 0.55;
+}
+.pulse-heat-cell.is-updated.heat-mid {
+  opacity: 0.78;
+}
+.pulse-heat-cell.is-updated.heat-high {
+  opacity: 1;
+}
+button.pulse-heat-cell.is-updated:hover {
+  opacity: 1;
+  border-color: var(--st-ink-deep);
+}
+.pulse-heat-cell.is-unchanged {
+  background: transparent;
+  border: 1.5px solid var(--st-line-strong);
+}
+button.pulse-heat-cell.is-unchanged:hover {
+  background: var(--st-card-hover);
+  border-color: var(--st-accent);
+}
+.pulse-heat-cell.is-missing {
+  background: transparent;
+  border: 1px dashed var(--st-line);
+  opacity: 0.65;
+}
+button.pulse-heat-cell:active {
+  border-color: var(--st-accent);
+}
+button.pulse-heat-cell:focus-visible {
+  outline: none;
+  border-color: var(--st-ink-deep);
+  box-shadow: inset 0 0 0 1px var(--st-ink-deep);
 }
 .pulse-slot {
   display: flex;
@@ -1734,6 +2022,15 @@ button.pulse-slot:focus-visible {
   flex: none;
   max-width: 100%;
 }
+.trajectory-strip.is-compact {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.trajectory-strip.is-compact .trajectory-cell {
+  width: 6px;
+  height: 10px;
+  border-radius: 2px;
+}
 .trajectory-label {
   margin-right: 2px;
   color: var(--st-muted);
@@ -1912,6 +2209,12 @@ button.pulse-slot:focus-visible {
 .stars .el-icon {
   color: var(--st-star-ink);
 }
+@media (max-width: 1023px) {
+  .pulse-heatmap {
+    grid-template-columns: repeat(15, minmax(0, 1fr));
+    gap: 5px;
+  }
+}
 @media (max-width: 820px) {
   .kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1963,6 +2266,17 @@ button.pulse-slot:focus-visible {
   .pulse-rail {
     grid-template-columns: repeat(auto-fit, minmax(60px, 1fr));
     gap: 5px;
+  }
+  .pulse-heatmap {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .pulse-heat-cell {
+    height: 24px;
+  }
+  .cycle-btn {
+    height: 32px;
+    padding: 0 12px;
   }
   .category-item {
     padding: 16px;

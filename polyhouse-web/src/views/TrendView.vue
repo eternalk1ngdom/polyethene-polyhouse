@@ -7,6 +7,7 @@ import {
   isTrendDate,
   trendArchiveSorts,
   type TrendArchiveSort,
+  type TrendWindowDays,
 } from '../api/trend'
 import ArchiveDatePicker, {
   type ArchiveDateLegendItem,
@@ -63,6 +64,7 @@ const activeView = computed<TrendPrimaryView>(() => {
 })
 const isWindowView = computed(() => directory.value && activeView.value === 'window')
 const isArchiveView = computed(() => directory.value && activeView.value === 'archive')
+const windowDays = computed<TrendWindowDays>(() => (route.query.wdays === '30' ? 30 : 7))
 const edition = computed(() => (directory.value ? route.query.date : route.params.date))
 const {
   report,
@@ -85,7 +87,7 @@ const {
   windowError,
   loadingWindow,
   loadWindow,
-} = useTrendEdition(edition, directory, isWindowView)
+} = useTrendEdition(edition, directory, isWindowView, windowDays)
 const selectedDate = computed(() => (isTrendDate(edition.value) ? edition.value : ''))
 const effectiveLatestDate = computed(() => latestDate.value ?? report.value?.periodKey ?? null)
 const anchorDate = computed(() => selectedDate.value || effectiveLatestDate.value || '')
@@ -114,10 +116,14 @@ const calendarDateMarkers = computed<ReadonlyMap<string, ArchiveDateMarker>>(() 
 })
 const windowHighlightRange = computed(() => {
   if (!isWindowView.value || !anchorDate.value) return null
-  if (windowStats.value && windowStats.value.anchorDate === anchorDate.value) {
+  if (
+    windowStats.value &&
+    windowStats.value.anchorDate === anchorDate.value &&
+    windowStats.value.windowDays === windowDays.value
+  ) {
     return { start: windowStats.value.windowStart, end: windowStats.value.windowEnd }
   }
-  return buildTrailingDateRange(anchorDate.value, 7)
+  return buildTrailingDateRange(anchorDate.value, windowDays.value)
 })
 /** 页头实时展示的有效锚点日期：风向视图跟随窗口锚点，日报视图跟随已加载期号。 */
 const headerDate = computed(() => {
@@ -260,6 +266,7 @@ function directoryLocation(
   fresh = false,
   rising = false,
   archivePatch?: ArchiveQueryPatch,
+  daysOverride?: TrendWindowDays,
 ) {
   if (view === 'archive') {
     return {
@@ -271,6 +278,7 @@ function directoryLocation(
       },
     }
   }
+  const targetWindowDays = daysOverride ?? windowDays.value
   return {
     name: starTide.name,
     query: {
@@ -280,6 +288,7 @@ function directoryLocation(
       fresh: view === 'window' ? undefined : fresh ? '1' : undefined,
       rising: view === 'window' ? undefined : rising ? '1' : undefined,
       view: view === 'window' ? 'window' : undefined,
+      wdays: view === 'window' && targetWindowDays === 30 ? '30' : undefined,
       at,
     },
   }
@@ -353,6 +362,7 @@ function detailLocation(name: string, targetDate?: string) {
       fresh: inWindowContext.value ? undefined : onlyNew.value ? '1' : undefined,
       rising: inWindowContext.value ? undefined : onlyRising.value ? '1' : undefined,
       view: inWindowContext.value ? 'window' : undefined,
+      wdays: inWindowContext.value && windowDays.value === 30 ? '30' : undefined,
       windowDate:
         inWindowContext.value && windowAnchor && period && windowAnchor !== period
           ? windowAnchor
@@ -396,6 +406,23 @@ async function openProject(event: MouseEvent, name: string, targetDate?: string)
   )
   await router.replace({ ...origin, state: { tideScroll: window.scrollY }, force: true })
   await router.push({ ...destination, state: { tideOrigin: router.currentRoute.value.fullPath } })
+}
+/** 从风向页头部切换 7 日 / 30 日观察周期并同步至 URL。 */
+function selectWindowDays(nextDays: TrendWindowDays) {
+  if (nextDays === windowDays.value) return
+  void router.replace(
+    directoryLocation(
+      selectedDate.value,
+      '',
+      '',
+      undefined,
+      'window',
+      false,
+      false,
+      undefined,
+      nextDays,
+    ),
+  )
 }
 /** 开源资料库查询条件变动时同步更新 URL query，确保刷新与详情返回零丢失。 */
 function updateArchiveQuery(patch: ArchiveQueryPatch) {
@@ -668,12 +695,14 @@ watch(
           v-if="isWindowView"
           :stats="windowStats"
           :briefing="windowBriefing"
+          :window-days="windowDays"
           :loading="loadingWindow"
           :error="windowError"
           :resolve-detail-href="
             (name, targetDate) => router.resolve(detailLocation(name, targetDate)).href
           "
           @retry="loadWindow()"
+          @update-window-days="selectWindowDays"
           @open-project="openProject"
           @open-date="openDailyDate"
         />

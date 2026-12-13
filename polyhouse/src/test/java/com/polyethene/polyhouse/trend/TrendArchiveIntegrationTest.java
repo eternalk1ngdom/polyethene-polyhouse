@@ -162,7 +162,7 @@ class TrendArchiveIntegrationTest {
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithStarsOffset("2026-11-16T01:00:00Z", 50));
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithSwappedRanks("2026-11-16T03:00:00Z"));
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-11-14T02:00:00Z"));
-        var stats = reports.window(new TrendWindowQueryDTO(null, null));
+        var stats = reports.window(new TrendWindowQueryDTO(null, null, null));
         assertThat(stats.anchorDate()).isEqualTo(LocalDate.of(2026, 11, 16));
         assertThat(stats.coveredDays()).isEqualTo(2);
         assertThat(stats.effectiveDays()).isEqualTo(2);
@@ -175,7 +175,7 @@ class TrendArchiveIntegrationTest {
 
         // 11-17 发布与 11-16 同排名同成员（即使滚动 24h starsAdded 微调）的真实冻榜快照：有效更新仍为 2 份，11-17 归入 duplicateDates 且单日日报标 UNCHANGED。
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collectionWithSwappedRanks("2026-11-17T02:00:00Z", 15));
-        var frozenWindow = reports.window(new TrendWindowQueryDTO(null, null));
+        var frozenWindow = reports.window(new TrendWindowQueryDTO(null, null, null));
         assertThat(frozenWindow.anchorDate()).isEqualTo(LocalDate.of(2026, 11, 17));
         assertThat(frozenWindow.effectiveDays()).isEqualTo(2);
         assertThat(frozenWindow.duplicateDates()).containsExactly(LocalDate.of(2026, 11, 17));

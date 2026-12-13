@@ -743,4 +743,64 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
       })
     }
   })
+
+  await t.test('近 30 日模式渲染紧凑热力微条阵列、渐进提示、零 AI 简报并触发周期切换事件', async (st) => {
+    const pulse30 = Array.from({ length: 30 }, (_, idx) => {
+      const dayNum = String(idx + 1).padStart(2, '0')
+      const dateStr = `2026-11-${dayNum}`
+      if (idx === 10) return { date: dateStr, status: 'MISSING', duplicateOfDate: null, itemCount: 0, newFaceCount: null }
+      if (idx === 15) return { date: dateStr, status: 'UNCHANGED', duplicateOfDate: '2026-11-15', itemCount: 15, newFaceCount: null }
+      return { date: dateStr, status: 'UPDATED', duplicateOfDate: null, itemCount: 15, newFaceCount: idx === 0 ? null : 5 }
+    })
+    const switchedDays = []
+    const openedDates = []
+    const { root } = mountHeadless(st, OverviewComp, {
+      stats: makeWindowPayload({
+        windowDays: 30,
+        coveredDays: 18,
+        effectiveDays: 18,
+        naturalSpanDays: 30,
+        windowStart: '2026-11-01',
+        windowEnd: '2026-11-30',
+        anchorDate: '2026-11-30',
+        dailyPulse: pulse30,
+        previousComparison: null,
+      }),
+      windowDays: 30,
+      briefing: null,
+      loading: false,
+      error: '',
+      resolveDetailHref: (name, targetDate) =>
+        `#/tools/star-tide/${targetDate ?? '2026-11-30'}/${name}?view=window&wdays=30`,
+      onUpdateWindowDays: (days) => switchedDays.push(days),
+      onOpenDate: (targetDate) => openedDates.push(targetDate),
+    })
+
+    const fullText = collectText(root)
+    assert.ok(fullText.includes('近 30 日风向观察'))
+    assert.ok(fullText.includes('当前已归档 18 份有效更新，展示近 18 份累计风向'))
+    assert.ok(fullText.includes('近 30 日爆发黑马'))
+
+    // 超过 10 格自动切换为紧凑热力阵列，绝不退回宽槽 pulse-rail
+    const heatmaps = findAll(root, (n) => n.props?.class === 'pulse-heatmap')
+    assert.equal(heatmaps.length, 1)
+    assert.equal(findAll(root, (n) => n.props?.class === 'pulse-rail').length, 0)
+    const heatCells = findAll(
+      heatmaps[0],
+      (n) => typeof n.props?.class === 'string' && n.props.class.split(/\s+/).includes('pulse-heat-cell'),
+    )
+    assert.equal(heatCells.length, 30)
+    // 点击第一个有效日热力色块直接触发跳转日刊
+    heatCells[0].props.onClick()
+    assert.deepEqual(openedDates, ['2026-11-01'])
+
+    // 点击「近 7 日」切换按钮回传 7
+    const cycleBtns = findAll(
+      root,
+      (n) => typeof n.props?.class === 'string' && n.props.class.split(/\s+/).includes('cycle-btn'),
+    )
+    assert.equal(cycleBtns.length, 2)
+    cycleBtns[0].props.onClick()
+    assert.deepEqual(switchedDays, [7])
+  })
 })

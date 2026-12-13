@@ -214,12 +214,12 @@ class TrendReportServiceTest {
     @ParameterizedTest(name = "拒绝非法窗口查询：periodType={0}, periodKey={1}")
     @CsvSource(value = {"WEEKLY, null", "DAILY, 2026-02-30"}, nullValues = "null")
     void rejectsInvalidWindowQueryBeforeDatabase(String periodType, String periodKey) {
-        assertCode(() -> service.window(new TrendWindowQueryDTO(periodType, periodKey)), ErrorCode.INVALID_PARAMETER);
+        assertCode(() -> service.window(new TrendWindowQueryDTO(periodType, periodKey, null)), ErrorCode.INVALID_PARAMETER);
         verifyNoInteractions(mapper);
     }
 
     @Test void windowStatsReadsBoundedSevenDayRangeAndRejectsDamagedArchive() throws Exception {
-        assertCode(() -> service.window(new TrendWindowQueryDTO("DAILY", null)), ErrorCode.NOT_FOUND);
+        assertCode(() -> service.window(new TrendWindowQueryDTO("DAILY", null, null)), ErrorCode.NOT_FOUND);
 
         var view = TrendFixture.report();
         LocalDate anchor = view.periodKey();
@@ -227,7 +227,7 @@ class TrendReportServiceTest {
         var full = new TrendReportRecord(view.reportId(), anchor, null, TrendFixture.json().writeValueAsString(view));
         when(mapper.latestHeader()).thenReturn(header);
         when(mapper.publishedRange(anchor.minusDays(19), anchor)).thenReturn(List.of(full));
-        var stats = service.window(new TrendWindowQueryDTO(null, null));
+        var stats = service.window(new TrendWindowQueryDTO(null, null, null));
         assertThat(stats.anchorDate()).isEqualTo(anchor);
         assertThat(stats.coveredDays()).isEqualTo(1);
         assertThat(stats.effectiveDays()).isEqualTo(1);
@@ -238,7 +238,7 @@ class TrendReportServiceTest {
         service.evictHotCache();
         when(mapper.publishedRange(anchor.minusDays(19), anchor))
                 .thenReturn(List.of(full, new TrendReportRecord("bad-id", anchor.minusDays(1), null, "{}")));
-        assertCode(() -> service.window(new TrendWindowQueryDTO("DAILY", null)), ErrorCode.SERVICE_UNAVAILABLE);
+        assertCode(() -> service.window(new TrendWindowQueryDTO("DAILY", null, null)), ErrorCode.SERVICE_UNAVAILABLE);
     }
 
     @Test void reportEnrichesPresenceFromPriorSevenDaysAndDegradesGracefullyOnHistoryFailure() throws Exception {

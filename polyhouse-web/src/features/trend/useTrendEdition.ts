@@ -11,6 +11,7 @@ import {
   type TrendPeriodStatus,
   type TrendPeriods,
   type TrendReport,
+  type TrendWindowDays,
   type TrendWindowStats,
 } from '../../api/trend'
 import {
@@ -109,11 +110,12 @@ export type TrendDateResolveResult =
   | { status: 'missing'; date: string; nearestDate: string | null }
   | { status: 'error'; message: string }
 
-/** 目录和详情共用当前期的快照。切期取消旧请求、复用同标签页共享有界缓存与轻量防抖，离开星潮仅中止在途请求。 */
+/** 目录和详情共用当前期的快照。切期或切 7/30 日周期取消旧请求、复用共享有界缓存与轻量防抖，离开星潮仅中止在途请求。 */
 export function useTrendEdition(
   edition: ComputedRef<unknown>,
   inDirectory: ComputedRef<boolean>,
   windowVisible: ComputedRef<boolean>,
+  windowDays?: ComputedRef<TrendWindowDays>,
 ) {
   const report = ref<TrendReport | null>(null)
   const reportError = ref('')
@@ -286,8 +288,17 @@ export function useTrendEdition(
     }
   }
 
+  function currentWindowDays(): TrendWindowDays {
+    return windowDays?.value === 30 ? 30 : 7
+  }
+
+  function windowCacheKey(anchorKey: string, days: TrendWindowDays): string {
+    return `${days}:${anchorKey}`
+  }
+
   async function fetchWindow(anchorKey?: string, bypassCache = false) {
     const key = anchorKey ?? report.value?.periodKey
+    const days = currentWindowDays()
     clearWindowDebounce()
     windowRequest?.abort()
     briefingRequest?.abort()
@@ -298,38 +309,50 @@ export function useTrendEdition(
       windowBriefing.value = null
       return
     }
+    const cacheKey = windowCacheKey(key, days)
     if (!bypassCache) {
-      const cached = windowStatsCache.get(key)
+      const cached = windowStatsCache.get(cacheKey)
       if (cached.hit) {
         windowStats.value = cached.value
-        void loadBriefing(key, false)
+        if (days === 7) {
+          void loadBriefing(key, false)
+        } else {
+          windowBriefing.value = null
+        }
         return
       }
     }
     if (Date.now() < windowBlockedUntil) {
       windowStats.value = null
       windowBriefing.value = null
-      windowError.value = '近 7 日统计请求过于频繁，请稍后重试。'
+      windowError.value = `近 ${days} 日统计请求过于频繁，请稍后重试。`
       return
     }
     const request = new AbortController()
     windowRequest = request
     loadingWindow.value = true
-    void loadBriefing(key, bypassCache)
+    if (days === 7) {
+      void loadBriefing(key, bypassCache)
+    } else {
+      // 30 日风向严守零 AI 费用原则，不请求 7 日风口简报。
+      windowBriefing.value = null
+    }
     try {
-      const result = await getTrendWindow(key, request.signal)
+      const result = await getTrendWindow(key, request.signal, days)
       if (!request.signal.aborted) {
         windowStats.value = result
-        windowStatsCache.set(key, result, EDITION_CACHE_TTL_MS)
+        windowStatsCache.set(cacheKey, result, EDITION_CACHE_TTL_MS)
       }
     } catch (failure: unknown) {
       if (request.signal.aborted) return
       windowStats.value = null
       if (failure instanceof ApiError && failure.status === 429) {
         windowBlockedUntil = Date.now() + (failure.retryAfterSeconds ?? 2) * 1000
-        windowError.value = '近 7 日统计请求过于频繁，请稍后重试。'
+        windowError.value = `近 ${days} 日统计请求过于频繁，请稍后重试。`
+      } else if (failure instanceof ApiError && failure.status === 503 && failure.message) {
+        windowError.value = failure.message
       } else {
-        windowError.value = '近 7 日榜内统计暂时无法读取，不影响当期日报阅读。'
+        windowError.value = `近 ${days} 日榜内统计暂时无法读取，不影响当期日报阅读。`
       }
     } finally {
       if (!request.signal.aborted) loadingWindow.value = false
@@ -337,7 +360,8 @@ export function useTrendEdition(
   }
 
   function scheduleWindowLoad(anchorKey: string, debounce: boolean) {
-    if (!debounce || windowStatsCache.hasFresh(anchorKey)) {
+    const days = currentWindowDays()
+    if (!debounce || windowStatsCache.hasFresh(windowCacheKey(anchorKey, days))) {
       void fetchWindow(anchorKey, false)
       return
     }
@@ -699,18 +723,22 @@ export function useTrendEdition(
     },
     { immediate: true },
   )
-  // 仅当用户切换到「近 7 日风向」视图且当期锚点就绪时才按需加载；若日报刚从缓存秒切，对未缓存窗口做轻防抖防连点打满接口。
+  // 仅当用户切换到「趋势风向」视图且当期锚点就绪时才按需加载；切期或切换 7/30 日自动复用独立缓存或取消旧请求。
   watch(
-    [windowVisible, () => report.value?.periodKey],
-    ([visible, periodKey], previous) => {
+    [windowVisible, () => report.value?.periodKey, () => currentWindowDays()],
+    ([visible, periodKey, days], previous) => {
       if (!visible) {
         clearWindowDebounce()
         return
       }
       if (!periodKey) return
-      if (windowStats.value?.anchorDate === periodKey) return
+      if (windowStats.value?.anchorDate === periodKey && windowStats.value?.windowDays === days) {
+        return
+      }
       const prevVisible = Boolean(previous?.[0])
-      scheduleWindowLoad(periodKey, prevVisible && lastReportFromCache)
+      const prevDays = previous?.[2]
+      const daysChanged = prevDays !== undefined && prevDays !== days
+      scheduleWindowLoad(periodKey, !daysChanged && prevVisible && lastReportFromCache)
     },
     { immediate: true },
   )

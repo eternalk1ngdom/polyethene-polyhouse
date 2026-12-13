@@ -370,7 +370,10 @@ export interface TrendWindowPreviousComparison {
   categoryComparisons: TrendWindowCategoryComparison[]
 }
 
-/** 7 日榜内风向确定性统计视图，全部指标来自已发布日报快照。 */
+/** 支持的风向统计目标有效更新天数（7 日 / 30 日）。 */
+export type TrendWindowDays = 7 | 30
+
+/** 7/30 日榜内风向确定性统计视图，全部指标来自已发布日报快照或 005 派生轻表。 */
 export interface TrendWindowStats {
   periodType: 'DAILY'
   anchorDate: string
@@ -619,7 +622,7 @@ function windowCategoryStat(value: unknown): TrendWindowCategoryStat {
 function windowRecurringRepo(value: unknown): TrendWindowRecurringRepo {
   const row = object(value)
   const { fullName, repoUrl } = repoIdentity(row)
-  const appearedDates = list(row.appearedDates, 7, date)
+  const appearedDates = list(row.appearedDates, MAX_WINDOW_EFFECTIVE_DAYS, date)
   return {
     repositoryId: optional(row.repositoryId, text),
     identityVerified: truth(row.identityVerified),
@@ -642,7 +645,7 @@ function windowRecurringRepo(value: unknown): TrendWindowRecurringRepo {
     appearedHistory:
       row.appearedHistory === undefined || row.appearedHistory === null
         ? []
-        : list(row.appearedHistory, 10, windowAppearancePoint),
+        : list(row.appearedHistory, MAX_WINDOW_EFFECTIVE_DAYS, windowAppearancePoint),
   }
 }
 
@@ -705,14 +708,16 @@ function windowPreviousComparison(value: unknown): TrendWindowPreviousComparison
   }
 }
 
-/** 7 日窗口分类统计列表上限：留出温和扩展余量，避免后端新增分类时前端硬编码 8 触发 502。 */
+/** 7/30 日窗口统计列表有界上限，兼顾 30 日弹性窗（最多 45 自然日）与防畸形大包护栏。 */
 const MAX_WINDOW_CATEGORIES = 32
 const MAX_WINDOW_LANGUAGES = 64
+const MAX_WINDOW_EFFECTIVE_DAYS = 30
+const MAX_WINDOW_NATURAL_SPAN = 45
 
 function windowStats(value: unknown): TrendWindowStats {
   const row = object(value)
   const coveredDays = whole(row.coveredDays)
-  const coveredDates = list(row.coveredDates, 7, date)
+  const coveredDates = list(row.coveredDates, MAX_WINDOW_EFFECTIVE_DAYS, date)
   const windowDays = whole(row.windowDays)
   return {
     periodType: choice(row.periodType, ['DAILY']),
@@ -722,7 +727,7 @@ function windowStats(value: unknown): TrendWindowStats {
     windowDays,
     coveredDays,
     coveredDates,
-    missingDates: list(row.missingDates, 10, date),
+    missingDates: list(row.missingDates, MAX_WINDOW_NATURAL_SPAN, date),
     sampleStatus: choice(row.sampleStatus, windowSampleStatuses),
     anchorSummary: windowAnchorSummary(row.anchorSummary),
     windowSummary: windowSummary(row.windowSummary),
@@ -739,15 +744,15 @@ function windowStats(value: unknown): TrendWindowStats {
     effectiveDates:
       row.effectiveDates === undefined || row.effectiveDates === null
         ? coveredDates
-        : list(row.effectiveDates, 7, date),
+        : list(row.effectiveDates, MAX_WINDOW_EFFECTIVE_DAYS, date),
     duplicateDates:
       row.duplicateDates === undefined || row.duplicateDates === null
         ? []
-        : list(row.duplicateDates, 10, date),
+        : list(row.duplicateDates, MAX_WINDOW_NATURAL_SPAN, date),
     dailyPulse:
       row.dailyPulse === undefined || row.dailyPulse === null
         ? []
-        : list(row.dailyPulse, 10, windowDailyPulse),
+        : list(row.dailyPulse, MAX_WINDOW_NATURAL_SPAN, windowDailyPulse),
     breakoutRepos:
       row.breakoutRepos === undefined || row.breakoutRepos === null
         ? []
@@ -779,12 +784,14 @@ export function getTrendPeriodsByMonth(
   return apiRequest({ url: '/trend/periods', params: { month }, signal }, periods)
 }
 
-/** 公共 7 日榜内风向统计不携带会话，零模型调用，只基于已入库日报做确定性聚合。 */
+/** 公共 7/30 日榜内风向统计不携带会话，零模型调用；默认 7 日不传 days 保持向后兼容。 */
 export function getTrendWindow(
   periodKey?: string,
   signal?: AbortSignal,
+  days: TrendWindowDays = 7,
 ): Promise<TrendWindowStats> {
-  return apiRequest({ url: '/trend/window', params: { periodKey }, signal }, windowStats)
+  const params = days === 30 ? { periodKey, days: 30 } : { periodKey }
+  return apiRequest({ url: '/trend/window', params, signal }, windowStats)
 }
 
 function repoHistoryPoint(value: unknown): TrendRepoHistoryPoint {

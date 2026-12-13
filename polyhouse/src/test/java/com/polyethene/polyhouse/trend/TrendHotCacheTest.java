@@ -125,9 +125,9 @@ class TrendHotCacheTest {
         verify(mapper, times(0)).published(anchor);
 
         // 2. window：连续查询最新与指定锚点日均复用热点缓存。
-        assertThat(service.window(new TrendWindowQueryDTO("DAILY", null)).anchorDate()).isEqualTo(anchor);
-        assertThat(service.window(new TrendWindowQueryDTO("DAILY", null)).anchorDate()).isEqualTo(anchor);
-        assertThat(service.window(new TrendWindowQueryDTO("DAILY", anchor.toString())).anchorDate()).isEqualTo(anchor);
+        assertThat(service.window(new TrendWindowQueryDTO("DAILY", null, null)).anchorDate()).isEqualTo(anchor);
+        assertThat(service.window(new TrendWindowQueryDTO("DAILY", null, null)).anchorDate()).isEqualTo(anchor);
+        assertThat(service.window(new TrendWindowQueryDTO("DAILY", anchor.toString(), null)).anchorDate()).isEqualTo(anchor);
         verify(mapper, times(1)).latestHeader();
         verify(mapper, times(1)).publishedRange(anchor.minusDays(19), anchor);
 
@@ -164,7 +164,7 @@ class TrendHotCacheTest {
         archive.publish(pubId, new TrendCollection(now.get(), List.of(new TrendCollection.Project(project, null, ""))));
 
         service.report(new TrendReportQueryDTO(null, null));
-        service.window(new TrendWindowQueryDTO("DAILY", null));
+        service.window(new TrendWindowQueryDTO("DAILY", null, null));
         service.periods(new TrendPeriodsQueryDTO("DAILY", null, 14, null));
         verify(mapper, times(3)).latest();
         verify(mapper, times(2)).latestHeader();

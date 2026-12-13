@@ -333,6 +333,20 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
             var badSort = call("GET", "/api/trend/archive/search?sort=hacked", null, null);
             assertThat(badSort.statusCode()).isEqualTo(400);
             assertThat(badSort.headers().firstValue("Cache-Control")).contains("no-store");
+
+            // 验证 30 日多周期风向直读 005 派生轻表：返回 windowDays=30、渐进有效天数、零跨月环比与公共缓存，非法 days 返 400 + no-store。
+            var monthWindow = call("GET", "/api/trend/window?days=30", null, null);
+            assertThat(monthWindow.statusCode()).isEqualTo(200);
+            assertThat(monthWindow.headers().firstValue("Cache-Control")).contains("max-age=60, public");
+            var monthBody = data(monthWindow);
+            assertThat(monthBody.path("windowDays").asInt()).isEqualTo(30);
+            assertThat(monthBody.path("effectiveDays").asInt()).isEqualTo(2);
+            assertThat(monthBody.has("previousComparison")).isFalse();
+            assertThat(monthBody.path("windowSummary").path("uniqueRepoCount").asInt()).isEqualTo(2);
+
+            var badDays = call("GET", "/api/trend/window?days=14", null, null);
+            assertThat(badDays.statusCode()).isEqualTo(400);
+            assertThat(badDays.headers().firstValue("Cache-Control")).contains("no-store");
         } finally {
             if (migrated) {
                 jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_appearance");

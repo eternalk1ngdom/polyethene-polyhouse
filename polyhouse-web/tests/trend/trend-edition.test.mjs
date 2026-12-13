@@ -1174,3 +1174,62 @@ test('useTrendEdition 合并首屏、按月与单日日报中的逐期变动状�
     duplicateOfDate: '2026-11-29',
   })
 })
+
+test('多周期风向在 7 日与 30 日间独立缓存，且 30 日模式绝不触发 AI 简报请求', async (t) => {
+  t.after(resetHandlers)
+  const windowRequests = []
+  const briefingRequests = []
+  handlers.getTrendReport = async (day) => makeReport(day ?? '2026-12-08')
+  handlers.getTrendPeriods = async () => ({
+    periodType: 'DAILY',
+    items: ['2026-12-08'],
+    nextBefore: null,
+    earliestDate: '2026-12-08',
+    latestDate: '2026-12-08',
+  })
+  handlers.getTrendWindow = async (day, _signal, days = 7) => {
+    windowRequests.push({ day, days })
+    return { ...makeWindowStats(day), windowDays: days }
+  }
+  handlers.getTrendBriefing = async (day) => {
+    briefingRequests.push(day)
+    return makeBriefing(day, 'READY')
+  }
+
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const daysRef = ref(7)
+  const state = scope.run(() =>
+    useTrendEdition(
+      computed(() => '2026-12-08'),
+      computed(() => true),
+      computed(() => true),
+      computed(() => daysRef.value),
+    ),
+  )
+
+  await flushMicrotasks()
+  assert.equal(state.windowStats.value?.windowDays, 7)
+  assert.equal(state.windowBriefing.value?.headline, '2026-12-08 简报')
+  assert.deepEqual(windowRequests, [{ day: '2026-12-08', days: 7 }])
+  assert.deepEqual(briefingRequests, ['2026-12-08'])
+
+  // 切至 30 日：发起 days=30 请求，清空简报且不额外请求 /api/trend/briefing
+  daysRef.value = 30
+  await flushMicrotasks()
+  assert.equal(state.windowStats.value?.windowDays, 30)
+  assert.equal(state.windowBriefing.value, null)
+  assert.deepEqual(windowRequests, [
+    { day: '2026-12-08', days: 7 },
+    { day: '2026-12-08', days: 30 },
+  ])
+  assert.deepEqual(briefingRequests, ['2026-12-08'])
+
+  // 切回 7 日：直接命中独立缓存，不再重发窗口请求，且恢复 7 日简报
+  daysRef.value = 7
+  await flushMicrotasks()
+  assert.equal(state.windowStats.value?.windowDays, 7)
+  assert.equal(state.windowBriefing.value?.headline, '2026-12-08 简报')
+  assert.equal(windowRequests.length, 2)
+  assert.equal(briefingRequests.length, 1)
+})
