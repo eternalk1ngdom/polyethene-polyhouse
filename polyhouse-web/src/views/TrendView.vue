@@ -146,6 +146,7 @@ const headerMeta = computed(() => {
     date: headerDate.value,
     windowStart: windowStats.value?.windowStart ?? windowHighlightRange.value?.start ?? null,
     windowEnd: windowStats.value?.anchorDate ?? windowHighlightRange.value?.end ?? null,
+    windowDays: windowDays.value,
   })
 })
 /** 全站开源资料库 URL 同步查询态，确保进入详情再返回原样还原搜索词、筛选条件与页码。 */
@@ -1227,11 +1228,19 @@ watch(
   padding: 4px 10px;
   border: 1px solid var(--st-line-strong);
   border-radius: 9px;
-  background: var(--st-card);
+  background-color: var(--st-card);
   color: var(--st-ink);
+  color-scheme: light dark;
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 550;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+.filter-select:hover {
+  background-color: var(--st-card-hover);
 }
 .filter-select:focus-visible {
   outline: none;
@@ -1272,12 +1281,19 @@ watch(
 .filter-pill:active:not(:disabled) {
   border-color: var(--st-accent);
 }
-.filter-pill.active {
+/* 显式覆写激活悬停态，避免 :hover:not(:disabled) 的更高特异性冲掉选中底色造成低对比度。 */
+.filter-pill.active,
+.filter-pill.active:hover:not(:disabled) {
   background: var(--st-accent-solid);
   border-color: var(--st-accent-solid);
   color: var(--st-on-accent);
 }
-.filter-pill.rising-toggle.active {
+.filter-pill.active:hover:not(:disabled) {
+  background: var(--st-accent-solid-hover);
+  border-color: var(--st-accent-solid-hover);
+}
+.filter-pill.rising-toggle.active,
+.filter-pill.rising-toggle.active:hover:not(:disabled) {
   background: var(--st-warn-bg);
   border-color: var(--st-warn-ink);
   color: var(--st-warn-ink);
@@ -1370,6 +1386,7 @@ watch(
   color: var(--st-muted);
 }
 .status-tag--unchanged {
+  min-height: 28px;
   cursor: pointer;
   font-family: inherit;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -1528,16 +1545,20 @@ watch(
   .cover-sub {
     font-size: 12px;
   }
+  .cover-action-link {
+    min-height: 32px;
+    padding: 0 12px;
+  }
   .cover-watermark {
     right: 14px;
-    top: auto;
-    bottom: 10px;
+    top: 14px;
+    bottom: auto;
     transform: none;
     gap: 2px;
   }
   .cover-watermark-day {
-    font-size: clamp(38px, 12vw, 52px);
-    opacity: 0.075;
+    font-size: clamp(34px, 10.5vw, 46px);
+    opacity: 0.07;
   }
 }
 @media (max-width: 620px) {

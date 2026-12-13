@@ -7,6 +7,7 @@ import {
   dataUrl,
   findAll,
   mountHeadless,
+  patchGlobal,
   typeScriptModuleUrl,
 } from '../helpers/test-runtime.mjs'
 
@@ -141,5 +142,23 @@ test('TrendRssDialog 展示跳冻榜说明、支持按赛道切换订阅链接�
     )[0]
     closeBtn.props.onClick()
     assert.equal(closedCount, 1)
+  })
+
+  await t.test('弹窗打开时锁定页面背景滚动并在关闭或卸载时原样恢复', async (st) => {
+    const fakeBody = { style: { overflow: 'auto' } }
+    patchGlobal(st, 'document', {
+      body: fakeBody,
+      activeElement: null,
+      addEventListener() {},
+      removeEventListener() {},
+    })
+    mountHeadless(st, DialogComp, { open: false })
+    assert.equal(fakeBody.style.overflow, 'auto')
+
+    const { unmount } = mountHeadless(st, DialogComp, { open: true })
+    await nextTick()
+    assert.equal(fakeBody.style.overflow, 'hidden')
+    unmount()
+    assert.equal(fakeBody.style.overflow, 'auto')
   })
 })

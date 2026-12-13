@@ -21,9 +21,14 @@ const emit = defineEmits<Emits>()
 const selectedCat = ref('')
 const copied = ref(false)
 const copyHint = ref('')
+const dialogEl = ref<HTMLElement | null>(null)
 const urlInput = ref<HTMLInputElement | null>(null)
 const closeButton = ref<HTMLButtonElement | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
+let previousBodyOverflow: string | null = null
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 const categoryOptions = trendCategoryKeys.map((key) => ({
   key,
@@ -45,10 +50,50 @@ function clearCopiedState() {
   copyHint.value = ''
 }
 
+function lockBodyScroll() {
+  if (typeof document === 'undefined' || !document.body) return
+  if (previousBodyOverflow === null) {
+    previousBodyOverflow = document.body.style.overflow
+  }
+  document.body.style.overflow = 'hidden'
+}
+
+function unlockBodyScroll() {
+  if (typeof document === 'undefined' || !document.body) return
+  if (previousBodyOverflow !== null) {
+    document.body.style.overflow = previousBodyOverflow
+    previousBodyOverflow = null
+  }
+}
+
+function trapTabFocus(event: KeyboardEvent) {
+  const root = dialogEl.value
+  if (!root || typeof root.querySelectorAll !== 'function') return
+  const focusables = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => el.offsetParent !== null || el === document.activeElement,
+  )
+  if (!focusables.length) return
+  const first = focusables[0]!
+  const last = focusables[focusables.length - 1]!
+  const active = document.activeElement as HTMLElement | null
+  if (event.shiftKey) {
+    if (!active || active === first || !root.contains(active)) {
+      event.preventDefault()
+      last.focus()
+    }
+  } else if (!active || active === last || !root.contains(active)) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
 function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && props.open) {
+  if (!props.open) return
+  if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')
+  } else if (event.key === 'Tab') {
+    trapTabFocus(event)
   }
 }
 
@@ -57,15 +102,22 @@ watch(
   async (visible) => {
     clearCopiedState()
     if (visible) {
+      lockBodyScroll()
       if (typeof window !== 'undefined') {
         window.addEventListener('keydown', handleKeydown)
       }
       await nextTick()
-      closeButton.value?.focus({ preventScroll: true })
-    } else if (typeof window !== 'undefined') {
-      window.removeEventListener('keydown', handleKeydown)
+      if (typeof closeButton.value?.focus === 'function') {
+        closeButton.value.focus({ preventScroll: true })
+      }
+    } else {
+      unlockBodyScroll()
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('keydown', handleKeydown)
+      }
     }
   },
+  { immediate: true },
 )
 
 watch(selectedCat, () => {
@@ -74,6 +126,7 @@ watch(selectedCat, () => {
 
 onBeforeUnmount(() => {
   clearCopiedState()
+  unlockBodyScroll()
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', handleKeydown)
   }
@@ -113,19 +166,21 @@ async function copyFeedUrl() {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="rss-backdrop"
-    role="presentation"
-    @click.self="emit('close')"
-  >
+  <Transition name="rss-fade">
     <div
-      class="rss-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="rss-dialog-title"
-      aria-describedby="rss-dialog-desc"
+      v-if="open"
+      class="rss-backdrop"
+      role="presentation"
+      @click.self="emit('close')"
     >
+      <div
+        ref="dialogEl"
+        class="rss-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rss-dialog-title"
+        aria-describedby="rss-dialog-desc"
+      >
       <header class="rss-head">
         <div>
           <h2 id="rss-dialog-title">订阅星潮 RSS</h2>
@@ -200,6 +255,7 @@ async function copyFeedUrl() {
       </footer>
     </div>
   </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -246,12 +302,32 @@ async function copyFeedUrl() {
   line-height: 1.55;
   color: var(--st-muted);
 }
+.rss-fade-enter-active {
+  transition: opacity 0.16s ease;
+}
+.rss-fade-leave-active {
+  transition: opacity 0.12s ease;
+}
+.rss-fade-enter-from,
+.rss-fade-leave-to {
+  opacity: 0;
+}
+.rss-fade-enter-active .rss-dialog {
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rss-fade-leave-active .rss-dialog {
+  transition: transform 0.12s ease;
+}
+.rss-fade-enter-from .rss-dialog,
+.rss-fade-leave-to .rss-dialog {
+  transform: scale(0.97) translateY(4px);
+}
 .rss-close-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   flex: none;
   border-radius: 9px;
   border: 1px solid transparent;
@@ -286,14 +362,22 @@ async function copyFeedUrl() {
   color: var(--st-muted);
 }
 .rss-select {
-  height: 36px;
+  height: 38px;
   padding: 0 10px;
   border-radius: 9px;
   border: 1px solid var(--st-line-strong);
-  background: var(--st-card-soft);
+  background-color: var(--st-card-soft);
   color: var(--st-ink);
+  color-scheme: light dark;
   font-family: inherit;
   font-size: 13px;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+.rss-select:hover {
+  background-color: var(--st-card-hover);
 }
 .rss-select:focus-visible {
   outline: none;
@@ -378,6 +462,8 @@ async function copyFeedUrl() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-height: 32px;
+  padding: 0 4px;
   color: var(--st-link);
   font-weight: 600;
   text-decoration: none;

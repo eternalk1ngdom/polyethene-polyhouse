@@ -76,9 +76,15 @@ const pulseLegendItems = [
   { dot: 'hollow', label: '同榜' },
   { dot: 'missing', label: '缺采' },
 ] as const
+const skeletonKpis = [1, 2, 3, 4] as const
+const skeletonPanels = [
+  { id: 'pulse', hasSub: false },
+  { id: 'structure', hasSub: true },
+] as const
 const expandedCategories = ref<Record<string, boolean>>({})
 const recurringExpanded = ref(false)
 const scopeOpen = ref(false)
+const hoveredPulse = ref<TrendWindowDailyPulse | null>(null)
 
 watch(
   [() => props.stats?.anchorDate, () => props.windowDays ?? props.stats?.windowDays ?? 7],
@@ -86,6 +92,7 @@ watch(
     expandedCategories.value = {}
     recurringExpanded.value = false
     scopeOpen.value = false
+    hoveredPulse.value = null
   },
 )
 
@@ -314,6 +321,32 @@ function pulseHeatTone(day: TrendWindowDailyPulse): string {
   return 'is-updated heat-low'
 }
 
+function setHoveredPulse(day: TrendWindowDailyPulse) {
+  hoveredPulse.value = day
+}
+
+function clearHoveredPulse(date: string) {
+  if (hoveredPulse.value?.date === date) hoveredPulse.value = null
+}
+
+/** 30 日热力图顶栏即时读数：悬停或键盘聚焦任一日格即零延迟显示当日详情，移开后恢复日期区间说明。 */
+const pulseLiveReadout = computed(() => {
+  const day = hoveredPulse.value
+  if (day) {
+    const short = shortTrendDate(day.date)
+    if (day.status === 'MISSING') return `${short} · 当日缺采（未收录）`
+    if (day.status === 'UNCHANGED') {
+      return day.duplicateOfDate
+        ? `${short} · 与 ${shortTrendDate(day.duplicateOfDate)} 同榜 · 点击查看日刊`
+        : `${short} · 与前一期同榜 · 点击查看日刊`
+    }
+    const fresh = day.newFaceCount !== null ? `，+${day.newFaceCount} 新面孔` : '，基准有效日'
+    return `${short} · 有效更新（${day.itemCount} 项${fresh}）· 点击查看`
+  }
+  if (!props.stats) return ''
+  return `${shortTrendDate(props.stats.windowStart)} ～ ${shortTrendDate(props.stats.windowEnd)} · 点击色块直达当日日刊`
+})
+
 function pulseSlotAriaLabel(day: TrendWindowDailyPulse): string {
   if (day.status === 'MISSING') return `${day.date}，当日缺采`
   if (day.status === 'UNCHANGED') {
@@ -404,8 +437,20 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
       </div>
     </header>
 
-    <div v-if="loading && !stats" class="state" role="status">
-      正在汇总{{ isMonthWindow ? '近 30 日' : '七日' }}风向统计…
+    <div v-if="loading && !stats" class="window-skeleton" role="status" aria-busy="true">
+      <p class="skeleton-sr">正在汇总{{ isMonthWindow ? '近 30 日' : '七日' }}风向统计…</p>
+      <div class="kpi-strip" aria-hidden="true">
+        <div v-for="idx in skeletonKpis" :key="idx" class="sk-card">
+          <span class="sk-line sk-label" />
+          <span class="sk-line sk-value" />
+          <span class="sk-line sk-sub" />
+        </div>
+      </div>
+      <div v-for="panel in skeletonPanels" :key="panel.id" class="sk-panel" aria-hidden="true">
+        <span class="sk-line sk-panel-title" />
+        <span class="sk-line sk-bar" />
+        <span v-if="panel.hasSub" class="sk-line sk-sub" />
+      </div>
     </div>
     <div v-else-if="error && !stats" class="state" role="alert">
       <p>{{ error }}</p>
@@ -517,9 +562,11 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
           aria-label="近 30 日逐日样本热力脉搏"
         >
           <div class="pulse-heatmap-meta">
-            <span class="pulse-heatmap-span"
-              >{{ shortTrendDate(stats.windowStart) }} ～ {{ shortTrendDate(stats.windowEnd) }} ·
-              点击色块直达当日日刊</span
+            <span
+              class="pulse-heatmap-span"
+              :class="{ 'is-live': Boolean(hoveredPulse) }"
+              aria-live="polite"
+              >{{ pulseLiveReadout }}</span
             >
             <span class="pulse-heatmap-legend" aria-hidden="true">
               <span v-for="item in pulseLegendItems" :key="item.dot" class="legend-chip">
@@ -539,6 +586,10 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
                 :class="pulseHeatTone(day)"
                 :title="pulseSlotAriaLabel(day)"
                 :aria-label="pulseSlotAriaLabel(day)"
+                @mouseenter="setHoveredPulse(day)"
+                @mouseleave="clearHoveredPulse(day.date)"
+                @focus="setHoveredPulse(day)"
+                @blur="clearHoveredPulse(day.date)"
                 @click="emit('openDate', day.date)"
               />
               <span
@@ -547,6 +598,8 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
                 role="img"
                 :title="pulseSlotAriaLabel(day)"
                 :aria-label="pulseSlotAriaLabel(day)"
+                @mouseenter="setHoveredPulse(day)"
+                @mouseleave="clearHoveredPulse(day.date)"
               />
             </template>
           </div>
@@ -1096,6 +1149,78 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   font-size: 14px;
   color: var(--st-muted);
 }
+.window-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.skeleton-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.sk-card,
+.sk-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--st-line);
+  background: var(--st-card-soft);
+}
+.sk-line {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    var(--st-skeleton-a) 25%,
+    var(--st-skeleton-b) 50%,
+    var(--st-skeleton-a) 75%
+  );
+  background-size: 200% 100%;
+  animation: st-shimmer 1.35s ease-in-out infinite;
+}
+.sk-label {
+  width: 46%;
+  height: 12px;
+}
+.sk-value {
+  width: 38%;
+  height: 28px;
+}
+.sk-sub {
+  width: 78%;
+  height: 12px;
+}
+.sk-panel-title {
+  width: 28%;
+  height: 14px;
+}
+.sk-bar {
+  width: 100%;
+  height: 22px;
+  border-radius: 8px;
+}
+@keyframes st-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk-line {
+    animation: none;
+  }
+}
 .state p {
   margin: 0 0 12px;
 }
@@ -1157,18 +1282,18 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
 .window-cycle-switch {
   display: inline-flex;
   align-items: center;
-  padding: 2px;
-  border-radius: 9px;
+  padding: 3px;
+  border-radius: 10px;
   border: 1px solid var(--st-line-strong);
   background: var(--st-card-soft);
-  gap: 2px;
+  gap: 4px;
 }
 .cycle-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  padding: 0 11px;
+  height: 32px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
@@ -1432,6 +1557,13 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   color: var(--st-muted);
   font-variant-numeric: tabular-nums;
 }
+.pulse-heatmap-span {
+  transition: color 0.14s ease;
+}
+.pulse-heatmap-span.is-live {
+  color: var(--st-ink-deep);
+  font-weight: 600;
+}
 .pulse-heatmap-legend {
   display: inline-flex;
   align-items: center;
@@ -1488,9 +1620,14 @@ button.pulse-heat-cell.is-unchanged:hover {
   border-color: var(--st-accent);
 }
 .pulse-heat-cell.is-missing {
-  background: transparent;
-  border: 1px dashed var(--st-line);
-  opacity: 0.65;
+  background-color: var(--st-card);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 3px,
+    var(--st-line-strong) 3px 4px
+  );
+  border: 1px dashed var(--st-line-strong);
+  opacity: 0.9;
 }
 button.pulse-heat-cell:active {
   border-color: var(--st-accent);
@@ -2275,8 +2412,8 @@ button.pulse-slot:focus-visible {
     height: 24px;
   }
   .cycle-btn {
-    height: 32px;
-    padding: 0 12px;
+    height: 36px;
+    padding: 0 13px;
   }
   .category-item {
     padding: 16px;

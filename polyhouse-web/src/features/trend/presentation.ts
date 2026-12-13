@@ -437,6 +437,7 @@ export function buildTrendHeaderMeta(options: {
   date: string
   windowStart?: string | null
   windowEnd?: string | null
+  windowDays?: 7 | 30
 }): TrendHeaderMeta {
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(options.date)
   const watermark: TrendHeaderWatermark | null = isoMatch
@@ -447,14 +448,15 @@ export function buildTrendHeaderMeta(options: {
     : null
 
   if (options.isWindowView) {
+    const label = options.windowDays === 30 ? '近 30 日风向' : '七日风向'
     const start = options.windowStart ?? ''
     const end = options.windowEnd ?? ''
     if (/^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end)) {
       const sameYear = start.slice(0, 4) === end.slice(0, 4)
       const rangeText = sameYear ? `${start} — ${shortTrendDate(end)}` : `${start} — ${end}`
-      return { subtitle: `七日风向 · ${rangeText}`, watermark }
+      return { subtitle: `${label} · ${rangeText}`, watermark }
     }
-    return { subtitle: '七日风向', watermark }
+    return { subtitle: label, watermark }
   }
 
   return {

@@ -293,6 +293,24 @@ test('TrendRepoHistoryCard 渲染纯 SVG 折线、默认折叠 4 条时间轴、
         assert.ok(links.length >= 1)
         links[0].props.onClick({})
         assert.deepEqual(clicked, [{ date: '2026-12-07', name: 'acme/rising-cli' }])
+
+        // 悬停 SVG 折线节点实时显示当日读数，点击非当前节点直达该期快照
+        const hitCircles = findAll(
+          root,
+          (n) =>
+            n.tag === 'circle' &&
+            typeof n.props?.class === 'string' &&
+            n.props.class.split(/\s+/).includes('point-hit'),
+        )
+        assert.ok(hitCircles.length >= 2)
+        hitCircles[0].props.onMouseenter()
+        await nextTick()
+        assert.ok(collectText(root).includes('2026-12-01'))
+        hitCircles[0].props.onClick({})
+        assert.deepEqual(clicked.at(-1), { date: '2026-12-01', name: 'acme/rising-cli' })
+        hitCircles[0].props.onMouseleave()
+        await nextTick()
+        assert.ok(collectText(root).includes('最高第 1 名'))
       }
     })
   }

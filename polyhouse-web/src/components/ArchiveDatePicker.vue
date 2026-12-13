@@ -739,15 +739,35 @@ function onOutsidePointerDown(event: PointerEvent) {
   if (inputFeedback.value) resetDraft()
 }
 
+function onOutsideFocusIn(event: FocusEvent) {
+  if (!open.value || isCompactViewport.value) return
+  const target = event.target as Node | null
+  if (target && typeof rootRef.value?.contains === 'function' && rootRef.value.contains(target)) {
+    return
+  }
+  // 桌面端 Tab 焦点移出日历组件时自动收起浮层，避免面板悬空遮挡下方榜单。
+  closePanel(false)
+}
+
+function onOutsideKeydown(event: KeyboardEvent) {
+  if (!open.value || event.key !== 'Escape') return
+  event.preventDefault()
+  closePanel(true)
+}
+
 function bindOutsideListener() {
   if (outsideListenerActive || typeof document === 'undefined') return
   document.addEventListener('pointerdown', onOutsidePointerDown)
+  document.addEventListener('focusin', onOutsideFocusIn)
+  document.addEventListener('keydown', onOutsideKeydown)
   outsideListenerActive = true
 }
 
 function unbindOutsideListener() {
   if (!outsideListenerActive || typeof document === 'undefined') return
   document.removeEventListener('pointerdown', onOutsidePointerDown)
+  document.removeEventListener('focusin', onOutsideFocusIn)
+  document.removeEventListener('keydown', onOutsideKeydown)
   outsideListenerActive = false
 }
 

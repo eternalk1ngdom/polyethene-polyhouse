@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getTrendRepoHistory, type TrendRepoHistory, type TrendRepoHistoryPoint } from '../../api/trend'
-import { buildRankTrajectory } from '../../core/trendTrajectory'
+import { buildRankTrajectory, type TrajectoryPlotPoint } from '../../core/trendTrajectory'
 import { shortTrendDate, trendNumber } from './presentation'
 
 interface Props {
@@ -40,6 +40,7 @@ const history = ref<TrendRepoHistory | null>(null)
 const loading = ref(false)
 const loadFailed = ref(false)
 const expanded = ref(false)
+const activeDate = ref<string | null>(null)
 
 let activeController: AbortController | null = null
 let requestSeq = 0
@@ -53,6 +54,7 @@ async function loadHistory() {
   loading.value = true
   loadFailed.value = false
   expanded.value = false
+  activeDate.value = null
 
   try {
     const data = await getTrendRepoHistory(props.fullName, props.repositoryId, controller.signal)
@@ -144,6 +146,55 @@ const hasMoreRows = computed(() => timelineRows.value.length > DEFAULT_VISIBLE_R
 const visibleRows = computed(() =>
   expanded.value ? timelineRows.value : timelineRows.value.slice(0, DEFAULT_VISIBLE_ROWS),
 )
+
+const activePoint = computed<TrajectoryPlotPoint | null>(() => {
+  if (!activeDate.value || !chart.value) return null
+  return chart.value.points.find((pt) => pt.date === activeDate.value) ?? null
+})
+
+function setActiveDate(date: string) {
+  activeDate.value = date
+}
+
+function clearActiveDate(date: string) {
+  if (activeDate.value === date) activeDate.value = null
+}
+
+function pointFullName(date: string): string {
+  const matched = effectiveAppearances.value.find((item) => item.periodDate === date)
+  return matched?.fullName ?? props.fullName
+}
+
+function canOpenPoint(pt: TrajectoryPlotPoint): boolean {
+  return !pt.isCurrent && Boolean(props.resolveDateHref)
+}
+
+function pointAriaLabel(pt: TrajectoryPlotPoint): string {
+  const starsPart = pt.starsAdded !== null ? `，新增 +${trendNumber(pt.starsAdded)} 星` : ''
+  const actionPart = canOpenPoint(pt) ? '，点击查看该期快照' : '，当前所在期'
+  return `${pt.date}，第 ${pt.rankNum} 名${starsPart}${actionPart}`
+}
+
+function handlePointClick(event: MouseEvent, pt: TrajectoryPlotPoint) {
+  if (!canOpenPoint(pt)) return
+  emit('openDate', event, pt.date, pointFullName(pt.date))
+}
+
+function handlePointKey(pt: TrajectoryPlotPoint) {
+  if (!canOpenPoint(pt)) return
+  const synthetic =
+    typeof MouseEvent !== 'undefined'
+      ? new MouseEvent('click', { button: 0, cancelable: true })
+      : ({
+          button: 0,
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+          altKey: false,
+          preventDefault() {},
+        } as MouseEvent)
+  emit('openDate', synthetic, pt.date, pointFullName(pt.date))
+}
 </script>
 
 <template>
@@ -177,11 +228,21 @@ const visibleRows = computed(() =>
       </p>
 
       <template v-else>
-        <p class="history-summary">
-          <span v-if="history.bestRank !== null">最高第 <strong>{{ history.bestRank }}</strong> 名</span>
-          <span v-if="history.peakStarsAdded !== null">
-            峰值 <strong>+{{ trendNumber(history.peakStarsAdded) }}</strong>
-          </span>
+        <p class="history-summary" aria-live="polite">
+          <template v-if="activePoint">
+            <span class="summary-active-date">{{ activePoint.date }}</span>
+            <span>第 <strong>{{ activePoint.rankNum }}</strong> 名</span>
+            <span v-if="activePoint.starsAdded !== null">
+              <strong>+{{ trendNumber(activePoint.starsAdded) }}★</strong>
+            </span>
+            <span v-if="canOpenPoint(activePoint)" class="summary-active-hint">点击查看</span>
+          </template>
+          <template v-else>
+            <span v-if="history.bestRank !== null">最高第 <strong>{{ history.bestRank }}</strong> 名</span>
+            <span v-if="history.peakStarsAdded !== null">
+              峰值 <strong>+{{ trendNumber(history.peakStarsAdded) }}</strong>
+            </span>
+          </template>
         </p>
 
         <div v-if="chart" class="chart-wrap">
@@ -220,18 +281,40 @@ const visibleRows = computed(() =>
             <polyline class="rank-line" :points="chart.polylinePoints" />
             <g v-for="pt in chart.points" :key="pt.date">
               <circle
-                v-if="pt.isCurrent"
+                v-if="pt.isCurrent || activeDate === pt.date"
                 class="point-halo"
                 :cx="pt.x"
                 :cy="pt.y"
-                r="6.5"
+                :r="activeDate === pt.date ? 7.5 : 6.5"
               />
               <circle
                 class="point-dot"
-                :class="{ 'is-current': pt.isCurrent, 'is-best': pt.isBest }"
+                :class="{
+                  'is-current': pt.isCurrent,
+                  'is-best': pt.isBest,
+                  'is-active': activeDate === pt.date,
+                }"
                 :cx="pt.x"
                 :cy="pt.y"
-                :r="pt.isCurrent ? 4 : 3"
+                :r="activeDate === pt.date ? 4.5 : pt.isCurrent ? 4 : 3"
+              />
+              <!-- 扩大 11px 半径透明交互热区，鼠标移近折线节点或键盘聚焦即实时联动读数，非当前点可直接跳转该期。 -->
+              <circle
+                class="point-hit"
+                :class="{ 'is-clickable': canOpenPoint(pt) }"
+                :cx="pt.x"
+                :cy="pt.y"
+                r="11"
+                :tabindex="canOpenPoint(pt) ? 0 : undefined"
+                :role="canOpenPoint(pt) ? 'button' : undefined"
+                :aria-label="pointAriaLabel(pt)"
+                @mouseenter="setActiveDate(pt.date)"
+                @mouseleave="clearActiveDate(pt.date)"
+                @focus="setActiveDate(pt.date)"
+                @blur="clearActiveDate(pt.date)"
+                @click="handlePointClick($event, pt)"
+                @keydown.enter.prevent="handlePointKey(pt)"
+                @keydown.space.prevent="handlePointKey(pt)"
               >
                 <title>
                   {{ pt.date }} · 第 {{ pt.rankNum }} 名{{
@@ -251,7 +334,13 @@ const visibleRows = computed(() =>
 
         <ul class="timeline-list" aria-label="历史上榜期号列表">
           <li v-for="row in visibleRows" :key="row.key" class="timeline-item">
-            <span v-if="row.isCurrent" class="timeline-row is-current">
+            <span
+              v-if="row.isCurrent"
+              class="timeline-row is-current"
+              :class="{ 'is-synced': activeDate === row.date }"
+              @mouseenter="setActiveDate(row.date)"
+              @mouseleave="clearActiveDate(row.date)"
+            >
               <span class="tl-date">{{ row.dateLabel }}</span>
               <span class="tl-rank">
                 第 {{ row.rankNum }} 名
@@ -267,8 +356,13 @@ const visibleRows = computed(() =>
             <a
               v-else-if="resolveDateHref"
               class="timeline-row is-link"
+              :class="{ 'is-synced': activeDate === row.date }"
               :href="resolveDateHref(row.date, row.fullName)"
               :aria-label="`查看 ${row.date} 第 ${row.rankNum} 名快照`"
+              @mouseenter="setActiveDate(row.date)"
+              @mouseleave="clearActiveDate(row.date)"
+              @focus="setActiveDate(row.date)"
+              @blur="clearActiveDate(row.date)"
               @click="emit('openDate', $event, row.date, row.fullName)"
             >
               <span class="tl-date">{{ row.dateLabel }}</span>
@@ -278,7 +372,13 @@ const visibleRows = computed(() =>
               </span>
               <span class="tl-arrow" aria-hidden="true">↗</span>
             </a>
-            <span v-else class="timeline-row">
+            <span
+              v-else
+              class="timeline-row"
+              :class="{ 'is-synced': activeDate === row.date }"
+              @mouseenter="setActiveDate(row.date)"
+              @mouseleave="clearActiveDate(row.date)"
+            >
               <span class="tl-date">{{ row.dateLabel }}</span>
               <span class="tl-rank">第 {{ row.rankNum }} 名</span>
               <span class="tl-stars">
@@ -377,9 +477,11 @@ const visibleRows = computed(() =>
 }
 .history-summary {
   margin: 7px 0 0;
+  min-height: 19px;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  align-items: baseline;
+  gap: 4px 10px;
   font-size: 12.5px;
   color: var(--st-muted);
   font-variant-numeric: tabular-nums;
@@ -387,6 +489,15 @@ const visibleRows = computed(() =>
 .history-summary strong {
   color: var(--st-ink-deep);
   font-weight: 650;
+}
+.summary-active-date {
+  color: var(--st-accent);
+  font-weight: 650;
+}
+.summary-active-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--st-link);
 }
 .chart-wrap {
   margin-top: 10px;
@@ -431,10 +542,24 @@ const visibleRows = computed(() =>
   fill: var(--st-card);
   stroke: var(--st-accent);
   stroke-width: 1.8;
+  transition: r 0.14s ease;
 }
-.point-dot.is-current {
+.point-dot.is-current,
+.point-dot.is-active {
   fill: var(--st-accent);
   stroke: var(--st-card);
+  stroke-width: 1.5;
+}
+.point-hit {
+  fill: transparent;
+  stroke: none;
+  outline: none;
+}
+.point-hit.is-clickable {
+  cursor: pointer;
+}
+.point-hit:focus-visible {
+  stroke: var(--st-accent);
   stroke-width: 1.5;
 }
 .timeline-list {
@@ -468,6 +593,10 @@ const visibleRows = computed(() =>
 .timeline-row.is-current {
   background: var(--st-card-soft);
   border-color: var(--st-line);
+}
+.timeline-row.is-synced {
+  background: var(--st-card-hover);
+  border-color: var(--st-line-strong);
 }
 .timeline-row.is-link:hover {
   background: var(--st-card-hover);

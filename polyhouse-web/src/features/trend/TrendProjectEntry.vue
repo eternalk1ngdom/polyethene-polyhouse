@@ -114,15 +114,22 @@ const risingStarTitle = computed(() =>
 </template>
 <style scoped>
 .entry {
+  position: relative;
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr) auto;
   align-items: start;
   gap: 16px;
-  padding: 17px 0;
+  margin-inline: -10px;
+  padding: 17px 10px;
+  border-radius: 10px;
   border-bottom: 1px solid var(--st-line);
+  transition: background-color 0.14s ease;
   /* 视口外条目延迟精细排版与绘制，降低首次挂载 25 条日报的布局峰值；旧浏览器静默降级。 */
   content-visibility: auto;
   contain-intrinsic-size: auto 128px;
+}
+.entry:hover {
+  background: var(--st-card-soft);
 }
 .rank {
   color: var(--st-muted);
@@ -150,11 +157,24 @@ h2 {
   color: var(--st-muted);
   font-weight: 450;
 }
+/* Stretched-link 让整张日刊条目可点且保留原生 <a> 语义、中键新标签页与键盘焦点。 */
+h2 a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+}
 h2 a:hover,
 h2 a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 4px;
   color: var(--st-accent);
+}
+h2 a:focus-visible {
+  outline: none;
+}
+h2 a:focus-visible::after {
+  box-shadow: inset 0 0 0 2px var(--st-accent);
 }
 .excerpt {
   display: -webkit-box;
@@ -290,7 +310,8 @@ h2 a:focus-visible {
   .entry {
     grid-template-columns: 26px minmax(0, 1fr) auto;
     gap: 8px;
-    padding-block: 14px;
+    margin-inline: -6px;
+    padding: 14px 6px;
   }
   .rank {
     font-size: 17px;

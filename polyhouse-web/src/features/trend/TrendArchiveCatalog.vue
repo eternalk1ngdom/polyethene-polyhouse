@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElIcon } from 'element-plus'
 import { Search, StarFilled, TopRight } from '@element-plus/icons-vue'
 import {
@@ -7,6 +7,7 @@ import {
   type TrendArchiveSearchResult,
   type TrendArchiveSort,
 } from '../../api/trend'
+import { splitHighlightSegments, type HighlightSegment } from '../../core/trendHighlight'
 import { languageColor } from './languageColors'
 import {
   categoryLabel,
@@ -50,6 +51,8 @@ interface Emits {
 
 const PAGE_SIZE = 12
 const DEBOUNCE_MS = 280
+const skeletonRows = [1, 2, 3, 4, 5] as const
+const skeletonBodyBars = ['sk-title', 'sk-desc', 'sk-meta'] as const
 
 const sortLabels: Record<TrendArchiveSort, string> = {
   latest: '最近上榜',
@@ -61,6 +64,7 @@ const sortLabels: Record<TrendArchiveSort, string> = {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
+const searchInputRef = ref<HTMLInputElement | null>(null)
 const draftQ = ref(props.q)
 const result = ref<TrendArchiveSearchResult | null>(null)
 const loading = ref(false)
@@ -168,9 +172,48 @@ watch(
   { immediate: true },
 )
 
+let focusRafId: number | null = null
+
+/** 按 / 快速聚焦资料库搜索框（当焦点不在输入/选择框且无修饰键时生效）；延后一帧聚焦避免当前按键字符穿透写入输入框。 */
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+  const target = event.target as HTMLElement | null
+  const tag = target?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+    return
+  }
+  const input = searchInputRef.value
+  if (!input) return
+  event.preventDefault()
+  const focusInput = () => {
+    focusRafId = null
+    input.focus()
+    if (typeof input.select === 'function') input.select()
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    if (focusRafId !== null) cancelAnimationFrame(focusRafId)
+    focusRafId = requestAnimationFrame(focusInput)
+  } else {
+    focusInput()
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', onGlobalKeydown)
+  }
+})
+
 onBeforeUnmount(() => {
   clearDebounce()
   activeController?.abort()
+  if (focusRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(focusRafId)
+    focusRafId = null
+  }
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onGlobalKeydown)
+  }
 })
 
 const hasActiveFilter = computed(() =>
@@ -212,6 +255,20 @@ function selectLanguage(event: Event) {
 function selectSort(event: Event) {
   emit('updateQuery', { sort: (event.target as HTMLSelectElement).value as TrendArchiveSort, page: 1 })
 }
+
+function repoOwner(fullName: string): string {
+  const slash = fullName.indexOf('/')
+  return slash >= 0 ? fullName.slice(0, slash + 1) : ''
+}
+
+function repoName(fullName: string): string {
+  const slash = fullName.indexOf('/')
+  return slash >= 0 ? fullName.slice(slash + 1) : fullName
+}
+
+function highlightText(text: string): HighlightSegment[] {
+  return splitHighlightSegments(text, props.q)
+}
 </script>
 
 <template>
@@ -223,14 +280,16 @@ function selectSort(event: Event) {
         </span>
         <input
           id="archive-search-input"
+          ref="searchInputRef"
           class="search-input"
           type="search"
           maxlength="64"
           :value="draftQ"
-          placeholder="搜索仓库名、中文简介或场景关键词（如 Agent、本地部署、Rust）"
+          placeholder="搜索仓库名、中文简介或关键词"
           aria-label="搜索全站开源资料库"
           @input="handleSearchInput"
         />
+        <kbd v-if="!draftQ" class="search-kbd" aria-hidden="true">/</kbd>
         <button
           v-if="draftQ"
           type="button"
@@ -323,7 +382,16 @@ function selectSort(event: Event) {
       </div>
     </div>
 
-    <div v-if="loading && !result" class="state-box" role="status">正在检索全站开源资料库…</div>
+    <div v-if="loading && !result" class="archive-skeleton" role="status" aria-busy="true">
+      <p class="skeleton-sr">正在检索全站开源资料库…</p>
+      <div v-for="idx in skeletonRows" :key="idx" class="sk-row" aria-hidden="true">
+        <span class="sk-line sk-idx" />
+        <div class="sk-body">
+          <span v-for="bar in skeletonBodyBars" :key="bar" class="sk-line" :class="bar" />
+        </div>
+        <span class="sk-line sk-badge" />
+      </div>
+    </div>
 
     <div v-else-if="error && !result" class="state-box" role="alert">
       <p>{{ error }}</p>
@@ -390,9 +458,19 @@ function selectSort(event: Event) {
                     class="repo-link"
                     :href="resolveProjectHref(item.fullName, item.latestPeriodDate)"
                     @click="emit('openProject', $event, item.fullName, item.latestPeriodDate)"
-                    ><span class="org">{{ item.fullName.split('/')[0] }}/</span><wbr />{{
-                      item.fullName.split('/')[1]
-                    }}</a
+                    ><span class="org"
+                      ><template
+                        v-for="(seg, sIdx) in highlightText(repoOwner(item.fullName))"
+                        :key="`o-${sIdx}`"
+                        ><mark v-if="seg.hit" class="kw-hit">{{ seg.text }}</mark
+                        ><template v-else>{{ seg.text }}</template></template
+                      ></span
+                    ><wbr /><template
+                      v-for="(seg, sIdx) in highlightText(repoName(item.fullName))"
+                      :key="`r-${sIdx}`"
+                      ><mark v-if="seg.hit" class="kw-hit">{{ seg.text }}</mark
+                      ><template v-else>{{ seg.text }}</template></template
+                    ></a
                   >
                 </h3>
                 <a
@@ -429,7 +507,14 @@ function selectSort(event: Event) {
               </div>
 
               <p v-if="item.latestDefinition || item.description" class="row-summary">
-                {{ item.latestDefinition ?? item.description }}
+                <template
+                  v-for="(seg, sIdx) in highlightText(
+                    item.latestDefinition ?? item.description ?? '',
+                  )"
+                  :key="`d-${sIdx}`"
+                  ><mark v-if="seg.hit" class="kw-hit">{{ seg.text }}</mark
+                  ><template v-else>{{ seg.text }}</template></template
+                >
               </p>
 
               <p class="row-meta">
@@ -521,11 +606,34 @@ function selectSort(event: Event) {
   font-family: inherit;
   font-size: 14px;
 }
+/* 隐藏浏览器原生搜索清除叉，避免与右侧语义化「清空」按钮叠出双叉。 */
+.search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
 .search-input::placeholder {
   color: var(--st-muted);
 }
 .search-input:focus {
   outline: none;
+}
+.search-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 5px;
+  background: var(--st-card-soft);
+  color: var(--st-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  flex: none;
+  pointer-events: none;
 }
 .clear-input-btn {
   min-height: 28px;
@@ -600,6 +708,11 @@ function selectSort(event: Event) {
   border-color: var(--st-accent-solid);
   color: var(--st-on-accent);
 }
+.cat-chip.active:hover {
+  background: var(--st-accent-solid-hover);
+  border-color: var(--st-accent-solid-hover);
+  color: var(--st-on-accent);
+}
 .cat-chip.active .chip-count {
   color: var(--st-on-accent);
   opacity: 0.85;
@@ -622,11 +735,19 @@ function selectSort(event: Event) {
   padding: 4px 10px;
   border: 1px solid var(--st-line-strong);
   border-radius: 9px;
-  background: var(--st-card);
+  background-color: var(--st-card);
   color: var(--st-ink);
+  color-scheme: light dark;
   font-family: inherit;
   font-size: 13px;
   font-weight: 550;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+.compact-select:hover {
+  background-color: var(--st-card-hover);
 }
 .compact-select:focus-visible {
   outline: none;
@@ -716,6 +837,86 @@ function selectSort(event: Event) {
   color: var(--st-muted);
   font-size: 14px;
 }
+.archive-skeleton {
+  margin-top: 18px;
+  border: 1px solid var(--st-line);
+  border-radius: 14px;
+  background: var(--st-card);
+  padding: 4px 20px;
+}
+.skeleton-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.sk-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--st-line);
+}
+.sk-row:last-child {
+  border-bottom: 0;
+}
+.sk-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sk-line {
+  display: block;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    var(--st-skeleton-a) 25%,
+    var(--st-skeleton-b) 50%,
+    var(--st-skeleton-a) 75%
+  );
+  background-size: 200% 100%;
+  animation: archive-shimmer 1.35s ease-in-out infinite;
+}
+.sk-idx {
+  width: 24px;
+  height: 22px;
+}
+.sk-title {
+  width: 44%;
+  height: 20px;
+}
+.sk-desc {
+  width: 86%;
+  height: 14px;
+}
+.sk-meta {
+  width: 58%;
+  height: 12px;
+}
+.sk-badge {
+  width: 68px;
+  height: 28px;
+  border-radius: 8px;
+}
+@keyframes archive-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk-line {
+    animation: none;
+  }
+}
 .empty-title {
   margin: 0 0 14px;
   color: var(--st-ink);
@@ -764,12 +965,19 @@ function selectSort(event: Event) {
   padding: 2px 20px;
 }
 .archive-row {
+  position: relative;
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr) auto;
   align-items: start;
   gap: 14px;
-  padding: 16px 0;
+  margin-inline: -12px;
+  padding: 16px 12px;
+  border-radius: 10px;
   border-bottom: 1px solid var(--st-line);
+  transition: background-color 0.14s ease;
+}
+.archive-row:hover {
+  background: var(--st-card-soft);
 }
 .archive-row:last-child {
   border-bottom: 0;
@@ -802,28 +1010,58 @@ function selectSort(event: Event) {
   color: var(--st-ink-deep);
   text-decoration: none;
 }
+/* Stretched-link 扩展点击热区至整行，GitHub 外链图标单独置顶（z-index: 2）互不干扰。 */
+.repo-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+}
 .repo-link:hover,
 .repo-link:focus-visible {
   text-decoration: underline;
   text-underline-offset: 4px;
   color: var(--st-accent);
 }
+.repo-link:focus-visible {
+  outline: none;
+}
+.repo-link:focus-visible::after {
+  box-shadow: inset 0 0 0 2px var(--st-accent);
+}
+.kw-hit {
+  background: var(--st-star-bg);
+  color: var(--st-star-ink);
+  padding: 0 2px;
+  border-radius: 3px;
+  font-weight: 650;
+}
 .org {
   color: var(--st-muted);
   font-weight: 450;
 }
 .inline-ext-btn {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
   color: var(--st-muted);
   flex: none;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 .inline-ext-btn:hover {
   background: var(--st-card-hover);
+  color: var(--st-ink-deep);
+}
+.inline-ext-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--st-accent);
   color: var(--st-ink-deep);
 }
 .cat-pill,
@@ -942,6 +1180,12 @@ function selectSort(event: Event) {
   .archive-workbench {
     padding: 12px;
   }
+  .search-kbd {
+    display: none;
+  }
+  .cat-chip {
+    min-height: 36px;
+  }
   .sub-controls {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -960,7 +1204,12 @@ function selectSort(event: Event) {
   .archive-row {
     grid-template-columns: 24px minmax(0, 1fr) auto;
     gap: 8px;
-    padding: 14px 0;
+    margin-inline: -8px;
+    padding: 14px 8px;
+  }
+  .inline-ext-btn {
+    width: 36px;
+    height: 36px;
   }
   .row-body {
     display: contents;

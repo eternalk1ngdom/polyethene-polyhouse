@@ -790,6 +790,21 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
       (n) => typeof n.props?.class === 'string' && n.props.class.split(/\s+/).includes('pulse-heat-cell'),
     )
     assert.equal(heatCells.length, 30)
+    // 悬停/聚焦热力格时顶栏实时切换为当日详情，移开后恢复区间提示
+    const liveSpan = findAll(
+      root,
+      (n) =>
+        typeof n.props?.class === 'string' && n.props.class.split(/\s+/).includes('pulse-heatmap-span'),
+    )[0]
+    assert.ok(liveSpan)
+    assert.ok(collectText(liveSpan).includes('11-01 ～ 11-30'))
+    heatCells[1].props.onMouseenter()
+    await nextTick()
+    assert.ok(collectText(liveSpan).includes('11-02 · 有效更新（15 项，+5 新面孔）'))
+    heatCells[1].props.onMouseleave()
+    await nextTick()
+    assert.ok(collectText(liveSpan).includes('11-01 ～ 11-30'))
+
     // 点击第一个有效日热力色块直接触发跳转日刊
     heatCells[0].props.onClick()
     assert.deepEqual(openedDates, ['2026-11-01'])
@@ -802,5 +817,38 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
     assert.equal(cycleBtns.length, 2)
     cycleBtns[0].props.onClick()
     assert.deepEqual(switchedDays, [7])
+  })
+
+  await t.test('初次加载风向时展示几何骨架屏并保留状态可读文案', (st) => {
+    const { root } = mountHeadless(st, OverviewComp, {
+      stats: null,
+      windowDays: 30,
+      briefing: null,
+      loading: true,
+      error: '',
+      resolveDetailHref: (name) => `#/tools/star-tide/2026-11-30/${name}`,
+    })
+    assert.equal(findAll(root, (n) => n.props?.class === 'sk-card').length, 4)
+    assert.ok(collectText(root).includes('正在汇总近 30 日风向统计'))
+  })
+
+  await t.test('buildTrendHeaderMeta 随 windowDays 动态切换七日与近 30 日副标题', async () => {
+    const { buildTrendHeaderMeta } = await import(presentationUrl)
+    const meta7 = buildTrendHeaderMeta({
+      isWindowView: true,
+      date: '2026-12-08',
+      windowStart: '2026-12-02',
+      windowEnd: '2026-12-08',
+      windowDays: 7,
+    })
+    const meta30 = buildTrendHeaderMeta({
+      isWindowView: true,
+      date: '2026-12-08',
+      windowStart: '2026-11-09',
+      windowEnd: '2026-12-08',
+      windowDays: 30,
+    })
+    assert.equal(meta7.subtitle, '七日风向 · 2026-12-02 — 12-08')
+    assert.equal(meta30.subtitle, '近 30 日风向 · 2026-11-09 — 12-08')
   })
 })

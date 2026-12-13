@@ -508,27 +508,15 @@ aside dd {
   margin: 16px 0 0;
 }
 @media (max-width: 860px) {
+  /* 窄屏按自然文档流先读完 AI 完整正文与原始简介，再看底部仓库快照与历史轨迹，避免把正文劈成两段。 */
   .spread {
     display: flex;
     flex-direction: column;
-    gap: 17px;
+    gap: 22px;
     margin-top: 18px;
   }
   aside {
     width: 100%;
-  }
-  .copy {
-    display: contents;
-  }
-  .copy > * {
-    order: 2;
-    margin-bottom: 0;
-  }
-  .copy > :first-child {
-    order: 0;
-  }
-  aside {
-    order: 1;
   }
 }
 </style>

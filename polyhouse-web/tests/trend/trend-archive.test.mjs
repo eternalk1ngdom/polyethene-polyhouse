@@ -17,6 +17,9 @@ const presentationUrl = await typeScriptModuleUrl(
 const languageColorsUrl = await typeScriptModuleUrl(
   new URL('../../src/features/trend/languageColors.ts', import.meta.url),
 )
+const highlightUrl = await typeScriptModuleUrl(
+  new URL('../../src/core/trendHighlight.ts', import.meta.url),
+)
 
 function makeArchivePayload(patch = {}) {
   return {
@@ -131,6 +134,7 @@ test('TrendArchiveCatalog 支持检索展示、空态零死胡同推荐、分页
       "from 'element-plus'": `from '${iconsUrl}'`,
       "from '@element-plus/icons-vue'": `from '${iconsUrl}'`,
       "from '../../api/trend'": `from '${apiStubUrl}'`,
+      "from '../../core/trendHighlight'": `from '${highlightUrl}'`,
       "from './languageColors'": `from '${languageColorsUrl}'`,
       "from './presentation'": `from '${presentationUrl}'`,
     },
@@ -226,4 +230,86 @@ test('TrendArchiveCatalog 支持检索展示、空态零死胡同推荐、分页
     await nextTick()
     assert.ok(collectText(root).includes('全站开源资料库索引待初始化'))
   })
+
+  await t.test('初次加载渲染骨架屏，命中搜索词时以原生 mark 标签安全高亮仓库名与简介', async (st) => {
+    let resolveFetch
+    patchGlobal(
+      st,
+      '__polyhouseArchiveLoader',
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve
+        }),
+    )
+    const { root } = mountHeadless(st, CatalogComp, {
+      q: 'RISING 智能体',
+      cat: '',
+      lang: '',
+      risingOnly: false,
+      sort: 'latest',
+      page: 1,
+      resolveProjectHref: (name, date) => `#/trend/${date}/${name}?view=archive`,
+    })
+    await nextTick()
+    const skeletonRows = findAll(root, (n) => n.props?.class === 'sk-row')
+    assert.equal(skeletonRows.length, 5)
+    assert.ok(collectText(root).includes('正在检索全站开源资料库'))
+
+    resolveFetch(makeArchivePayload())
+    for (let i = 0; i < 4; i++) await Promise.resolve()
+    await nextTick()
+
+    const marks = findAll(root, (n) => n.tag === 'mark' && n.props?.class === 'kw-hit')
+    const hitTexts = marks.map((m) => collectText(m))
+    assert.ok(hitTexts.includes('rising'))
+    assert.ok(hitTexts.includes('智能体'))
+  })
+})
+
+test('splitHighlightSegments 纯算法安全切片高亮并防正则与 HTML 注入', async (t) => {
+  const { splitHighlightSegments } = await import(highlightUrl)
+  const cases = [
+    {
+      name: '空关键词原样返回单段非命中',
+      text: '零配置 Agent 编排器',
+      query: '   ',
+      expected: [{ text: '零配置 Agent 编排器', hit: false }],
+    },
+    {
+      name: '多词不区分大小写且按最长优先匹配',
+      text: 'acme/rising-cli 终端智能体工具',
+      query: 'RISING 智能体',
+      expected: [
+        { text: 'acme/', hit: false },
+        { text: 'rising', hit: true },
+        { text: '-cli 终端', hit: false },
+        { text: '智能体', hit: true },
+        { text: '工具', hit: false },
+      ],
+    },
+    {
+      name: '含正则元字符与 HTML 尖括号时按纯文本匹配不拼 HTML',
+      text: '支持 C++ 与 <script> 文本检测',
+      query: 'c++ <script>',
+      expected: [
+        { text: '支持 ', hit: false },
+        { text: 'C++', hit: true },
+        { text: ' 与 ', hit: false },
+        { text: '<script>', hit: true },
+        { text: ' 文本检测', hit: false },
+      ],
+    },
+    {
+      name: '空正文返回空数组',
+      text: '',
+      query: 'rust',
+      expected: [],
+    },
+  ]
+
+  for (const item of cases) {
+    await t.test(item.name, () => {
+      assert.deepEqual(splitHighlightSegments(item.text, item.query), item.expected)
+    })
+  }
 })
