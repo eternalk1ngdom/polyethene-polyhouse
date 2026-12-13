@@ -778,7 +778,17 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
 
     const fullText = collectText(root)
     assert.ok(fullText.includes('近 30 日风向观察'))
-    assert.ok(fullText.includes('当前已归档 18 份有效更新，展示近 18 份累计风向'))
+    // 30 日与 7 日保持对称骨架：默认不插独立通栏横幅，积累进度收进口径折叠区
+    assert.equal(findAll(root, (n) => n.props?.class === 'progressive-banner').length, 0)
+    assert.ok(!fullText.includes('当前已归档 18 份有效更新'))
+    const scopeBtn = findAll(
+      root,
+      (n) => typeof n.props?.class === 'string' && n.props.class.split(/\s+/).includes('scope-toggle'),
+    )[0]
+    assert.ok(scopeBtn)
+    scopeBtn.props.onClick()
+    await nextTick()
+    assert.ok(collectText(root).includes('当前已归档 18 份有效更新，展示近 18 份累计风向'))
     assert.ok(fullText.includes('近 30 日爆发黑马'))
 
     // 超过 10 格自动切换为紧凑热力阵列，绝不退回宽槽 pulse-rail

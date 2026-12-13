@@ -21,11 +21,18 @@ const emit = defineEmits<Emits>()
 const selectedCat = ref('')
 const copied = ref(false)
 const copyHint = ref('')
+const guideOpen = ref(false)
 const dialogEl = ref<HTMLElement | null>(null)
 const urlInput = ref<HTMLInputElement | null>(null)
 const closeButton = ref<HTMLButtonElement | null>(null)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 let previousBodyOverflow: string | null = null
+
+const guideSteps = [
+  '点击上方「复制链接」，获取星潮专属更新地址。',
+  '打开你常用的 RSS 阅读器（如 Follow、Feedly、Inoreader、NetNewsWire），点击「添加订阅」。',
+  '粘贴刚刚复制的链接即可；之后榜单有新变化会自动推送，同榜日不重复打扰。',
+] as const
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -101,6 +108,7 @@ watch(
   () => props.open,
   async (visible) => {
     clearCopiedState()
+    guideOpen.value = false
     if (visible) {
       lockBodyScroll()
       if (typeof window !== 'undefined') {
@@ -150,7 +158,7 @@ async function copyFeedUrl() {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(feedUrl.value)
       copied.value = true
-      copyHint.value = '订阅地址已复制，可直接粘贴到 Follow / Inoreader / NetNewsWire 等阅读器。'
+      copyHint.value = '已复制！打开阅读器点「添加订阅」粘贴即可自动追更。'
       copiedTimer = setTimeout(() => {
         copied.value = false
       }, 2400)
@@ -183,29 +191,29 @@ async function copyFeedUrl() {
       >
       <header class="rss-head">
         <div>
-          <h2 id="rss-dialog-title">订阅星潮 RSS</h2>
+          <h2 id="rss-dialog-title">订阅星潮更新（RSS）</h2>
           <p id="rss-dialog-desc" class="rss-desc">
-            自动跳过未刷新冻榜日，仅推送最近 3 个独立有效更新日，不刷屏。
+            把下方链接贴进常用阅读器，有新榜单会自动推送，不用每天手动刷网页（同榜日不重复打扰）。
           </p>
         </div>
         <button
           ref="closeButton"
           type="button"
           class="rss-close-btn"
-          aria-label="关闭 RSS 订阅浮层"
+          aria-label="关闭订阅更新浮层"
           @click="emit('close')"
         >
           <ElIcon aria-hidden="true"><Close /></ElIcon>
         </button>
       </header>
 
-      <div class="rss-scope-row">
-        <label for="rss-category-select" class="rss-label">订阅范围</label>
+      <div class="rss-step-block">
+        <label for="rss-category-select" class="rss-label">1. 选择想追更的内容</label>
         <select
           id="rss-category-select"
           :value="selectedCat"
           class="rss-select"
-          aria-label="选择 RSS 订阅技术赛道"
+          aria-label="选择订阅技术赛道"
           @change="selectCategory"
         >
           <option value="">全站每日精选（全部赛道）</option>
@@ -215,43 +223,65 @@ async function copyFeedUrl() {
         </select>
       </div>
 
-      <div class="rss-url-row">
-        <input
-          ref="urlInput"
-          type="text"
-          class="rss-url-input"
-          :value="feedUrl"
-          readonly
-          aria-label="星潮 RSS 订阅地址"
-          @focus="selectInput"
-        />
-        <button
-          type="button"
-          class="rss-copy-btn"
-          :class="{ copied }"
-          @click="copyFeedUrl"
-        >
-          <ElIcon aria-hidden="true">
-            <Check v-if="copied" />
-            <CopyDocument v-else />
-          </ElIcon>
-          <span>{{ copied ? '已复制' : '复制链接' }}</span>
-        </button>
+      <div class="rss-step-block">
+        <label for="rss-url-field" class="rss-label">2. 复制专属链接，粘贴到阅读器</label>
+        <div class="rss-url-row">
+          <input
+            id="rss-url-field"
+            ref="urlInput"
+            type="text"
+            class="rss-url-input"
+            :value="feedUrl"
+            readonly
+            aria-label="星潮 RSS 专属订阅地址"
+            @focus="selectInput"
+          />
+          <button
+            type="button"
+            class="rss-copy-btn"
+            :class="{ copied }"
+            @click="copyFeedUrl"
+          >
+            <ElIcon aria-hidden="true">
+              <Check v-if="copied" />
+              <CopyDocument v-else />
+            </ElIcon>
+            <span>{{ copied ? '已复制' : '复制链接' }}</span>
+          </button>
+        </div>
       </div>
 
       <p v-if="copyHint" class="rss-hint" role="status">{{ copyHint }}</p>
 
       <footer class="rss-foot">
-        <span class="rss-meta">标准 RSS 2.0 · 含中文精读与直达链接</span>
-        <a
-          class="rss-preview-link"
-          :href="feedUrl"
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          type="button"
+          class="rss-guide-toggle"
+          :aria-expanded="guideOpen"
+          aria-controls="rss-beginner-guide"
+          @click="guideOpen = !guideOpen"
         >
-          查看 XML
-          <ElIcon aria-hidden="true"><TopRight /></ElIcon>
-        </a>
+          <span>第一次用？3 步完成订阅</span>
+          <span class="rss-guide-caret" :class="{ open: guideOpen }" aria-hidden="true">▸</span>
+        </button>
+
+        <div v-if="guideOpen" id="rss-beginner-guide" class="rss-guide-panel">
+          <ol class="rss-guide-list">
+            <li v-for="(step, idx) in guideSteps" :key="idx">{{ step }}</li>
+          </ol>
+          <div class="rss-guide-extra">
+            <span>含中文精读与直达链接 · 标准 RSS 2.0</span>
+            <a
+              class="rss-preview-link"
+              :href="feedUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              查看原始源 (XML)
+              <ElIcon aria-hidden="true"><TopRight /></ElIcon>
+            </a>
+          </div>
+        </div>
       </footer>
     </div>
   </div>
@@ -351,15 +381,15 @@ async function copyFeedUrl() {
   border-color: var(--st-accent);
   box-shadow: inset 0 0 0 1px var(--st-accent);
 }
-.rss-scope-row {
+.rss-step-block {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 .rss-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--st-muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--st-ink);
 }
 .rss-select {
   height: 38px;
@@ -410,16 +440,16 @@ async function copyFeedUrl() {
   justify-content: center;
   gap: 5px;
   height: 38px;
-  padding: 0 14px;
+  padding: 0 15px;
   flex: none;
   white-space: nowrap;
   border-radius: 9px;
-  border: 1px solid var(--st-line-strong);
-  background: var(--st-card-soft);
-  color: var(--st-ink-deep);
+  border: 1px solid var(--st-accent-solid);
+  background: var(--st-accent-solid);
+  color: var(--st-on-accent);
   font-family: inherit;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 650;
   cursor: pointer;
   transition:
     background-color 0.14s ease,
@@ -427,49 +457,116 @@ async function copyFeedUrl() {
     color 0.14s ease;
 }
 .rss-copy-btn:hover {
-  background: var(--st-card-hover);
+  background: var(--st-accent-solid-hover);
+  border-color: var(--st-accent-solid-hover);
 }
 .rss-copy-btn:active {
-  border-color: var(--st-accent);
+  border-color: var(--st-ink-deep);
 }
 .rss-copy-btn:focus-visible {
   outline: none;
-  border-color: var(--st-accent);
-  box-shadow: inset 0 0 0 1px var(--st-accent);
+  box-shadow:
+    0 0 0 2px var(--st-card),
+    0 0 0 4px var(--st-accent);
 }
-.rss-copy-btn.copied {
-  border-color: var(--st-accent);
-  color: var(--st-link);
+.rss-copy-btn.copied,
+.rss-copy-btn.copied:hover {
+  background: var(--st-good-bg);
+  border-color: var(--st-good-ink);
+  color: var(--st-good-ink);
 }
 .rss-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.5;
-  color: var(--st-link);
+  color: var(--st-good-ink);
+  font-weight: 550;
 }
 .rss-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--st-line);
+  font-size: 12px;
+  color: var(--st-muted);
+}
+.rss-guide-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 32px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--st-link);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+.rss-guide-toggle:hover {
+  background: var(--st-card-soft);
+}
+.rss-guide-toggle:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+}
+.rss-guide-caret {
+  display: inline-block;
+  transition: transform 0.14s ease;
+}
+.rss-guide-caret.open {
+  transform: rotate(90deg);
+}
+.rss-guide-panel {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--st-card-soft);
+  border: 1px solid var(--st-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rss-guide-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--st-ink);
+}
+.rss-guide-extra {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--st-line);
-  font-size: 12px;
+  gap: 6px 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--st-line);
+  font-size: 11.5px;
   color: var(--st-muted);
 }
 .rss-preview-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 32px;
+  min-height: 28px;
   padding: 0 4px;
-  color: var(--st-link);
+  color: var(--st-muted);
   font-weight: 600;
   text-decoration: none;
   white-space: nowrap;
 }
 .rss-preview-link:hover {
+  color: var(--st-link);
   text-decoration: underline;
 }
 .rss-preview-link:focus-visible {

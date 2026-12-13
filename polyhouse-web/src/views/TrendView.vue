@@ -602,6 +602,7 @@ watch(
                   ref="rssTriggerBtn"
                   type="button"
                   class="cover-action-link cover-rss-btn"
+                  title="用阅读器自动追更星潮日报（RSS）"
                   aria-haspopup="dialog"
                   :aria-expanded="rssDialogOpen"
                   @click="openRssDialog"
@@ -619,7 +620,7 @@ watch(
                       d="M1.8 6.8a7.4 7.4 0 0 1 7.4 7.4H7.1a5.3 5.3 0 0 0-5.3-5.3V6.8Zm0-4.8a12.2 12.2 0 0 1 12.2 12.2h-2.1A10.1 10.1 0 0 0 1.8 4.1V2Z"
                     />
                   </svg>
-                  <span>RSS 订阅</span>
+                  <span>订阅更新</span>
                 </button>
                 <RouterLink v-if="owner" :to="starTide.ownerRoute" class="cover-action-link"
                   >星潮发布台</RouterLink

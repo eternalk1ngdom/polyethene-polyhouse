@@ -131,7 +131,6 @@ test('trend API 解码支持 radar-4 原始简介译文与技术风向字段并�
 
 test('TrendProjectDetail 渲染分段正文、新标题与可选的技术风向观察卡片', async (t) => {
   const iconsUrl = dataUrl('export const ElIcon = {}, TopRight = {}, StarFilled = {};')
-  const assetUrl = dataUrl('export default "voyage.webp";')
   const historyStubUrl = dataUrl('export default { render() { return null } };')
   const DetailComp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendProjectDetail.vue', import.meta.url),
@@ -139,7 +138,6 @@ test('TrendProjectDetail 渲染分段正文、新标题与可选的技术风向�
     {
       "from 'element-plus'": `from '${iconsUrl}'`,
       "from '@element-plus/icons-vue'": `from '${iconsUrl}'`,
-      "from '../../assets/startide-voyage.webp'": `from '${assetUrl}'`,
       "from './TrendRepoHistoryCard.vue'": `from '${historyStubUrl}'`,
       "from './languageColors'": `from '${languageColorsUrl}'`,
       "from './presentation'": `from '${presentationUrl}'`,
@@ -156,6 +154,11 @@ test('TrendProjectDetail 渲染分段正文、新标题与可选的技术风向�
     assert.equal(collectText(headingH1).trim(), 'cursor/plugins')
     assert.equal(findAll(headingH1, (n) => n.tag === 'small').length, 1)
     assert.equal(findAll(headingH1, (n) => n.tag === 'wbr').length, 1)
+    // 弃用右上角邮票小图，排名改为顶部信息行微胶囊
+    assert.equal(findAll(root, (n) => n.tag === 'img').length, 0)
+    const rankPill = findAll(root, (n) => n.props?.class === 'story-rank')[0]
+    assert.ok(rankPill)
+    assert.equal(collectText(rankPill).trim(), '日榜第 1 名')
 
     const headingsV4 = findAll(root, (n) => n.tag === 'h2').map((n) => collectText(n).trim())
     assert.ok(headingsV4.includes('它能帮你做什么'))

@@ -521,18 +521,10 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
         </div>
       </div>
 
-      <!-- 样本不足 3 份有效更新时外露温和提醒；30 日归档不足 30 期时展示渐进积累提示。 -->
+      <!-- 样本不足 3 份有效更新时外露温和提醒；30 日积累进度统一收进下方口径折叠区，保持 7/30 日骨架一致。 -->
       <p v-if="isSmallSample" class="small-sample-banner" role="status">
         当前窗口仅含 {{ effectiveDays }} 份有效更新（不足 3
         份），以下仅列举基础覆盖与代表项目，不做分类占比变化或风向排名。
-      </p>
-      <p
-        v-else-if="isMonthWindow && effectiveDays < 30"
-        class="progressive-banner"
-        role="status"
-      >
-        当前已归档 {{ effectiveDays }} 份有效更新，展示近 {{ effectiveDays }} 份累计风向（满 30
-        份后自动滚动更新，零模型费用）。
       </p>
 
       <section class="sample-base-card" aria-label="窗口样本脉搏与统计口径">
@@ -650,6 +642,10 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
         </div>
 
         <div v-if="scopeOpen" id="window-scope-notes" class="scope-notes">
+          <p v-if="isMonthWindow && effectiveDays < 30">
+            积累进度：当前已归档 {{ effectiveDays }} 份有效更新，展示近
+            {{ effectiveDays }} 份累计风向（满 30 份后自动滚动更新）。
+          </p>
           <p v-if="isMonthWindow">
             零模型费用 · 基于 005 派生索引轻聚合 · 收齐 30 份独立有效更新（最长回溯 45 个自然日硬刹车） · 非 GitHub 官方月榜。
           </p>
@@ -1435,18 +1431,6 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   font-size: 13px;
   font-weight: 600;
   line-height: 1.55;
-}
-.progressive-banner {
-  margin: 14px 0 0;
-  padding: 9px 14px;
-  border-radius: 10px;
-  background: var(--st-card-soft);
-  border: 1px solid var(--st-line);
-  color: var(--st-ink);
-  font-size: 12.5px;
-  font-weight: 550;
-  line-height: 1.55;
-  font-variant-numeric: tabular-nums;
 }
 /* 方案 A：紧承 KPI 下方的一体化轻薄「样本脉搏与口径」底座卡，少一层割裂边框且直达跳日刊。 */
 .sample-base-card {

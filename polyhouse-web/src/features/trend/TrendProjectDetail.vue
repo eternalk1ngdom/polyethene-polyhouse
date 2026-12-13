@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import { ElIcon } from 'element-plus'
 import { TopRight, StarFilled } from '@element-plus/icons-vue'
-import voyage from '../../assets/startide-voyage.webp'
 import type { TrendProject, TrendReport } from '../../api/trend'
 import TrendRepoHistoryCard from './TrendRepoHistoryCard.vue'
 import { languageColor } from './languageColors'
@@ -74,6 +73,7 @@ const facts = computed(() => {
     <header class="story-head">
       <p class="dateline">
         <em>StarTide</em> {{ report.periodKey }}
+        <span class="story-rank">日榜第 {{ project.rankNum }} 名</span>
         <span
           v-if="insight"
           class="story-category"
@@ -96,10 +96,6 @@ const facts = computed(() => {
       <a class="repo" :href="project.repoUrl" target="_blank" rel="noopener noreferrer"
         >在 GitHub 查看 <ElIcon aria-hidden="true"><TopRight /></ElIcon
       ></a>
-      <div class="edition-stamp">
-        <img :src="voyage" alt="" />
-        <span>日榜第 {{ project.rankNum }} 名</span>
-      </div>
     </header>
     <div class="spread">
       <div class="copy">
@@ -226,8 +222,8 @@ const facts = computed(() => {
   margin: 0;
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
+  align-items: center;
+  gap: 6px 10px;
   font-size: 12.5px;
   color: var(--st-muted);
 }
@@ -236,6 +232,19 @@ const facts = computed(() => {
   font:
     italic 17px Georgia,
     serif;
+}
+.story-rank {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--st-star-bg);
+  color: var(--st-star-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
 }
 .story-category {
   display: inline-flex;
@@ -260,52 +269,6 @@ const facts = computed(() => {
   font-weight: 650;
   white-space: nowrap;
   flex: none;
-}
-.edition-stamp {
-  position: absolute;
-  top: 50%;
-  right: 4.5%;
-  transform: translateY(-50%) rotate(5deg);
-  width: clamp(78px, 11vw, 108px);
-  padding: 5px;
-  background: var(--st-warn-bg);
-  border: 2px dotted var(--st-line-strong);
-  color: var(--st-warn-ink);
-  text-align: center;
-  box-shadow: 2px 3px 0 var(--st-line);
-}
-.edition-stamp img {
-  display: block;
-  width: 100%;
-  background: var(--st-sky);
-}
-.edition-stamp span {
-  display: block;
-  margin-top: 4px;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.25;
-}
-.story .story-head {
-  padding-inline-end: clamp(124px, 21%, 195px);
-}
-@media (max-width: 520px) {
-  .story .story-head {
-    padding-inline-end: 16px;
-  }
-  .edition-stamp {
-    position: static;
-    transform: none;
-    width: auto;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    text-align: start;
-  }
-  .edition-stamp img {
-    display: none;
-  }
 }
 .story-head h1 {
   width: fit-content;

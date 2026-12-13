@@ -110,8 +110,22 @@ test('TrendRssDialog 展示跳冻榜说明、支持按赛道切换订阅链接�
     })
 
     const text = collectText(root)
-    assert.ok(text.includes('订阅星潮 RSS'))
-    assert.ok(text.includes('自动跳过未刷新冻榜日'))
+    assert.ok(text.includes('订阅星潮更新（RSS）'))
+    assert.ok(text.includes('不用每天手动刷网页'))
+    assert.ok(text.includes('第一次用？3 步完成订阅'))
+    // 默认不直接外露 XML 原始源链接，展开新手指引后才按需展示
+    assert.ok(!text.includes('查看原始源 (XML)'))
+
+    const guideBtn = findAll(
+      root,
+      (n) => typeof n.props?.class === 'string' && n.props.class.includes('rss-guide-toggle'),
+    )[0]
+    assert.ok(guideBtn)
+    guideBtn.props.onClick()
+    await nextTick()
+    const expandedText = collectText(root)
+    assert.ok(expandedText.includes('添加订阅'))
+    assert.ok(expandedText.includes('查看原始源 (XML)'))
 
     const inputs = findAll(root, (n) => n.tag === 'input')
     assert.equal(inputs.length, 1)
