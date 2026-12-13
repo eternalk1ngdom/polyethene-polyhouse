@@ -1,11 +1,16 @@
-import { createApp } from 'vue'
+import { createApp, watch } from 'vue'
 import { createPinia } from 'pinia'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 
 import App from './App.vue'
 import router from './router'
-import { setUnauthorizedHandler, setPasswordChangeRequiredHandler } from './api'
+import {
+  setColdStartHandler,
+  setPasswordChangeRequiredHandler,
+  setUnauthorizedHandler,
+} from './api'
+import { useServiceWakeStore } from './stores/useServiceWakeStore'
 import { useThemeStore } from './stores/useThemeStore'
 import { useUserStore } from './stores/useUserStore'
 import { useUserGrowthStore } from './stores/useUserGrowthStore'
@@ -23,8 +28,32 @@ app.use(router)
 useThemeStore(pinia).init()
 const userStore = useUserStore(pinia)
 const growthStore = useUserGrowthStore(pinia)
+const serviceWakeStore = useServiceWakeStore(pinia)
 setUnauthorizedHandler(userStore.expireSession)
 setPasswordChangeRequiredHandler(userStore.requirePasswordChange)
+setColdStartHandler((error) => {
+  serviceWakeStore.reportColdStartFailure(error)
+})
+
+// 云端后端从休眠唤醒就绪后，自动静默恢复挂起中的登录态与成长快照，不再要求用户二次手动刷新。
+watch(
+  () => serviceWakeStore.readyEpoch,
+  async (epoch, previous) => {
+    if (!epoch || epoch === previous) return
+    if (userStore.token && !userStore.isLoggedIn) {
+      await userStore.restoreSession()
+      if (userStore.isLoggedIn && !userStore.requiresPasswordChange) {
+        void growthStore.refresh()
+      }
+    } else if (
+      userStore.isLoggedIn &&
+      !userStore.requiresPasswordChange &&
+      growthStore.status === 'error'
+    ) {
+      void growthStore.refresh()
+    }
+  },
+)
 
 app.mount('#app')
 

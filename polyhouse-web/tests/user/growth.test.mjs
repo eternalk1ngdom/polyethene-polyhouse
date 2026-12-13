@@ -806,6 +806,9 @@ test('AccountView 已确认身份进页并发核对 /me 与成长刷新，未确
     export const resolveCoverImageUrl = () => ''
     export const readCoverHint = () => null
     export const writeOfficialCoverHint = () => {}
+    export const usesExternalLoginApi = () => false
+    export const useServiceWakeStore = () => ({ isWaking: false, retryWake: async () => true })
+    export const useServiceWakeReadyEpoch = () => ({ value: 0 })
     export default stub
   `)
   const accountComp = await compileSfcComponent(
@@ -822,7 +825,9 @@ test('AccountView 已确认身份进页并发核对 /me 与成长刷新，未确
       "from '../components/UserGrowthPanel.vue'": `from '${fixturesUrl}'`,
       "from '../config/starTide'": `from '${fixturesUrl}'`,
       "from '../config/toolRegistry'": `from '${fixturesUrl}'`,
+      "from '../api/loginReadiness'": `from '${fixturesUrl}'`,
       "from '../stores/useAccountUiStore'": `from '${fixturesUrl}'`,
+      "from '../stores/useServiceWakeStore'": `from '${fixturesUrl}'`,
       "from '../stores/useUserStore'": `from '${fixturesUrl}'`,
       "from '../stores/useUserGrowthStore'": `from '${fixturesUrl}'`,
       "from '../utils/userPresentation'": `from '${fixturesUrl}'`,

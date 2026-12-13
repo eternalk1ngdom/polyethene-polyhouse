@@ -65,12 +65,18 @@ const calendarUrl = compile(
   await readFile(new URL('../../src/core/calendar.ts', import.meta.url), 'utf8'),
 )
 
+const wakeStubUrl = codeUrl(`
+  import { ref } from '${import.meta.resolve('vue')}'
+  export const useServiceWakeReadyEpoch = () => ref(0)
+`)
+
 const { useTrendEdition, clearTrendEditionCache } = await import(
   compile(await readFile(new URL('../../src/features/trend/useTrendEdition.ts', import.meta.url), 'utf8'), {
     vue: import.meta.resolve('vue'),
     '../../api/index': apiIndexUrl,
     '../../api/trend': trendStubUrl,
     '../../core/calendar': calendarUrl,
+    '../../stores/useServiceWakeStore': wakeStubUrl,
   })
 )
 const { ApiError } = await import(apiIndexUrl)

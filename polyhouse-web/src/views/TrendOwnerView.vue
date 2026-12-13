@@ -8,11 +8,23 @@ import TrendTaskProgress from '../features/trend/TrendTaskProgress.vue'
 import TrendScheduleCard from '../features/trend/TrendScheduleCard.vue'
 import TrendBriefingControl from '../features/trend/TrendBriefingControl.vue'
 import { useTrendOwner } from '../features/trend/useTrendOwner'
+import { usesExternalLoginApi } from '../api/loginReadiness'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
+import { useServiceWakeStore } from '../stores/useServiceWakeStore'
 import { useUserStore } from '../stores/useUserStore'
 
 const user = useUserStore()
 const accountUi = useAccountUiStore()
+const serviceWake = useServiceWakeStore()
+
+async function retryConnection(): Promise<void> {
+  if (usesExternalLoginApi()) {
+    const ready = await serviceWake.retryWake()
+    if (ready && user.status === 'unavailable') await user.restoreSession()
+    return
+  }
+  await user.restoreSession()
+}
 const {
   allowed,
   job,
@@ -103,8 +115,11 @@ const autoBriefingMissingHint = computed(
         <p v-if="user.status === 'unavailable'">暂时无法核对会话，请重试连接。</p>
         <p v-else-if="user.requiresPasswordChange">请先修改初始密码。</p>
         <p v-else>请使用屋主账号登录。</p>
-        <ElButton v-if="user.status === 'unavailable'" @click="user.restoreSession()"
-          >重试连接</ElButton
+        <ElButton
+          v-if="user.status === 'unavailable'"
+          :loading="serviceWake.isWaking"
+          @click="retryConnection()"
+          >{{ serviceWake.isWaking ? '正在唤醒服务…' : '重试连接' }}</ElButton
         >
         <ElButton v-else-if="!user.isLoggedIn" @click="accountUi.openLogin">登录</ElButton>
       </section>

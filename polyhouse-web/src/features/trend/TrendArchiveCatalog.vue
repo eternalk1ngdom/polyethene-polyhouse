@@ -8,6 +8,7 @@ import {
   type TrendArchiveSort,
 } from '../../api/trend'
 import { splitHighlightSegments, type HighlightSegment } from '../../core/trendHighlight'
+import { useServiceWakeReadyEpoch } from '../../stores/useServiceWakeStore'
 import { languageColor } from './languageColors'
 import {
   categoryLabel,
@@ -171,6 +172,15 @@ watch(
   },
   { immediate: true },
 )
+
+const wakeReadyEpoch = useServiceWakeReadyEpoch()
+// 云端后端冷启动唤醒就绪后，若资料库当前卡在可恢复错误态，自动静默重查一次，无需用户手动点重试。
+watch(wakeReadyEpoch, (epoch, previous) => {
+  if (!epoch || epoch === previous) return
+  if (error.value && !loading.value) {
+    void loadArchive()
+  }
+})
 
 let focusRafId: number | null = null
 

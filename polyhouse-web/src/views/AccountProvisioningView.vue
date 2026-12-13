@@ -6,11 +6,23 @@ import AccountCredentialField from '../components/AccountCredentialField.vue'
 import { provisionedRoleLabels } from '../api/accountProvisioning'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput, ElRadio, ElRadioGroup } from 'element-plus'
 import { useAccountProvisioning } from '../composables/useAccountProvisioning'
+import { usesExternalLoginApi } from '../api/loginReadiness'
+import { useServiceWakeStore } from '../stores/useServiceWakeStore'
 import { useUserStore } from '../stores/useUserStore'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
 
 const store = useUserStore()
 const accountUi = useAccountUiStore()
+const serviceWake = useServiceWakeStore()
+
+async function retryConnection(): Promise<void> {
+  if (usesExternalLoginApi()) {
+    const ready = await serviceWake.retryWake()
+    if (ready && store.status === 'unavailable') await store.restoreSession()
+    return
+  }
+  await store.restoreSession()
+}
 const {
   allowed,
   role,
@@ -143,8 +155,11 @@ onMounted(() => {
         @click="accountUi.openLogin"
         >登录已有账号</ElButton
       >
-      <ElButton v-if="store.status === 'unavailable'" @click="store.restoreSession()"
-        >重试连接</ElButton
+      <ElButton
+        v-if="store.status === 'unavailable'"
+        :loading="serviceWake.isWaking"
+        @click="retryConnection()"
+        >{{ serviceWake.isWaking ? '正在唤醒服务…' : '重试连接' }}</ElButton
       >
     </section>
   </ManagementWorkspace>

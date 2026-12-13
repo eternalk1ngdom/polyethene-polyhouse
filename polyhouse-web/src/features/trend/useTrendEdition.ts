@@ -23,6 +23,7 @@ import {
   parseYearMonth,
   shiftMonth,
 } from '../../core/calendar'
+import { useServiceWakeReadyEpoch } from '../../stores/useServiceWakeStore'
 
 /** 单次跨月邻期探测最多翻阅的空月数量，防止极端稀疏归档连续触发限流。 */
 const MAX_STEP_MONTH_PROBES = 12
@@ -742,6 +743,38 @@ export function useTrendEdition(
     },
     { immediate: true },
   )
+  const wakeReadyEpoch = useServiceWakeReadyEpoch()
+  // 云端后端从休眠唤醒就绪后，自动静默补刷仍停留在可恢复错误态的日报/日历/风向，已成功加载的不打扰。
+  watch(wakeReadyEpoch, (epoch, previous) => {
+    if (!epoch || epoch === previous) return
+    const now = Date.now()
+    if (
+      reportError.value &&
+      reportError.value !== '日期格式无效，请重新选择日报期次。' &&
+      !loadingReport.value &&
+      now >= reportBlockedUntil
+    ) {
+      void fetchReport(false)
+    }
+    if (inDirectory.value && dateError.value && !loadingDates.value && now >= dateBlockedUntil.value) {
+      void retryDates()
+    }
+    if (
+      windowVisible.value &&
+      windowError.value &&
+      !loadingWindow.value &&
+      now >= windowBlockedUntil
+    ) {
+      void fetchWindow(undefined, false)
+    }
+    if (monthError.value && !loadingMonth.value && now >= dateBlockedUntil.value) {
+      monthError.value = ''
+      const currentYm = extractYearMonth(report.value?.periodKey)
+      if (inDirectory.value && currentYm && !loadedMonths.value.has(currentYm)) {
+        void loadMonth(currentYm)
+      }
+    }
+  })
   onScopeDispose(() => {
     clearReportDebounce()
     clearWindowDebounce()

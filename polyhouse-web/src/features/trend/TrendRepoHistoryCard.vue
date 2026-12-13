@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { getTrendRepoHistory, type TrendRepoHistory, type TrendRepoHistoryPoint } from '../../api/trend'
 import { buildRankTrajectory, type TrajectoryPlotPoint } from '../../core/trendTrajectory'
+import { useServiceWakeReadyEpoch } from '../../stores/useServiceWakeStore'
 import { shortTrendDate, trendNumber } from './presentation'
 
 interface Props {
@@ -78,6 +79,15 @@ watch(
   },
   { immediate: true },
 )
+
+const wakeReadyEpoch = useServiceWakeReadyEpoch()
+// 云端后端冷启动唤醒就绪后，若历史轨迹卡此前加载失败，自动静默补拉一次。
+watch(wakeReadyEpoch, (epoch, previous) => {
+  if (!epoch || epoch === previous) return
+  if (loadFailed.value && !loading.value) {
+    void loadHistory()
+  }
+})
 
 onBeforeUnmount(() => {
   activeController?.abort()

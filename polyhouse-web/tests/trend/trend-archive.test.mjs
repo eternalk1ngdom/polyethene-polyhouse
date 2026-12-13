@@ -127,6 +127,10 @@ test('TrendArchiveCatalog 支持检索展示、空态零死胡同推荐、分页
       return globalThis.__polyhouseArchiveLoader(params, signal)
     }
   `)
+  const wakeStubUrl = dataUrl(`
+    import { ref } from '${import.meta.resolve('vue')}'
+    export const useServiceWakeReadyEpoch = () => ref(0)
+  `)
   const CatalogComp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendArchiveCatalog.vue', import.meta.url),
     'trend-archive-catalog-test',
@@ -135,6 +139,7 @@ test('TrendArchiveCatalog 支持检索展示、空态零死胡同推荐、分页
       "from '@element-plus/icons-vue'": `from '${iconsUrl}'`,
       "from '../../api/trend'": `from '${apiStubUrl}'`,
       "from '../../core/trendHighlight'": `from '${highlightUrl}'`,
+      "from '../../stores/useServiceWakeStore'": `from '${wakeStubUrl}'`,
       "from './languageColors'": `from '${languageColorsUrl}'`,
       "from './presentation'": `from '${presentationUrl}'`,
     },

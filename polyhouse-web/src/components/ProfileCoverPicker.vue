@@ -10,6 +10,7 @@ import {
   type CoverKey,
   type CoverItem,
 } from '../api/profileCovers'
+import { useServiceWakeReadyEpoch } from '../stores/useServiceWakeStore'
 import { useUserStore } from '../stores/useUserStore'
 import { useUserGrowthStore } from '../stores/useUserGrowthStore'
 import LocalCoverEditor from './LocalCoverEditor.vue'
@@ -288,6 +289,14 @@ watch(
   },
   { immediate: true },
 )
+const wakeReadyEpoch = useServiceWakeReadyEpoch()
+// 云端后端冷启动唤醒就绪后，若官方卡面目录此前加载失败，自动静默补拉一次。
+watch(wakeReadyEpoch, (epoch, previous) => {
+  if (!epoch || epoch === previous) return
+  if (error.value && !busy.value && user.isLoggedIn) {
+    void load(visible.value, true)
+  }
+})
 function open() {
   visible.value = true
   picked.value = catalog.value?.equipped ?? user.user?.equippedCover ?? 'window'

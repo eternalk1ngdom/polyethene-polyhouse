@@ -13,6 +13,11 @@ interface UnauthorizedHandler {
   (submittedToken: string): void
 }
 
+/** 跨源冷启动类网络/网关异常回调，用于交由全局唤醒管家接管并联动恢复。 */
+interface ColdStartHandler {
+  (error: ApiError): void
+}
+
 /** 复用连接配置和有限等待时间；实例独立于页面，不从用户缓存推断身份。 */
 export const apiClient = axios.create({
   baseURL: import.meta.env?.VITE_API_BASE_URL?.trim() || '/api',
@@ -20,6 +25,7 @@ export const apiClient = axios.create({
 })
 let unauthorizedHandler: UnauthorizedHandler | undefined
 let passwordChangeRequiredHandler: UnauthorizedHandler | undefined
+let coldStartHandler: ColdStartHandler | undefined
 
 /** 只传播安全状态和固定提示，不附带可能含密码或 Token 的 Axios 请求、响应或 cause。 */
 export class ApiError extends Error {
@@ -31,6 +37,8 @@ export class ApiError extends Error {
   readonly sessionExpired: boolean
   /** 限流等待时间来自受控响应头，用于避免界面频繁重试。 */
   readonly retryAfterSeconds: number | null
+  /** 仅标记真实传输超时/断网或上游网关 502/503/504（无业务码），与前端本地解码 502 严格区分。 */
+  readonly gatewayFailure: boolean
 
   /** 丢弃底层异常对象，只保存经过筛选的状态与提示。 */
   constructor(
@@ -38,6 +46,7 @@ export class ApiError extends Error {
     status = 0,
     code: number | null = null,
     retryAfterSeconds: number | null = null,
+    gatewayFailure = false,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -45,6 +54,7 @@ export class ApiError extends Error {
     this.code = code
     this.sessionExpired = status === 401 || code === 40100
     this.retryAfterSeconds = retryAfterSeconds
+    this.gatewayFailure = gatewayFailure
   }
 }
 
@@ -58,12 +68,22 @@ export function setPasswordChangeRequiredHandler(handler: UnauthorizedHandler): 
   passwordChangeRequiredHandler = handler
 }
 
+/** 启动时连接全局冷启动唤醒管家，不在请求模块导入 Pinia，避免循环依赖。 */
+export function setColdStartHandler(handler?: ColdStartHandler): void {
+  coldStartHandler = handler
+}
+
 /** JSON 对象的最小类型收窄，数组和 null 都不是合法响应外壳。 */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function safeError(status: number, code: number | null = null, retryAfter?: unknown): ApiError {
+function safeError(
+  status: number,
+  code: number | null = null,
+  retryAfter?: unknown,
+  fromTransport = false,
+): ApiError {
   if (code === 40301) return new ApiError('请先修改初始密码', 403, code)
   if (status === 401 || code === 40100) return new ApiError('登录状态已失效，请重新登录', 401, code)
   if (status === 403 || code === 40300)
@@ -83,8 +103,14 @@ function safeError(status: number, code: number | null = null, retryAfter?: unkn
     )
   }
   if (status === 413) return new ApiError('图片体积超过限制，请重新选择图片', 413, code)
-  if (status === 0) return new ApiError('暂时无法连接服务，请检查网络后重试')
-  return new ApiError('服务暂时不可用，请稍后重试', status, code)
+  const gatewayFailure =
+    fromTransport &&
+    code === null &&
+    (status === 0 || status === 502 || status === 503 || status === 504)
+  if (status === 0) {
+    return new ApiError('暂时无法连接服务，请检查网络后重试', 0, null, null, gatewayFailure)
+  }
+  return new ApiError('服务暂时不可用，请稍后重试', status, code, null, gatewayFailure)
 }
 
 /** 发出请求、检查业务码并解析数据；只有显式提供 Token 的请求才发送 Bearer 和触发失效回调。 */
@@ -119,10 +145,17 @@ export async function apiRequest<T>(
                 ? error.response.data.code
                 : null,
               error.response?.headers['retry-after'],
+              true,
             )
           : new ApiError('服务返回的数据不完整，请稍后重试', 502)
     if (safe.sessionExpired && submittedToken) unauthorizedHandler?.(submittedToken)
     if (safe.code === 40301 && submittedToken) passwordChangeRequiredHandler?.(submittedToken)
+    // 客户端主动取消（切页/防抖中止）不是服务端休眠，绝不能触发冷启动唤醒。
+    const canceled =
+      axios.isCancel(error) ||
+      (axios.isAxiosError(error) && error.code === 'ERR_CANCELED') ||
+      Boolean(config.signal?.aborted)
+    if (!canceled) coldStartHandler?.(safe)
     throw safe
   }
 }
@@ -159,10 +192,18 @@ export async function apiImage(path: string, submittedToken: string): Promise<Bl
           code = null
         }
       }
-      safe = safeError(failure.response?.status ?? 0, code, failure.response?.headers['retry-after'])
+      safe = safeError(
+        failure.response?.status ?? 0,
+        code,
+        failure.response?.headers['retry-after'],
+        true,
+      )
     } else safe = new ApiError('待审图片暂时无法读取', 502)
     if (safe.sessionExpired) unauthorizedHandler?.(submittedToken)
     if (safe.code === 40301) passwordChangeRequiredHandler?.(submittedToken)
+    const canceled =
+      axios.isCancel(failure) || (axios.isAxiosError(failure) && failure.code === 'ERR_CANCELED')
+    if (!canceled) coldStartHandler?.(safe)
     throw safe
   }
 }

@@ -65,6 +65,7 @@ const fixturesUrl = codeUrl(`
   export const installStores = (u, g) => { userStore = u; growthStore = g }
   export const useUserStore = () => userStore
   export const useUserGrowthStore = () => growthStore
+  export const useServiceWakeReadyEpoch = () => ({ value: 0 })
   export const Picture = {}, ElButton = {}, ElDialog = {}, ElIcon = {}
   export default {}
 `)
@@ -87,6 +88,7 @@ const { default: component } = await import(
     '../api/profileCovers': fixturesUrl,
     '../stores/useUserStore': fixturesUrl,
     '../stores/useUserGrowthStore': fixturesUrl,
+    '../stores/useServiceWakeStore': fixturesUrl,
     './LocalCoverEditor.vue': fixturesUrl,
     '../utils/localProfileCover': fixturesUrl,
     '../utils/profileCoverHint': fixturesUrl,

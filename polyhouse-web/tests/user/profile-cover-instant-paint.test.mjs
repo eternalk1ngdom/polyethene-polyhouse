@@ -348,7 +348,10 @@ test('AccountView 首帧与切换状态机：无默认图抢跑、回访秒出�
     export const userRoleLabel = (r) => r
     export const accountSections = [{ key: 'growth', label: '成长' }]
     export const resolveAccountSection = () => 'growth'
-    export const useProfileSubmissions = () => ({ load: async () => {} })
+    export const useProfileSubmissions = () => ({ load: async () => {}, error: { value: '' } })
+    export const usesExternalLoginApi = () => false
+    export const useServiceWakeStore = () => ({ isWaking: false, retryWake: async () => true })
+    export const useServiceWakeReadyEpoch = () => ({ value: 0 })
     export default {}
   `)
 
@@ -371,7 +374,9 @@ test('AccountView 首帧与切换状态机：无默认图抢跑、回访秒出�
     "from '../components/UserGrowthPanel.vue'": `from '${accountFixturesUrl}'`,
     "from '../config/starTide'": `from '${accountFixturesUrl}'`,
     "from '../config/toolRegistry'": `from '${accountFixturesUrl}'`,
+    "from '../api/loginReadiness'": `from '${accountFixturesUrl}'`,
     "from '../stores/useAccountUiStore'": `from '${accountFixturesUrl}'`,
+    "from '../stores/useServiceWakeStore'": `from '${accountFixturesUrl}'`,
     "from '../stores/useUserStore'": `from '${accountFixturesUrl}'`,
     "from '../stores/useUserGrowthStore'": `from '${accountFixturesUrl}'`,
     "from '../utils/userPresentation'": `from '${accountFixturesUrl}'`,

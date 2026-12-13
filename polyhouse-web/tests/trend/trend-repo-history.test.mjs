@@ -182,12 +182,17 @@ test('TrendRepoHistoryCard 渲染纯 SVG 折线、默认折叠 4 条时间轴、
       return globalThis.__polyhouseHistoryCardLoader(fullName, repositoryId, signal)
     }
   `)
+  const wakeStubUrl = dataUrl(`
+    import { ref } from '${import.meta.resolve('vue')}'
+    export const useServiceWakeReadyEpoch = () => ref(0)
+  `)
   const HistoryCard = await compileSfcComponent(
     new URL('../../src/features/trend/TrendRepoHistoryCard.vue', import.meta.url),
     'trend-repo-history-card-test',
     {
       "from '../../api/trend'": `from '${apiStubUrl}'`,
       "from '../../core/trendTrajectory'": `from '${trajectoryUrl}'`,
+      "from '../../stores/useServiceWakeStore'": `from '${wakeStubUrl}'`,
       "from './presentation'": `from '${presentationUrl}'`,
     },
   )

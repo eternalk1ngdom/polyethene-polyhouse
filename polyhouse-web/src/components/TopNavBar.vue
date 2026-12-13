@@ -12,7 +12,9 @@ import PasswordChangeDialog from './PasswordChangeDialog.vue'
 import ThemeSwitcher from './ThemeSwitcher.vue'
 import UserAvatar from './UserAvatar.vue'
 import UserPopoverCard from './UserPopoverCard.vue'
+import { usesExternalLoginApi } from '../api/loginReadiness'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
+import { useServiceWakeStore } from '../stores/useServiceWakeStore'
 import { useUserStore } from '../stores/useUserStore'
 import { prefetchRoute } from '../utils/routePrefetch'
 import { isRouteProgressVisible } from '../utils/routeProgress'
@@ -22,7 +24,27 @@ import { userDisplayName } from '../utils/userPresentation'
 const accountVisible = ref(false)
 const userStore = useUserStore()
 const accountUi = useAccountUiStore()
+const serviceWake = useServiceWakeStore()
 const route = useRoute()
+// 全局唤醒条正在展示且当前仅是连接不可用时，折叠重复的会话连接报错条，避免顶部叠双横幅。
+const showSessionNotice = computed(() => {
+  if (!userStore.sessionMessage && !userStore.storageMessage) return false
+  if (serviceWake.showBanner && userStore.status === 'unavailable' && !userStore.storageMessage) {
+    return false
+  }
+  return true
+})
+
+async function retryConnection(): Promise<void> {
+  if (usesExternalLoginApi()) {
+    const ready = await serviceWake.retryWake()
+    if (ready && userStore.token && !userStore.isLoggedIn && userStore.status === 'unavailable') {
+      await userStore.restoreSession()
+    }
+    return
+  }
+  await userStore.restoreSession()
+}
 // RouterLink 只在完全匹配时标记当前页；星潮详情是子路由，需要单独告诉读屏仍位于星潮。
 const inStarTide = computed(
   () => route.path === starTide.route || route.path.startsWith(`${starTide.route}/`),
@@ -134,15 +156,49 @@ watch(
       </div>
     </div>
     <div
-      v-if="userStore.sessionMessage || userStore.storageMessage"
-      class="session-notice"
+      v-if="serviceWake.showBanner"
+      class="wake-notice"
+      :class="{ 'is-waking': serviceWake.isWaking }"
       role="status"
+      aria-live="polite"
     >
+      <span v-if="serviceWake.isWaking" class="wake-dot" aria-hidden="true"></span>
+      <span>
+        {{
+          serviceWake.isWaking
+            ? `云端服务正在唤醒中（已等待 ${serviceWake.elapsedSeconds} 秒，通常约 30～60 秒），就绪后页面会自动刷新。妙替、妙压等本地工具可照常使用。`
+            : serviceWake.errorMessage
+        }}
+      </span>
+      <button
+        v-if="!serviceWake.isWaking"
+        type="button"
+        @click="retryConnection"
+      >
+        重试连接
+      </button>
+      <button
+        v-if="!serviceWake.isWaking && !userStore.isLoggedIn && userStore.status !== 'checking'"
+        type="button"
+        @click="accountUi.openLogin"
+      >
+        重新登录
+      </button>
+      <button
+        v-if="!serviceWake.isWaking"
+        type="button"
+        aria-label="收起服务连接提示"
+        @click="serviceWake.dismissBanner"
+      >
+        收起
+      </button>
+    </div>
+    <div v-if="showSessionNotice" class="session-notice" role="status">
       <span>{{ userStore.sessionMessage || userStore.storageMessage }}</span>
       <button
         v-if="userStore.status === 'unavailable'"
         type="button"
-        @click="userStore.restoreSession()"
+        @click="retryConnection"
       >
         重试连接
       </button>
@@ -300,21 +356,52 @@ watch(
   font-size: 11px;
   color: var(--ph-muted);
 }
+.wake-notice,
 .session-notice,
 .account-notice {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 16px;
+  gap: 14px;
   padding: 12px 24px;
   background: var(--ph-cream);
   color: var(--ph-ink);
   font-size: 12px;
   line-height: 1.8;
 }
+.wake-notice.is-waking {
+  background: var(--st-card-soft);
+  border-bottom: 1px solid var(--st-line);
+}
+.wake-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  flex-shrink: 0;
+  background: var(--st-accent);
+  animation: wake-pulse 1.5s ease-in-out infinite;
+}
+@keyframes wake-pulse {
+  0%,
+  100% {
+    opacity: 0.38;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wake-dot {
+    animation: none;
+    opacity: 1;
+  }
+}
 .account-notice {
   background: var(--ph-pink-soft);
 }
+.wake-notice button,
 .session-notice button,
 .account-notice button {
   border: 0;
@@ -365,6 +452,7 @@ watch(
   .login-trigger {
     padding: 10px 16px;
   }
+  .wake-notice,
   .session-notice,
   .account-notice {
     justify-content: flex-start;

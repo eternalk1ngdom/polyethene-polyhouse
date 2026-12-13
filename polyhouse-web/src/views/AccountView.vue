@@ -24,7 +24,9 @@ import ProfileSubmissionsPanel from '../components/ProfileSubmissionsPanel.vue'
 import UserGrowthPanel from '../components/UserGrowthPanel.vue'
 import { starTide } from '../config/starTide'
 import { toolRegistry } from '../config/toolRegistry'
+import { usesExternalLoginApi } from '../api/loginReadiness'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
+import { useServiceWakeReadyEpoch, useServiceWakeStore } from '../stores/useServiceWakeStore'
 import { useUserStore } from '../stores/useUserStore'
 import { useUserGrowthStore } from '../stores/useUserGrowthStore'
 import { formatAccountNumber, userDisplayName, userRoleLabel } from '../utils/userPresentation'
@@ -43,6 +45,8 @@ import { useProfileSubmissions } from '../composables/useProfileSubmissions'
 const userStore = useUserStore()
 const accountUi = useAccountUiStore()
 const growth = useUserGrowthStore()
+const serviceWake = useServiceWakeStore()
+const wakeReadyEpoch = useServiceWakeReadyEpoch()
 const stats = computed(() => growth.summary ?? userStore.user)
 const refreshing = ref(false)
 // 目标官方卡面初始为 null，绝不写死 'window' 抢跑下载默认图。
@@ -340,6 +344,26 @@ async function refreshProfile(refreshSection = true): Promise<void> {
     if (sequence === refreshSequence) refreshing.value = false
   }
 }
+
+async function retryConnection(): Promise<void> {
+  if (usesExternalLoginApi()) {
+    const ready = await serviceWake.retryWake()
+    if (ready) await refreshProfile(true)
+    return
+  }
+  await refreshProfile(true)
+}
+
+// 云端后端冷启动唤醒就绪后，若个人中心此前处于断连或子面板错误态，自动静默补刷。
+watch(wakeReadyEpoch, (epoch, previous) => {
+  if (!epoch || epoch === previous) return
+  if (
+    userStore.status === 'unavailable' ||
+    (userStore.isLoggedIn && (growth.status === 'error' || Boolean(submissions.error.value)))
+  ) {
+    void refreshProfile(true)
+  }
+})
 
 // 直接访问和从菜单进入都再次核对资料；与启动请求并发时复用已有恢复请求。
 onMounted(() => {
@@ -690,8 +714,12 @@ onMounted(() => {
               : '登录后，查看自己的账号资料和成长记录。'
         }}
       </p>
-      <ElButton v-if="userStore.status === 'unavailable'" type="primary" @click="refreshProfile()"
-        >重试连接</ElButton
+      <ElButton
+        v-if="userStore.status === 'unavailable'"
+        type="primary"
+        :loading="serviceWake.isWaking"
+        @click="retryConnection()"
+        >{{ serviceWake.isWaking ? '正在唤醒服务…' : '重试连接' }}</ElButton
       ><ElButton
         v-else
         type="primary"
