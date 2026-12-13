@@ -6,7 +6,7 @@
 
 | 计划 | 状态 | 所属阶段 |
 | --- | --- | --- |
-| [线上冷启动无感唤醒、全站联动刷新与浏览器密码自动保存](online-cold-start-and-login-ux.md) | 已批准实施中（选项 A，W1 → W2 纯前端双闭环，随 `v1.2.0` 同发） | [dev.39](../dev-log/v1.0-dev.39.md) |
+| [线上冷启动无感唤醒、全站联动刷新与浏览器密码自动保存](online-cold-start-and-login-ux.md) | W1/W2 全闭环已验完合本地 `dev`，待最终基线总验后随 `v1.2.0` 同发 | [dev.39](../dev-log/v1.0-dev.39.md) |
 | [星潮 v1.2.0：双层总览融合、全站资料库、历史轨迹、多周期风向与 RSS](startide-v1.2-archive-insights-and-ux.md) | M0～M5 与两轮体验精修已对齐 `origin/dev`（`21abbd8`），待与 W1/W2 总验后合入 `main` | [dev.38](../dev-log/v1.0-dev.38.md) |
 | [星潮 v1.1.2：样本去重、变动标识与七日风向深化](startide-v1.1.2-sample-dedup-and-window.md) | M0～M4 全闭环已验完并同步 `origin/dev`（`84bf4a1`，暂不合入 `main`） | [dev.37](../dev-log/v1.0-dev.37.md) |
 | [归档日历二期精修：防折行、手动输入融合与架构优化](archive-date-picker-v2-refinement.md) | C1～C3 及日历图标前置微调已全部完成，快进合入 `dev` 并推送 `origin/dev` | [dev.26](../dev-log/v1.0-dev.26.md) |

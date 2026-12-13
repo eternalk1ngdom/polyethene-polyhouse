@@ -14,9 +14,11 @@ import {
   type InputInstance,
 } from 'element-plus'
 import { ApiError } from '../api'
-import { usesExternalLoginApi, waitForLoginService } from '../api/loginReadiness'
+import { usesExternalLoginApi, waitForBackendReady } from '../api/loginReadiness'
+import { useServiceWakeStore } from '../stores/useServiceWakeStore'
 import { useUserStore } from '../stores/useUserStore'
 import { passwordError, usernameError } from '../utils/authValidation'
+import { storeBrowserPasswordCredential } from '../utils/passwordCredential'
 import {
   clearRememberedUsername,
   isRememberAccountEnabled,
@@ -47,10 +49,13 @@ interface AuthFormValues {
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 const userStore = useUserStore()
+const serviceWake = useServiceWakeStore()
 const submitting = ref(false)
 const waitingForService = ref(false)
 const canClose = computed(() => !submitting.value || waitingForService.value)
 let activeProbe: AbortController | undefined
+// 登录成功时延后至弹窗关闭动画结束（@closed、DOM 销毁）再清内存字段，确保浏览器密码管理器能读到提交值。
+let preserveFieldsUntilClosed = false
 const errorMessage = ref('')
 const formRef = ref<FormInstance>()
 const usernameInput = ref<InputInstance>()
@@ -60,6 +65,9 @@ const form = reactive<AuthFormValues>({
   username: '',
   password: '',
 })
+
+/** 近期 30 秒内已确认外部后端在线时跳过重复探活，让登录提交干脆直发 POST /auth/login。 */
+const LOGIN_WAKE_FRESH_MS = 30_000
 
 function fieldRule(validate: (value: string) => string | null): FormItemRule {
   return {
@@ -80,6 +88,12 @@ function clearPasswords(): void {
   form.password = ''
 }
 
+function handleDialogClosed(): void {
+  preserveFieldsUntilClosed = false
+  clearPasswords()
+  form.username = ''
+}
+
 function onRememberChange(checked: string | number | boolean): void {
   const enabled = Boolean(checked)
   rememberAccount.value = enabled
@@ -87,10 +101,10 @@ function onRememberChange(checked: string | number | boolean): void {
 }
 
 function focusInitialField(): void {
-  // 自动填充上次登录账号后直接聚焦密码框，减少一次点击或 Tab 切换。
-  if (form.username) {
+  // 自动填充上次登录账号后直接聚焦密码框；若浏览器已自动填好密码则不再干扰字段聚焦。
+  if (form.username && !form.password) {
     passwordInput.value?.focus()
-  } else {
+  } else if (!form.username) {
     usernameInput.value?.focus()
   }
 }
@@ -101,28 +115,47 @@ function closeDialog(): void {
   emit('update:modelValue', false)
 }
 
+function isBackendFreshlyReady(): boolean {
+  return (
+    serviceWake.phase === 'idle' &&
+    serviceWake.lastReadyAt > 0 &&
+    Date.now() - serviceWake.lastReadyAt < LOGIN_WAKE_FRESH_MS
+  )
+}
+
 async function submit(): Promise<void> {
   if (submitting.value || !formRef.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid || submitting.value || !props.modelValue) return
   submitting.value = true
+  preserveFieldsUntilClosed = false
   errorMessage.value = ''
+  const submittedUsername = form.username
+  const submittedPassword = form.password
   let probe: AbortController | undefined
   try {
-    if (usesExternalLoginApi()) {
+    if (usesExternalLoginApi() && !isBackendFreshlyReady()) {
       probe = activeProbe = new AbortController()
       waitingForService.value = true
-      await waitForLoginService(probe.signal)
+      await waitForBackendReady(probe.signal)
       if (probe.signal.aborted || !props.modelValue) return
       activeProbe = undefined
       waitingForService.value = false
     }
-    if (await userStore.login({ username: form.username, password: form.password })) {
+    if (await userStore.login({ username: submittedUsername, password: submittedPassword })) {
+      const resolvedUsername = userStore.user?.username ?? submittedUsername
       if (rememberAccount.value) {
-        saveRememberedUsername(userStore.user?.username ?? form.username)
+        saveRememberedUsername(resolvedUsername)
       } else {
         clearRememberedUsername()
       }
+      preserveFieldsUntilClosed = true
+      // 在支持的浏览器上显式通知密码管理器弹出「保存密码」，不支持时自动静默降级。
+      void storeBrowserPasswordCredential(
+        resolvedUsername,
+        submittedPassword,
+        userStore.user?.nickname,
+      )
       emit('update:modelValue', false)
     } else {
       errorMessage.value = '登录状态已变化，请重新操作'
@@ -133,7 +166,7 @@ async function submit(): Promise<void> {
     }
   } finally {
     activeProbe = undefined
-    clearPasswords()
+    if (!preserveFieldsUntilClosed) clearPasswords()
     waitingForService.value = false
     submitting.value = false
   }
@@ -142,15 +175,27 @@ async function submit(): Promise<void> {
 watch(
   () => props.modelValue,
   (open) => {
-    clearPasswords()
     errorMessage.value = ''
     formRef.value?.clearValidate()
     if (open) {
+      preserveFieldsUntilClosed = false
+      clearPasswords()
       rememberAccount.value = isRememberAccountEnabled()
-      form.username = rememberAccount.value ? readRememberedUsername() : ''
+      // 仅在输入框为空时填入本地记住账号，避免覆盖浏览器密码库已自动填充的账号密码。
+      if (!form.username) {
+        form.username = rememberAccount.value ? readRememberedUsername() : ''
+      }
+      // 线上跨源打开登录弹窗即在后台静默预热后端（200 OK /trend/readiness），减少提交瞬间等待。
+      if (usesExternalLoginApi()) {
+        void serviceWake.ensureWake({ silent: true })
+      }
     } else {
       activeProbe?.abort()
-      form.username = ''
+      // 手动关闭/取消时立即清空密码与账号；登录成功关闭留待 @closed 动画结束后再清。
+      if (!preserveFieldsUntilClosed) {
+        clearPasswords()
+        form.username = ''
+      }
     }
   },
 )
@@ -165,7 +210,10 @@ watch(
   },
   { flush: 'sync' },
 )
-onBeforeUnmount(() => activeProbe?.abort())
+onBeforeUnmount(() => {
+  activeProbe?.abort()
+  handleDialogClosed()
+})
 </script>
 
 <template>
@@ -183,6 +231,7 @@ onBeforeUnmount(() => activeProbe?.abort())
       :show-close="canClose"
       :before-close="closeDialog"
       @opened="focusInitialField"
+      @closed="handleDialogClosed"
       @update:model-value="emit('update:modelValue', $event)"
     >
       <div class="auth-content">
@@ -206,9 +255,9 @@ onBeforeUnmount(() => activeProbe?.abort())
         />
         <ElForm
           ref="formRef"
+          method="post"
           :model="form"
           :rules="rules"
-          :disabled="submitting"
           :validate-on-rule-change="false"
           label-position="top"
           @submit.prevent="submit"
@@ -219,6 +268,7 @@ onBeforeUnmount(() => activeProbe?.abort())
               v-model="form.username"
               name="username"
               autocomplete="username"
+              :readonly="submitting"
               placeholder="4～32 位字母、数字或下划线"
               :maxlength="32"
           /></ElFormItem>
@@ -229,6 +279,7 @@ onBeforeUnmount(() => activeProbe?.abort())
               name="password"
               type="password"
               autocomplete="current-password"
+              :readonly="submitting"
               placeholder="至少 8 个字符"
               :maxlength="72"
               show-password

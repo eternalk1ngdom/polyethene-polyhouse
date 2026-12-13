@@ -4,7 +4,7 @@
 
 ## 当前焦点
 
-- **dev.39（线上冷启动与登录体验）**：已批准选项 A（W1 全局唤醒联动 / W2 密码保存），验完后与 `v1.2.0` 一并总验上线（[计划](docs/plans/online-cold-start-and-login-ux.md)）。
+- **dev.39（线上冷启动与登录体验）**：W1 唤醒联动与 W2 密码保存全闭环合本地 `dev`，待总验、云端迁移与发版（[计划](docs/plans/online-cold-start-and-login-ux.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 
