@@ -1629,6 +1629,7 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
+  min-height: 58px;
   margin-top: 10px;
   padding-bottom: 0;
   border-bottom: 1px solid var(--st-line);
@@ -2166,6 +2167,7 @@ watch(
     flex-direction: column;
     align-items: stretch;
     gap: 0;
+    min-height: 0;
   }
   .nav-tabs {
     width: 100%;

@@ -149,6 +149,7 @@ test('TrendAnnualPanel 渲染进行中徽章、双层结构、常青/黑马双�
     export const ArrowLeft = S
     export const ArrowRight = S
     export const StarFilled = S
+    export const TopRight = S
   `)
   const fakeLangUrl = dataUrl(`export function languageColor() { return '#3572A5' }`)
   const fakePresUrl = dataUrl(`
@@ -186,10 +187,26 @@ test('TrendAnnualPanel 渲染进行中徽章、双层结构、常青/黑马双�
   const text = collectText(mounted.root)
   assert.match(text, /2026 年度进行中 · 已归档 42 个有效更新日/)
   assert.match(text, /已自动跳过 3 天同榜冻榜日/)
-  assert.match(text, /年度常青霸榜 Top 1/)
+  assert.match(text, /年度常青霸榜\s*Top 1/)
   assert.match(text, /acme\/evergreen-agent/)
-  assert.match(text, /年度爆发黑马 Top 1/)
+  assert.match(text, /年度爆发黑马\s*Top 1/)
   assert.match(text, /acme\/breakout-rocket/)
+
+  // 嵌入 TrendWindowOverview 时应隐藏重复 .annual-bar 并通过 metaChange 向上同步头部元数据。
+  const metas = []
+  const embedded = mountHeadless(t, Panel, {
+    year: 2026,
+    embeddedHead: true,
+    resolveDetailHref: (name, d) => `#/trend/${d}/${name}`,
+    onMetaChange: (m) => metas.push(m),
+  })
+  await flushMicrotasks()
+  await nextTick()
+  const embeddedSelects = findAll(embedded.root, (node) => node.tag === 'select')
+  assert.equal(embeddedSelects.length, 0, 'embeddedHead 模式不应渲染重复年份切换栏')
+  assert.equal(metas.at(-1)?.status, 'READY')
+  assert.equal(metas.at(-1)?.effectiveDays, 42)
+  assert.deepEqual(metas.at(-1)?.availableYears, [2026, 2025])
 
   // 点击「查看上一年」按钮应切往 2025 年。
   const prevBtn = findAll(

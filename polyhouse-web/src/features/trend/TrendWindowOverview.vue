@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { ElIcon } from 'element-plus'
-import { StarFilled, TopRight } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, StarFilled, TopRight } from '@element-plus/icons-vue'
+import type { TrendAnnualHeaderMeta } from './TrendAnnualPanel.vue'
 import type {
   TrendBriefing,
   TrendWindowAppearancePoint,
@@ -114,6 +115,40 @@ const activeWindowDays = computed<TrendWindowDays>(() =>
 const isAnnualMode = computed(() => Boolean(props.annualMode))
 const isMonthWindow = computed(() => !isAnnualMode.value && activeWindowDays.value === 30)
 const isWeekWindow = computed(() => !isAnnualMode.value && activeWindowDays.value === 7)
+const annualMeta = ref<TrendAnnualHeaderMeta | null>(null)
+const annualAvailableYears = computed(() => annualMeta.value?.availableYears ?? [])
+const annualActiveYear = computed(
+  () => annualMeta.value?.year ?? props.annualYear ?? new Date().getFullYear(),
+)
+const annualYearIdx = computed(() => annualAvailableYears.value.indexOf(annualActiveYear.value))
+const canStepOlderAnnualYear = computed(
+  () => annualYearIdx.value >= 0 && annualYearIdx.value < annualAvailableYears.value.length - 1,
+)
+const canStepNewerAnnualYear = computed(() => annualYearIdx.value > 0)
+const annualStatusTagText = computed(() => {
+  const meta = annualMeta.value
+  if (!meta || meta.status !== 'READY') return ''
+  return meta.inProgress
+    ? `${meta.year} 年度进行中 · 已归档 ${meta.effectiveDays} 个有效更新日`
+    : `${meta.year} 年度归档 · 共 ${meta.effectiveDays} 个有效更新日`
+})
+
+function onAnnualMetaChange(meta: TrendAnnualHeaderMeta): void {
+  annualMeta.value = meta
+}
+
+function stepAnnualYear(direction: 'older' | 'newer'): void {
+  const idx = annualYearIdx.value
+  if (idx < 0) return
+  const nextIdx = direction === 'older' ? idx + 1 : idx - 1
+  const target = annualAvailableYears.value[nextIdx]
+  if (target !== undefined) emit('updateAnnualYear', target)
+}
+
+function onSelectAnnualYear(event: Event): void {
+  const parsed = Number((event.target as HTMLSelectElement).value)
+  if (Number.isInteger(parsed)) emit('updateAnnualYear', parsed)
+}
 
 function selectCycle(cycle: TrendWindowCycle): void {
   emit('updateCycle', cycle)
@@ -431,6 +466,9 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
         <span v-if="!isAnnualMode && stats" class="status-tag" :class="stats.sampleStatus.toLowerCase()">
           {{ windowCoverageLabel }}
         </span>
+        <span v-else-if="isAnnualMode && annualStatusTagText" class="status-tag">
+          {{ annualStatusTagText }}
+        </span>
       </div>
       <div class="head-controls">
         <div class="window-cycle-switch" role="group" aria-label="观察周期切换">
@@ -462,7 +500,37 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
             年度
           </button>
         </div>
-        <time v-if="!isAnnualMode && stats" class="window-range"
+        <div v-if="isAnnualMode" class="annual-year-switcher" role="group" aria-label="年度切换器">
+          <button
+            type="button"
+            class="year-step-btn"
+            :disabled="!canStepOlderAnnualYear"
+            aria-label="查看上一年"
+            @click="stepAnnualYear('older')"
+          >
+            <ElIcon aria-hidden="true"><ArrowLeft /></ElIcon>
+          </button>
+          <select
+            v-if="annualAvailableYears.length"
+            class="year-select"
+            aria-label="选择统计年份"
+            :value="annualActiveYear"
+            @change="onSelectAnnualYear"
+          >
+            <option v-for="y in annualAvailableYears" :key="y" :value="y">{{ y }} 年</option>
+          </select>
+          <span v-else class="year-placeholder">{{ annualActiveYear }} 年</span>
+          <button
+            type="button"
+            class="year-step-btn"
+            :disabled="!canStepNewerAnnualYear"
+            aria-label="查看下一年"
+            @click="stepAnnualYear('newer')"
+          >
+            <ElIcon aria-hidden="true"><ArrowRight /></ElIcon>
+          </button>
+        </div>
+        <time v-else-if="stats" class="window-range"
           >{{ stats.windowStart }} ～ {{ stats.windowEnd }}</time
         >
       </div>
@@ -471,9 +539,11 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
     <TrendAnnualPanel
       v-if="isAnnualMode"
       :year="annualYear ?? null"
+      :embedded-head="true"
       :resolve-detail-href="resolveDetailHref"
       @update-year="(y) => emit('updateAnnualYear', y)"
       @loaded-year="(y) => emit('loadedAnnualYear', y)"
+      @meta-change="onAnnualMetaChange"
       @open-project="(event, name, targetDate) => emit('openProject', event, name, targetDate)"
     />
     <div v-else-if="loading && !stats" class="window-skeleton" role="status" aria-busy="true">
@@ -1389,6 +1459,66 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   font-weight: 600;
   color: var(--st-muted);
   font-variant-numeric: tabular-nums;
+}
+.annual-year-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  padding: 2px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 9px;
+  background: var(--st-card);
+}
+.year-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--st-ink);
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+.year-step-btn:hover:not(:disabled) {
+  background: var(--st-card-hover);
+}
+.year-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.year-step-btn:focus-visible,
+.year-select:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--st-accent);
+}
+.year-select {
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--st-ink-deep);
+  color-scheme: light dark;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.year-select option {
+  background: var(--st-card);
+  color: var(--st-ink-deep);
+}
+.year-placeholder {
+  padding: 0 10px;
+  color: var(--st-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .kpi-strip {
   display: grid;

@@ -373,7 +373,7 @@ test('getTrendWindow 严格解码 7 日统计结构并拒绝越界比例或非�
 
 test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向、零重复黑马、轨迹点阵与全历史站内直达', async (t) => {
   const iconsUrl = dataUrl(
-    'export const ElIcon = { render() { return null } }, TopRight = { render() { return null } }, StarFilled = { render() { return null } };',
+    'export const ElIcon = { render() { return null } }, ArrowLeft = { render() { return null } }, ArrowRight = { render() { return null } }, TopRight = { render() { return null } }, StarFilled = { render() { return null } };',
   )
   const briefingStubUrl = dataUrl('export default { render() { return null } };')
   const OverviewComp = await compileSfcComponent(
