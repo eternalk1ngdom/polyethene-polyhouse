@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.*;
 
 /** 串行补资料，一旦上游不可用即停止本轮 API 补全，避免限流后继续轰击；有效基础榜单仍可归档。 */
@@ -74,7 +75,14 @@ public class GithubTrendClient {
 
     /** 缺稿提示只改变补全顺序；榜单身份和公开排名始终取自本次采集。 */
     public TrendCollection collect(Runnable guard, Set<String> missingInsightIds) {
+        return collect(guard, missingInsightIds, item -> false);
+    }
+
+    /** 支持在拉取 GitHub 元数据/README 与 AI 解读前直接跳过屋主已屏蔽仓库，既保页面干净又零费用消耗。 */
+    public TrendCollection collect(Runnable guard, Set<String> missingInsightIds,
+                                   Predicate<TrendProjectVO> shouldSkip) {
         Objects.requireNonNull(guard);
+        Predicate<TrendProjectVO> skipRule = shouldSkip == null ? item -> false : shouldSkip;
         if (!settings.enabled()) throw unavailable();
         var batch = new Batch(clock.instant());
         List<TrendProjectVO> ranking;
@@ -86,15 +94,28 @@ public class GithubTrendClient {
             batch.failed("daily", Stage.LISTING, failure);
             throw failure;
         }
-        // 稳定排序保留同一优先级内的榜序；数组按真实排名落位，发布时无需重新编号。
+        List<TrendProjectVO> activeRanking = ranking.stream().filter(item -> !skipRule.test(item)).toList();
+        if (activeRanking.size() < ranking.size()) {
+            LOGGER.info("星潮日刊采编已自动跳过已屏蔽仓库：跳过数={}，剩余收录={}",
+                    ranking.size() - activeRanking.size(), activeRanking.size());
+        }
+        if (activeRanking.isEmpty()) {
+            throw unavailable();
+        }
+        // 稳定排序保留同一优先级内的榜序；按过滤后槽位落位并保留每个项目原本的 rankNum，不留空洞。
         // 预留每一行自己的榜单名称，避免仓库改名后出现同名行，让整期归档失败。
-        ranking.forEach(item -> batch.names.add(item.fullName().toLowerCase(Locale.ROOT)));
-        var order = ranking.stream().sorted(Comparator.comparing(item ->
+        Map<Integer, Integer> slotByRank = new HashMap<>(activeRanking.size() * 2);
+        for (int i = 0; i < activeRanking.size(); i++) {
+            TrendProjectVO item = activeRanking.get(i);
+            batch.names.add(item.fullName().toLowerCase(Locale.ROOT));
+            slotByRank.put(item.rankNum(), i);
+        }
+        var order = activeRanking.stream().sorted(Comparator.comparing(item ->
                 item.repositoryId() == null || !missingInsightIds.contains(item.repositoryId()))).toList();
-        var projects = new TrendCollection.Project[ranking.size()];
+        var projects = new TrendCollection.Project[activeRanking.size()];
         for (var listed : order) {
             guard.run();
-            projects[listed.rankNum() - 1] = collectProject(listed, batch, guard);
+            projects[slotByRank.get(listed.rankNum())] = collectProject(listed, batch, guard);
         }
         if (batch.firstIssue != null || batch.skipped > 0) {
             LOGGER.warn("星潮采集汇总：任务={}，采集时间={}，首个仓库={}，首个故障={}，故障数={}，整仓跳过数={}",

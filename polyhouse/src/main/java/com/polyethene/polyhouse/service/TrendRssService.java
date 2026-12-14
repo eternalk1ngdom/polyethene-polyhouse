@@ -41,19 +41,28 @@ public class TrendRssService {
     private final TrendReportService reports;
     private final TrendProperties settings;
     private final TrendRssProperties rssSettings;
+    private final TrendModerationService moderationService;
     private final Clock clock;
     private final TrendMemoryCache<String, String> hotCache;
+
+    /** 兼容既有 5 参测试构造（不依赖内容治理服务）。 */
+    public TrendRssService(TrendMapper mapper, TrendReportService reports, TrendProperties settings,
+                           TrendRssProperties rssSettings, Clock clock) {
+        this(mapper, reports, settings, rssSettings, clock, null);
+    }
 
     /** 生产与测试统一构造入口，时钟用于可预测缓存过期与空通道时间戳。 */
     @Autowired
     public TrendRssService(TrendMapper mapper, TrendReportService reports, TrendProperties settings,
-                           TrendRssProperties rssSettings, Clock clock) {
+                           TrendRssProperties rssSettings, Clock clock,
+                           @Autowired(required = false) TrendModerationService moderationService) {
         this.mapper = mapper;
         this.reports = reports;
         this.settings = settings;
         this.rssSettings = rssSettings == null
                 ? new TrendRssProperties(TrendRssProperties.DEFAULT_PUBLIC_BASE_URL)
                 : rssSettings;
+        this.moderationService = moderationService;
         this.clock = clock == null ? Clock.systemUTC() : clock;
         this.hotCache = new TrendMemoryCache<>(RSS_CACHE_LIMIT, this.clock);
     }
@@ -106,9 +115,12 @@ public class TrendRssService {
             return List.of();
         }
         List<TrendReportVO> decodedAsc = new ArrayList<>(records.size());
+        TrendModerationService.BlockedSet blocked = moderationService == null
+                ? TrendModerationService.BlockedSet.EMPTY
+                : moderationService.currentBlockedSet();
         for (TrendReportRecord record : records) {
             try {
-                decodedAsc.add(reports.decode(record));
+                decodedAsc.add(blocked.filterDailyReport(reports.decode(record)));
             } catch (BusinessException damaged) {
                 LOGGER.warn("星潮 RSS 跳过损坏的历史快照：periodDate={}", record.periodDate());
             }

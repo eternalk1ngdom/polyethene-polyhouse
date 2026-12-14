@@ -36,15 +36,23 @@ public class TrendAnnualService {
     private static final Duration CACHE_TTL = Duration.ofMinutes(5);
 
     private final TrendRepoIndexMapper repoIndexMapper;
+    private final TrendModerationService moderationService;
     private final Clock clock;
     private final TrendMemoryCache<Integer, TrendAnnualVO> hotCache;
     private final AtomicLong cacheEpoch = new AtomicLong(1);
 
-    /** 默认使用服务端统一时钟，兼容未迁移 005 环境。 */
+    /** 兼容既有 2 参构造（不注入内容治理服务）。 */
+    public TrendAnnualService(TrendRepoIndexMapper repoIndexMapper, Clock clock) {
+        this(repoIndexMapper, clock, null);
+    }
+
+    /** 默认使用服务端统一时钟，兼容未迁移 005/007 环境。 */
     @Autowired
     public TrendAnnualService(@Autowired(required = false) TrendRepoIndexMapper repoIndexMapper,
-                              Clock clock) {
+                              Clock clock,
+                              @Autowired(required = false) TrendModerationService moderationService) {
         this.repoIndexMapper = repoIndexMapper;
+        this.moderationService = moderationService;
         this.clock = clock == null ? Clock.systemUTC() : clock;
         this.hotCache = new TrendMemoryCache<>(HOT_CACHE_MAX_ENTRIES, this.clock);
     }
@@ -90,6 +98,14 @@ public class TrendAnnualService {
             LocalDate start = LocalDate.of(targetYear, 1, 1);
             LocalDate end = LocalDate.of(targetYear, 12, 31);
             List<TrendRepoAppearanceRecord> appearances = repoIndexMapper.findAppearancesInDateRange(start, end);
+            if (appearances != null && moderationService != null) {
+                TrendModerationService.BlockedSet blocked = moderationService.currentBlockedSet();
+                if (!blocked.isEmpty()) {
+                    appearances = appearances.stream()
+                            .filter(row -> !blocked.matchesRepoKey(row.repoKey(), row.fullName()))
+                            .toList();
+                }
+            }
             if (appearances == null || appearances.isEmpty()) {
                 return TrendAnnualVO.empty(targetYear, targetYear >= currentYear, availableYears);
             }

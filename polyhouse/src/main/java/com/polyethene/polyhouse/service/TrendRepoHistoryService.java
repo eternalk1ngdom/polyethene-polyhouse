@@ -37,24 +37,35 @@ public class TrendRepoHistoryService {
     private final TrendRepoIndexMapper indexMapper;
     private final TrendReportService reports;
     private final TrendProperties settings;
+    private final TrendModerationService moderationService;
     private final TrendMemoryCache<String, TrendRepoHistoryVO> hotCache;
 
     /** 兼容无显式时钟注入的测试构造。 */
     public TrendRepoHistoryService(TrendRepoIndexMapper indexMapper,
                                    TrendReportService reports,
                                    TrendProperties settings) {
-        this(indexMapper, reports, settings, Clock.systemUTC());
+        this(indexMapper, reports, settings, Clock.systemUTC(), null);
     }
 
-    /** 注入统一时钟，便于确定性验证缓存过期与发布代数失效。 */
-    @Autowired
+    /** 兼容既有 4 参测试构造（不依赖内容治理服务）。 */
     public TrendRepoHistoryService(TrendRepoIndexMapper indexMapper,
                                    TrendReportService reports,
                                    TrendProperties settings,
                                    Clock clock) {
+        this(indexMapper, reports, settings, clock, null);
+    }
+
+    /** 注入统一时钟与可选内容治理服务，确保已屏蔽仓库不暴露历史轨迹。 */
+    @Autowired
+    public TrendRepoHistoryService(TrendRepoIndexMapper indexMapper,
+                                   TrendReportService reports,
+                                   TrendProperties settings,
+                                   Clock clock,
+                                   @Autowired(required = false) TrendModerationService moderationService) {
         this.indexMapper = indexMapper;
         this.reports = reports;
         this.settings = settings;
+        this.moderationService = moderationService;
         this.hotCache = new TrendMemoryCache<>(CACHE_LIMIT, clock == null ? Clock.systemUTC() : clock);
     }
 
@@ -68,6 +79,9 @@ public class TrendRepoHistoryService {
         }
         String normalizedName = request.fullName();
         String repoId = request.repositoryId();
+        if (moderationService != null && moderationService.isBlocked(repoId, normalizedName)) {
+            return TrendRepoHistoryVO.notFound(normalizedName);
+        }
         String cacheKey = (repoId != null ? "id:" + repoId : "name:" + normalizedName.toLowerCase(Locale.ROOT));
         long epoch = reports.cacheEpoch();
         TrendRepoHistoryVO cached = hotCache.get(cacheKey, epoch);
@@ -92,6 +106,10 @@ public class TrendRepoHistoryService {
     private TrendRepoHistoryVO loadFromIndex(String fullName, String repoId) {
         TrendRepoCatalogRecord catalog = resolveCatalog(fullName, repoId);
         if (catalog == null) {
+            return TrendRepoHistoryVO.notFound(fullName);
+        }
+        if (moderationService != null
+                && moderationService.currentBlockedSet().matchesRepoKey(catalog.repoKey(), catalog.fullName())) {
             return TrendRepoHistoryVO.notFound(fullName);
         }
         List<TrendRepoAppearanceRecord> allAppearances = indexMapper.findAppearancesByRepoKey(catalog.repoKey());

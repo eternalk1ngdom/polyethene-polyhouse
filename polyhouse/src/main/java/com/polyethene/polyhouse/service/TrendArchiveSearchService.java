@@ -38,6 +38,7 @@ public class TrendArchiveSearchService {
     private final TrendRepoIndexMapper indexMapper;
     private final TrendReportService reports;
     private final TrendProperties settings;
+    private final TrendModerationService moderationService;
     private final TrendMemoryCache<String, FacetSnapshot> facetsCache;
     private final TrendMemoryCache<String, TrendArchiveSearchVO> searchCache;
 
@@ -45,18 +46,28 @@ public class TrendArchiveSearchService {
     public TrendArchiveSearchService(TrendRepoIndexMapper indexMapper,
                                      TrendReportService reports,
                                      TrendProperties settings) {
-        this(indexMapper, reports, settings, Clock.systemUTC());
+        this(indexMapper, reports, settings, Clock.systemUTC(), null);
     }
 
-    /** 注入统一时钟驱动进程内有界缓存过期与发布代数主动失效。 */
-    @Autowired
+    /** 兼容既有 4 参测试构造（不依赖内容治理过滤）。 */
     public TrendArchiveSearchService(TrendRepoIndexMapper indexMapper,
                                      TrendReportService reports,
                                      TrendProperties settings,
                                      Clock clock) {
+        this(indexMapper, reports, settings, clock, null);
+    }
+
+    /** 注入统一时钟与可选内容治理服务，驱动进程内有界缓存过期与发布/治理变更主动失效。 */
+    @Autowired
+    public TrendArchiveSearchService(TrendRepoIndexMapper indexMapper,
+                                     TrendReportService reports,
+                                     TrendProperties settings,
+                                     Clock clock,
+                                     @Autowired(required = false) TrendModerationService moderationService) {
         this.indexMapper = indexMapper;
         this.reports = reports;
         this.settings = settings;
+        this.moderationService = moderationService;
         Clock effectiveClock = clock == null ? Clock.systemUTC() : clock;
         this.facetsCache = new TrendMemoryCache<>(2, effectiveClock);
         this.searchCache = new TrendMemoryCache<>(SEARCH_CACHE_LIMIT, effectiveClock);
@@ -81,17 +92,26 @@ public class TrendArchiveSearchService {
         }
 
         try {
-            FacetSnapshot facets = loadFacets(epoch);
+            TrendModerationService.BlockedSet blocked = currentBlocked();
+            FacetSnapshot facets = loadFacets(epoch, blocked);
             String qPattern = escapeLikePattern(request.q());
             boolean risingOnly = Boolean.TRUE.equals(request.risingOnly());
-            long matched = indexMapper.countCatalogSearch(qPattern, request.cat(), request.lang(), risingOnly);
+            long matched = blocked.isEmpty()
+                    ? indexMapper.countCatalogSearch(qPattern, request.cat(), request.lang(), risingOnly)
+                    : indexMapper.countCatalogSearchExcluding(
+                            qPattern, request.cat(), request.lang(), risingOnly,
+                            blocked.blockedRepoKeysList(), blocked.blockedFullNamesLowerList());
             int offset = (request.page() - 1) * request.size();
             List<TrendArchiveSearchVO.Item> items;
             if (matched == 0L || offset >= matched) {
                 items = List.of();
             } else {
-                List<TrendRepoCatalogRecord> rows = indexMapper.searchCatalog(
-                        qPattern, request.cat(), request.lang(), risingOnly, request.sort(), request.size(), offset);
+                List<TrendRepoCatalogRecord> rows = blocked.isEmpty()
+                        ? indexMapper.searchCatalog(
+                                qPattern, request.cat(), request.lang(), risingOnly, request.sort(), request.size(), offset)
+                        : indexMapper.searchCatalogExcluding(
+                                qPattern, request.cat(), request.lang(), risingOnly, request.sort(), request.size(), offset,
+                                blocked.blockedRepoKeysList(), blocked.blockedFullNamesLowerList());
                 items = rows == null ? List.of() : rows.stream().map(TrendArchiveSearchService::toItem).toList();
             }
             boolean hasMore = offset + items.size() < matched;
@@ -135,15 +155,27 @@ public class TrendArchiveSearchService {
         return "%" + escaped + "%";
     }
 
-    private FacetSnapshot loadFacets(long epoch) {
+    private TrendModerationService.BlockedSet currentBlocked() {
+        return moderationService == null ? TrendModerationService.BlockedSet.EMPTY : moderationService.currentBlockedSet();
+    }
+
+    private FacetSnapshot loadFacets(long epoch, TrendModerationService.BlockedSet blocked) {
         FacetSnapshot cached = facetsCache.get(FACETS_KEY, epoch);
         if (cached != null) {
             return cached;
         }
-        long total = indexMapper.countCatalogTotal();
-        LocalDate latestDate = indexMapper.findCatalogLatestDate();
-        List<TrendCatalogFacetCount> rawLangs = indexMapper.findCatalogLanguageCounts();
-        List<TrendCatalogFacetCount> rawCats = indexMapper.findCatalogCategoryCounts();
+        long total = blocked.isEmpty()
+                ? indexMapper.countCatalogTotal()
+                : indexMapper.countCatalogTotalExcluding(blocked.blockedRepoKeysList(), blocked.blockedFullNamesLowerList());
+        LocalDate latestDate = blocked.isEmpty()
+                ? indexMapper.findCatalogLatestDate()
+                : indexMapper.findCatalogLatestDateExcluding(blocked.blockedRepoKeysList(), blocked.blockedFullNamesLowerList());
+        List<TrendCatalogFacetCount> rawLangs = blocked.isEmpty()
+                ? indexMapper.findCatalogLanguageCounts()
+                : indexMapper.findCatalogLanguageCountsExcluding(blocked.blockedRepoKeysList(), blocked.blockedFullNamesLowerList());
+        List<TrendCatalogFacetCount> rawCats = blocked.isEmpty()
+                ? indexMapper.findCatalogCategoryCounts()
+                : indexMapper.findCatalogCategoryCountsExcluding(blocked.blockedRepoKeysList(), blocked.blockedFullNamesLowerList());
         List<TrendArchiveSearchVO.LanguageOption> languages = rawLangs == null ? List.of()
                 : rawLangs.stream().map(f -> new TrendArchiveSearchVO.LanguageOption(f.name(), f.count())).toList();
         List<TrendArchiveSearchVO.CategoryOption> categories = rawCats == null ? List.of()

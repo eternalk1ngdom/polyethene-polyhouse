@@ -31,6 +31,7 @@ public class TrendJobRunner {
     private final TrendAiService ai;
     private final TrendReportService reports;
     private final TrendBriefingService briefings;
+    private final TrendModerationService moderationService;
     private final boolean enabled;
     private final boolean briefingAutoEnabled;
     private final long heartbeatDelayMillis;
@@ -52,16 +53,26 @@ public class TrendJobRunner {
     /** 兼容既有测试构造：默认不自动串联 7 日风口简报。 */
     public TrendJobRunner(TrendJobStore store, GithubTrendClient source, TrendAiService ai, TrendReportService reports,
                           TrendProperties module, TrendJobProperties jobs) {
-        this(store, source, ai, reports, null, module, jobs, new TrendBriefingProperties(false),
+        this(store, source, ai, reports, null, null, module, jobs, new TrendBriefingProperties(false),
                 HEARTBEAT_INTERVAL, IDLE_POLL_INTERVAL);
     }
 
-    /** 不读取ThreadLocal或登录Token；后台显式遵守模块、任务开关、账号版本、预算和执行权。 */
-    @Autowired
+    /** 兼容既有 8 参构造（不注入内容治理服务）。 */
     public TrendJobRunner(TrendJobStore store, GithubTrendClient source, TrendAiService ai, TrendReportService reports,
                           TrendBriefingService briefings, TrendProperties module, TrendJobProperties jobs,
                           TrendBriefingProperties briefingProperties) {
-        this(store, source, ai, reports, briefings, module, jobs, briefingProperties,
+        this(store, source, ai, reports, briefings, null, module, jobs, briefingProperties,
+                HEARTBEAT_INTERVAL, IDLE_POLL_INTERVAL);
+    }
+
+    /** 不读取ThreadLocal或登录Token；后台显式遵守模块、任务开关、账号版本、预算、内容屏蔽与执行权。 */
+    @Autowired
+    public TrendJobRunner(TrendJobStore store, GithubTrendClient source, TrendAiService ai, TrendReportService reports,
+                          TrendBriefingService briefings,
+                          @Autowired(required = false) TrendModerationService moderationService,
+                          TrendProperties module, TrendJobProperties jobs,
+                          TrendBriefingProperties briefingProperties) {
+        this(store, source, ai, reports, briefings, moderationService, module, jobs, briefingProperties,
                 HEARTBEAT_INTERVAL, IDLE_POLL_INTERVAL);
     }
 
@@ -69,7 +80,17 @@ public class TrendJobRunner {
     public TrendJobRunner(TrendJobStore store, GithubTrendClient source, TrendAiService ai, TrendReportService reports,
                           TrendBriefingService briefings, TrendProperties module, TrendJobProperties jobs,
                           TrendBriefingProperties briefingProperties, Duration heartbeatInterval, Duration idlePollInterval) {
-        this.store = store; this.source = source; this.ai = ai; this.reports = reports; this.briefings = briefings;
+        this(store, source, ai, reports, briefings, null, module, jobs, briefingProperties,
+                heartbeatInterval, idlePollInterval);
+    }
+
+    /** 完整构造器，支持注入内容治理服务。 */
+    public TrendJobRunner(TrendJobStore store, GithubTrendClient source, TrendAiService ai, TrendReportService reports,
+                          TrendBriefingService briefings, TrendModerationService moderationService,
+                          TrendProperties module, TrendJobProperties jobs,
+                          TrendBriefingProperties briefingProperties, Duration heartbeatInterval, Duration idlePollInterval) {
+        this.store = store; this.source = source; this.ai = ai; this.reports = reports;
+        this.briefings = briefings; this.moderationService = moderationService;
         this.enabled = module.enabled() && jobs.enabled();
         this.briefingAutoEnabled = enabled && briefingProperties != null && briefingProperties.autoEnabled();
         Duration resolvedHeartbeat = heartbeatInterval == null ? HEARTBEAT_INTERVAL : heartbeatInterval;
@@ -165,7 +186,13 @@ public class TrendJobRunner {
         };
         try (var context = MDC.putCloseable("trendJob", execution.job.id())) {
             guard.run();
-            var collection = source.collect(guard, reports.missingInsightIds());
+            TrendModerationService.BlockedSet blocked = moderationService == null
+                    ? TrendModerationService.BlockedSet.EMPTY
+                    : moderationService.currentBlockedSet();
+            var collection = blocked.isEmpty()
+                    ? source.collect(guard, reports.missingInsightIds())
+                    : source.collect(guard, reports.missingInsightIds(),
+                            item -> blocked.matches(item.repositoryId(), item.fullName()));
             LOGGER.info("星潮采集完成：任务={}，采集时间={}，收录数={}", execution.job.id(), collection.capturedAt(), collection.projects().size());
             if (execution.job.aiRequested()) {
                 store.advance(execution.job, "ANALYZING");
@@ -177,6 +204,9 @@ public class TrendJobRunner {
             var publishedReport = store.publish(execution.job, collection);
             // 单槽已随 publish 释放，立刻关闭心跳续租，避免后续同步自动简报被 30 秒心跳线程误杀为 UNKNOWN。
             execution.published.set(true);
+            if (moderationService != null && publishedReport != null) {
+                moderationService.flagFromDailyReport(publishedReport);
+            }
             for (var project : collection.projects()) {
                 if (project.sourceIssue() == null) continue;
                 var item = project.snapshot();

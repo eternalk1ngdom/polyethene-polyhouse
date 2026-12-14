@@ -8,6 +8,7 @@ import com.polyethene.polyhouse.service.TrendJobRunner;
 import com.polyethene.polyhouse.service.TrendAnnualService;
 import com.polyethene.polyhouse.service.TrendArchiveService;
 import com.polyethene.polyhouse.service.TrendBriefingService;
+import com.polyethene.polyhouse.service.TrendModerationService;
 import com.polyethene.polyhouse.service.TrendPeriodBoardService;
 import com.polyethene.polyhouse.service.TrendReportService;
 import com.polyethene.polyhouse.service.trend.DeepSeekGateway;
@@ -48,6 +49,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
     @Autowired private TrendBriefingService briefingService;
     @Autowired private TrendPeriodBoardService periodBoardService;
     @Autowired private TrendAnnualService annualService;
+    @Autowired private TrendModerationService moderationService;
     @MockBean private GithubTrendClient source;
     @MockBean private DeepSeekGateway gateway;
     private final AtomicInteger collected = new AtomicInteger();
@@ -93,6 +95,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
         briefingService.evictHotCache();
         periodBoardService.evictHotCache();
         annualService.evictHotCache();
+        moderationService.evictBlockedCache();
     }
 
     @AfterAll void dropRandomDatabase() throws Exception {
@@ -515,6 +518,120 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
             periodBoardService.evictHotCache();
             if (migrated) {
                 jdbc.execute("DROP TABLE IF EXISTS tool_trend_period_board");
+            }
+        }
+    }
+
+    @Test void moderationLifecycleCoversUnmigratedDegradeScanBlockFilterAndUnblockRecovery() throws Exception {
+        String ownerToken = login(actor(UserRoleEnum.OWNER, false));
+        String adminToken = login(actor(UserRoleEnum.ADMIN, false));
+
+        // 1. 权限与安全负向：匿名 401、非 OWNER 403，且响应严守 no-store。
+        assertThat(call("GET", "/api/manage/trend/moderation", null, null).statusCode()).isEqualTo(401);
+        assertThat(call("GET", "/api/manage/trend/moderation", adminToken, null).statusCode()).isEqualTo(403);
+        assertThat(call("POST", "/api/manage/trend/moderation/scan-existing", adminToken, Map.of()).statusCode()).isEqualTo(403);
+
+        // 2. 旧库未迁 007 优雅降级：返回 200 + tableAvailable=false + no-store，零 500。
+        var unmigratedList = call("GET", "/api/manage/trend/moderation", ownerToken, null);
+        assertThat(unmigratedList.statusCode()).isEqualTo(200);
+        assertThat(unmigratedList.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(data(unmigratedList).path("tableAvailable").asBoolean()).isFalse();
+
+        boolean migrated005 = false;
+        boolean migrated007 = false;
+        try {
+            // 3. 在随机隔离库上执行真实 005 + 007 纯增量迁移脚本。
+            String sql005 = java.nio.file.Files.readString(java.nio.file.Path.of("sql/005_trend_repo_index.sql"));
+            for (String stmt : sql005.split(";")) {
+                String cleaned = stmt.replaceAll("(?m)^\\s*--.*$", "").trim();
+                if (!cleaned.isEmpty()) jdbc.execute(cleaned);
+            }
+            migrated005 = true;
+            String sql007 = java.nio.file.Files.readString(java.nio.file.Path.of("sql/007_trend_repo_moderation.sql"));
+            for (String stmt : sql007.split(";")) {
+                String cleaned = stmt.replaceAll("(?m)^\\s*--.*$", "").trim();
+                if (!cleaned.isEmpty()) jdbc.execute(cleaned);
+            }
+            migrated007 = true;
+
+            // 4. 构造含 1 个正常安全仓与 1 个 NSFW 仓的日刊并同步入 005 目录。
+            var safeProj = briefingProject(1, "8101", "cloudflare/security-audit-skill", "DEVTOOLS", 900L, "安全审计", TrendAiFixture.NOW);
+            var nsfwProj = briefingProject(2, "8102", "twobirdsfly/Hentai-Park", "OTHER", 450L, "成人漫站", TrendAiFixture.NOW);
+            var published = archive.publish(UUID.randomUUID().toString(),
+                    new TrendCollection(TrendAiFixture.NOW, List.of(safeProj, nsfwProj)));
+            assertThat(published.items()).hasSize(2);
+
+            // 5. 一键存量扫描：仅将 Hentai-Park 标旗送入待核查队列，正常安全仓零误报，且公开视图此时仍可见（绝不自动隐藏）。
+            var scanResp = call("POST", "/api/manage/trend/moderation/scan-existing", ownerToken, Map.of());
+            assertThat(scanResp.statusCode()).isEqualTo(200);
+            assertThat(scanResp.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat(data(scanResp).path("tableAvailable").asBoolean()).isTrue();
+            assertThat(data(scanResp).path("newlyFlaggedCount").asInt()).isEqualTo(1);
+            assertThat(data(scanResp).path("pendingCount").asInt()).isEqualTo(1);
+
+            var pendingResp = call("GET", "/api/manage/trend/moderation?status=PENDING_REVIEW", ownerToken, null);
+            assertThat(pendingResp.statusCode()).isEqualTo(200);
+            assertThat(data(pendingResp).path("items").size()).isEqualTo(1);
+            assertThat(data(pendingResp).path("items").get(0).path("fullName").asText()).isEqualTo("twobirdsfly/Hentai-Park");
+
+            var reportBeforeBlock = call("GET", "/api/trend/report", null, null);
+            assertThat(data(reportBeforeBlock).path("items").size()).isEqualTo(2);
+
+            // 6. 屋主点击屏蔽隐藏：日刊、资料库、历史轨迹、7 日风向、RSS 瞬间全部隐藏，而不可变历史快照原件一字未删。
+            var blockResp = call("POST", "/api/manage/trend/moderation/decision", ownerToken, Map.of(
+                    "repoKey", "id:8102",
+                    "fullName", "twobirdsfly/Hentai-Park",
+                    "action", "BLOCK",
+                    "note", "NSFW 屏蔽"));
+            assertThat(blockResp.statusCode()).isEqualTo(200);
+            assertThat(data(blockResp).path("status").asText()).isEqualTo("BLOCKED");
+            assertThat(data(blockResp).path("pendingCount").asInt()).isZero();
+            assertThat(data(blockResp).path("blockedCount").asInt()).isEqualTo(1);
+
+            var reportAfterBlock = call("GET", "/api/trend/report", null, null);
+            assertThat(data(reportAfterBlock).path("items").size()).isEqualTo(1);
+            assertThat(data(reportAfterBlock).path("items").get(0).path("fullName").asText())
+                    .isEqualTo("cloudflare/security-audit-skill");
+
+            var archiveAfterBlock = call("GET", "/api/trend/archive/search", null, null);
+            assertThat(data(archiveAfterBlock).path("catalogTotal").asInt()).isEqualTo(1);
+            assertThat(data(archiveAfterBlock).path("matchedTotal").asInt()).isEqualTo(1);
+            assertThat(data(archiveAfterBlock).path("items").get(0).path("fullName").asText())
+                    .isEqualTo("cloudflare/security-audit-skill");
+
+            var historyAfterBlock = call("GET", "/api/trend/repo/history?fullName=twobirdsfly/Hentai-Park", null, null);
+            assertThat(data(historyAfterBlock).path("status").asText()).isEqualTo("NOT_FOUND");
+
+            var rssAfterBlock = call("GET", "/api/trend/rss.xml", null, null);
+            assertThat(rssAfterBlock.statusCode()).isEqualTo(200);
+            assertThat(rssAfterBlock.body()).doesNotContain("Hentai-Park").contains("security-audit-skill");
+
+            // 7. 屋主取消屏蔽：转为已放行并瞬间恢复公开展示，二次存量扫描绝不重复标旗。
+            var unblockResp = call("POST", "/api/manage/trend/moderation/decision", ownerToken, Map.of(
+                    "repoKey", "id:8102",
+                    "action", "UNBLOCK"));
+            assertThat(unblockResp.statusCode()).isEqualTo(200);
+            assertThat(data(unblockResp).path("status").asText()).isEqualTo("APPROVED");
+            assertThat(data(unblockResp).path("blockedCount").asInt()).isZero();
+            assertThat(data(unblockResp).path("approvedCount").asInt()).isEqualTo(1);
+
+            var reportAfterUnblock = call("GET", "/api/trend/report", null, null);
+            assertThat(data(reportAfterUnblock).path("items").size()).isEqualTo(2);
+
+            var rescanResp = call("POST", "/api/manage/trend/moderation/scan-existing", ownerToken, Map.of());
+            assertThat(data(rescanResp).path("newlyFlaggedCount").asInt()).isZero();
+            assertThat(data(rescanResp).path("pendingCount").asInt()).isZero();
+        } finally {
+            moderationService.evictBlockedCache();
+            reportService.evictHotCache();
+            periodBoardService.evictHotCache();
+            annualService.evictHotCache();
+            if (migrated007) {
+                jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_moderation");
+            }
+            if (migrated005) {
+                jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_appearance");
+                jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_catalog");
             }
         }
     }

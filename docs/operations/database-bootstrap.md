@@ -50,6 +50,16 @@ java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendRepoIndexBackfillComm
 
 需要回退时，直接执行 `DROP TABLE IF EXISTS tool_trend_period_board;` 即可随时无损回退，绝不影响既有日报原件、AI 缓存与 `005` 派生索引。
 
+## 星潮内容治理与标旗核查表迁移（007）
+
+已有 `001+002` 库上线星潮 `v1.4.0` 自动标旗待核查与屋主双入口屏蔽前，先备份目标库并核对 `SELECT DATABASE();`，再执行 [007_trend_repo_moderation.sql](../../polyhouse/sql/007_trend_repo_moderation.sql)：仅纯增量新增单表 `tool_trend_repo_moderation`，绝不修改既有不可变日报原件、AI 缓存、`005` 派生表或 `006` 周期榜，兼容 MySQL 8.0 与 TiDB Cloud Serverless（TiDB 需确认 `tidb_enable_check_constraint=ON`）。旧库未执行 `007` 时，公开阅读与采编 100% 正常工作（零 500 错），屋主治理接口安全返回 `tableAvailable: false` 温和提示。
+
+执行后用 `SHOW CREATE TABLE tool_trend_repo_moderation;` 核对：
+- 主键 `PRIMARY KEY (repo_key)` 与索引 `idx_repo_mod_status_updated`、`idx_repo_mod_fullname`；
+- 白名单约束 `chk_trend_repo_moderation`（`status IN ('PENDING_REVIEW','BLOCKED','APPROVED')` 且 `detect_source IN ('AUTO_RULE','MANUAL')`）。
+
+需要回退时，直接执行 `DROP TABLE IF EXISTS tool_trend_repo_moderation;` 即可随时无损回退，绝不影响历史不可变快照与正式屋主数据。
+
 ## 建库与核对
 
 1. 本机停写并备份后，在 MySQL 客户端执行 `CREATE DATABASE polyhouse_db CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;`。使用 `USE polyhouse_db;` 选中目标。TiDB Cloud 使用控制台给出的 TLS 参数连接并明确选中目标空库。

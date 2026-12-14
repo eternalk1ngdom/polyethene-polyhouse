@@ -65,6 +65,7 @@ public class TrendReportService {
     private final TrendProperties settings;
     private final TrendReportCache cache;
     private final TrendRepoIndexMapper indexMapper;
+    private final TrendModerationService moderationService;
     private final AtomicLong cacheEpoch = new AtomicLong();
     private final TrendMemoryCache<String, TrendReportVO> reportHotCache;
     private final TrendMemoryCache<String, TrendWindowStatsVO> windowHotCache;
@@ -86,16 +87,24 @@ public class TrendReportService {
         this(mapper, json, settings, cache, clock, null);
     }
 
-    /** 内容缓存独立开关，可选注入 005 派生双表 Mapper 支撑 30 日轻聚合，统一由时钟驱动有界热点缓存。 */
+    /** 兼容既有 6 参构造（不注入内容治理服务）。 */
+    public TrendReportService(TrendMapper mapper, ObjectMapper json, TrendProperties settings,
+                              TrendReportCache cache, Clock clock, TrendRepoIndexMapper indexMapper) {
+        this(mapper, json, settings, cache, clock, indexMapper, null);
+    }
+
+    /** 内容缓存独立开关，可选注入 005 派生双表 Mapper 与 007 内容治理过滤服务，统一由时钟驱动有界热点缓存。 */
     @Autowired
     public TrendReportService(TrendMapper mapper, ObjectMapper json, TrendProperties settings,
                               TrendReportCache cache, Clock clock,
-                              @Autowired(required = false) TrendRepoIndexMapper indexMapper) {
+                              @Autowired(required = false) TrendRepoIndexMapper indexMapper,
+                              @Autowired(required = false) TrendModerationService moderationService) {
         this.mapper = mapper;
         this.json = json;
         this.settings = settings;
         this.cache = cache;
         this.indexMapper = indexMapper;
+        this.moderationService = moderationService;
         Clock effectiveClock = clock == null ? Clock.systemUTC() : clock;
         this.reportHotCache = new TrendMemoryCache<>(REPORT_CACHE_LIMIT, effectiveClock);
         this.windowHotCache = new TrendMemoryCache<>(WINDOW_CACHE_LIMIT, effectiveClock);
@@ -127,14 +136,15 @@ public class TrendReportService {
             return cached;
         }
         EnrichedReport enriched = enrichWithPresence(loadPublishedReport(date));
+        TrendReportVO visible = filterBlocked(enriched.view());
         if (enriched.cacheable() && epoch == cacheEpoch.get()) {
             Duration ttl = date == null ? LATEST_TTL : SPECIFIC_TTL;
-            reportHotCache.put(cacheKey, enriched.view(), ttl, epoch);
+            reportHotCache.put(cacheKey, visible, ttl, epoch);
             if (date == null) {
-                reportHotCache.put(enriched.view().periodKey().toString(), enriched.view(), SPECIFIC_TTL, epoch);
+                reportHotCache.put(visible.periodKey().toString(), visible, SPECIFIC_TTL, epoch);
             }
         }
-        return enriched.view();
+        return visible;
     }
 
     /** 只用最近已发布版本中的稳定 ID 排采集顺序；没有历史或读不到提示时仍可生成首份日报。 */
@@ -426,6 +436,12 @@ public class TrendReportService {
                 || appearances.stream().noneMatch(row -> anchor.equals(row.periodDate()))) {
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "30 日风向索引正在补齐，请稍后重试或先查看近 7 日风向");
         }
+        TrendModerationService.BlockedSet blocked = currentBlocked();
+        if (!blocked.isEmpty()) {
+            appearances = appearances.stream()
+                    .filter(row -> !blocked.matchesRepoKey(row.repoKey(), row.fullName()))
+                    .toList();
+        }
         List<String> repoKeys = appearances.stream()
                 .map(TrendRepoAppearanceRecord::repoKey)
                 .filter(k -> k != null && !k.isBlank())
@@ -460,10 +476,18 @@ public class TrendReportService {
             LocalDate start = anchor.minusDays(TrendWindowAggregator.MAX_COMPARISON_LOOKBACK_DAYS - 1);
             var records = mapper.publishedRange(start, anchor);
             if (records == null || records.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND);
-            var decoded = records.stream().map(this::decode).toList();
+            var decoded = records.stream().map(this::decode).map(this::filterBlocked).toList();
             if (decoded.stream().noneMatch(item -> anchor.equals(item.periodKey()))) throw unavailable();
             return new WindowSnapshot(anchor, decoded);
         } catch (DataAccessException failure) { throw unavailable(); }
+    }
+
+    private TrendModerationService.BlockedSet currentBlocked() {
+        return moderationService == null ? TrendModerationService.BlockedSet.EMPTY : moderationService.currentBlockedSet();
+    }
+
+    private TrendReportVO filterBlocked(TrendReportVO view) {
+        return currentBlocked().filterDailyReport(view);
     }
 
     /**

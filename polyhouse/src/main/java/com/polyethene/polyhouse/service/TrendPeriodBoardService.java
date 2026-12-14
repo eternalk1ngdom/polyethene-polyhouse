@@ -94,6 +94,7 @@ public class TrendPeriodBoardService {
     private final TrendProperties moduleProperties;
     private final TrendAiProperties aiProperties;
     private final TrendPeriodBoardProperties periodBoardProperties;
+    private final TrendModerationService moderationService;
     private final ObjectMapper json;
     private final TransactionTemplate transaction;
     private final Clock clock;
@@ -103,7 +104,26 @@ public class TrendPeriodBoardService {
     private final Semaphore syncGate = new Semaphore(1);
     private final Map<String, Instant> manualCooldownUntil = new ConcurrentHashMap<>();
 
-    /** 装配周/月榜采编、复用缓存、鉴权与有界进程内热缓存。 */
+    /** 兼容既有 14 参构造（不注入内容治理服务）。 */
+    public TrendPeriodBoardService(TrendPeriodBoardMapper boardMapper,
+                                   TrendRepoIndexMapper repoIndexMapper,
+                                   TrendAiLedger aiLedger,
+                                   TrendAiService aiService,
+                                   TrendInsightCodec insightCodec,
+                                   GithubTrendClient source,
+                                   TrendOwnerAuthorization ownerAuth,
+                                   TrendJobStore jobStore,
+                                   TrendProperties moduleProperties,
+                                   TrendAiProperties aiProperties,
+                                   TrendPeriodBoardProperties periodBoardProperties,
+                                   ObjectMapper json,
+                                   PlatformTransactionManager transactionManager,
+                                   Clock clock) {
+        this(boardMapper, repoIndexMapper, aiLedger, aiService, insightCodec, source, ownerAuth, jobStore,
+                moduleProperties, aiProperties, periodBoardProperties, null, json, transactionManager, clock);
+    }
+
+    /** 装配周/月榜采编、复用缓存、内容治理过滤与有界进程内热缓存。 */
     @Autowired
     public TrendPeriodBoardService(TrendPeriodBoardMapper boardMapper,
                                    @Autowired(required = false) TrendRepoIndexMapper repoIndexMapper,
@@ -116,6 +136,7 @@ public class TrendPeriodBoardService {
                                    TrendProperties moduleProperties,
                                    TrendAiProperties aiProperties,
                                    TrendPeriodBoardProperties periodBoardProperties,
+                                   @Autowired(required = false) TrendModerationService moderationService,
                                    ObjectMapper json,
                                    PlatformTransactionManager transactionManager,
                                    Clock clock) {
@@ -130,6 +151,7 @@ public class TrendPeriodBoardService {
         this.moduleProperties = moduleProperties;
         this.aiProperties = aiProperties;
         this.periodBoardProperties = periodBoardProperties;
+        this.moderationService = moderationService;
         this.json = json;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setTimeout(5);
@@ -178,6 +200,25 @@ public class TrendPeriodBoardService {
                         : TrendPeriodBoardVO.notFound(boardType, requestedKey, available);
             }
             List<TrendPeriodBoardItemVO> items = decodeItems(record.payload());
+            TrendModerationService.BlockedSet blocked = currentBlocked();
+            int visibleCount = record.itemCount();
+            int visibleReused = record.reusedInsightCount();
+            int visibleFresh = record.freshInsightCount();
+            int visibleNewFaces = record.newFaceCount();
+            if (!blocked.isEmpty()) {
+                List<TrendPeriodBoardItemVO> filtered = items.stream()
+                        .filter(item -> !blocked.matches(item.repositoryId(), item.fullName()))
+                        .toList();
+                if (filtered.size() != items.size()) {
+                    items = filtered;
+                    visibleCount = filtered.size();
+                    visibleReused = (int) filtered.stream()
+                            .filter(i -> INSIGHT_REUSED.equals(i.insightStatus()) && i.insight() != null).count();
+                    visibleFresh = (int) filtered.stream()
+                            .filter(i -> INSIGHT_ANALYZED.equals(i.insightStatus()) && i.insight() != null).count();
+                    visibleNewFaces = (int) filtered.stream().filter(i -> !i.seenInDailyArchive()).count();
+                }
+            }
             TrendPeriodBoardVO view = new TrendPeriodBoardVO(
                     TrendPeriodBoardVO.STATUS_READY,
                     record.boardType(),
@@ -185,10 +226,10 @@ public class TrendPeriodBoardService {
                     toInstant(record.capturedAt()),
                     toInstant(record.publishedAt()),
                     record.sourceUrl(),
-                    record.itemCount(),
-                    record.reusedInsightCount(),
-                    record.freshInsightCount(),
-                    record.newFaceCount(),
+                    visibleCount,
+                    visibleReused,
+                    visibleFresh,
+                    visibleNewFaces,
                     available,
                     items);
             hotCache.put(cacheKey, view, requestedKey == null ? LATEST_TTL : HISTORY_TTL, epoch);
@@ -347,9 +388,10 @@ public class TrendPeriodBoardService {
         List<TrendPeriodBoardItemVO> mutableItems = new ArrayList<>(decodeItems(existing.payload()));
         List<Integer> missingIndices = new ArrayList<>();
         List<TrendProjectVO> missingRawProjects = new ArrayList<>();
+        TrendModerationService.BlockedSet blocked = currentBlocked();
         for (int i = 0; i < mutableItems.size(); i++) {
             TrendPeriodBoardItemVO item = mutableItems.get(i);
-            if (item.insight() == null) {
+            if (item.insight() == null && !blocked.matches(item.repositoryId(), item.fullName())) {
                 missingIndices.add(i);
                 missingRawProjects.add(toProjectForEnrichment(item));
             }
@@ -525,6 +567,20 @@ public class TrendPeriodBoardService {
         if (rawItems == null || rawItems.isEmpty()) {
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "GitHub 官方周期榜为空，已放弃本次发布");
         }
+        TrendModerationService.BlockedSet blocked = currentBlocked();
+        if (!blocked.isEmpty()) {
+            int beforeCount = rawItems.size();
+            rawItems = rawItems.stream()
+                    .filter(item -> !blocked.matches(item.repositoryId(), item.fullName()))
+                    .toList();
+            if (rawItems.size() < beforeCount) {
+                LOGGER.info("星潮周期榜采编已自动跳过已屏蔽仓库：type={}，period={}，跳过数={}",
+                        boardType, periodKey, beforeCount - rawItems.size());
+            }
+            if (rawItems.isEmpty()) {
+                throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "当期榜单条目均处于已屏蔽状态，已跳过归档");
+            }
+        }
 
         // 读取 005 目录表用于反查缺失的稳定 repositoryId 并标注是否曾在站内日榜出现；旧库未迁 005 时优雅降级。
         CatalogIndex catalogIndex = loadCatalogIndexSafely(rawItems);
@@ -645,6 +701,10 @@ public class TrendPeriodBoardService {
         }
 
         TrendPeriodBoardSummaryVO summary = toSummary(record);
+        if (moderationService != null) {
+            LocalDate todayBeijing = LocalDate.now(clock.withZone(TrendPeriodBoardKeys.BEIJING));
+            moderationService.flagFromPeriodBoard(finalItems, todayBeijing);
+        }
         String exclusiveLabel = TrendPeriodBoardKeys.TYPE_WEEKLY.equals(boardType) ? "周榜独有" : "月榜独有";
         LOGGER.info("星潮周期榜发布完成：type={}，period={}，收录={}，复用解读={}，新补解读={}，{}={}",
                 boardType, periodKey, finalItems.size(), reusedCount, freshCount, exclusiveLabel, newFaceCount);
@@ -662,6 +722,10 @@ public class TrendPeriodBoardService {
         } catch (DuplicateKeyException concurrentDuplicate) {
             return 0;
         }
+    }
+
+    private TrendModerationService.BlockedSet currentBlocked() {
+        return moderationService == null ? TrendModerationService.BlockedSet.EMPTY : moderationService.currentBlockedSet();
     }
 
     private void requireOwnerSession(String token) {
