@@ -1,10 +1,10 @@
 # 聚妙屋：当前状态与日志索引
 
-更新时间：2026-12-14（Asia/Shanghai）。**v1.1.1 已上线。** 当前阶段：[v1.0-dev.40.md](docs/dev-log/v1.0-dev.40.md)。
+更新时间：2026-12-14（Asia/Shanghai）。**v1.1.1 已上线。** 当前阶段：[v1.0-dev.41.md](docs/dev-log/v1.0-dev.41.md)。
 
 ## 当前焦点
 
-- **dev.40（星潮 `v1.3.0` 周/月榜与年榜）**：P1～P3、L2、浏览器与全仓总检全绿合本地 `dev`，待确认推送与发版（[计划](docs/plans/startide-v1.3-periodic-boards-and-annual.md)）。
+- **dev.41（星潮 `v1.3.x` 视觉深度统一与本机数据库落地）**：已批准 U1～U4 实施中（按推荐口径本机仅手动、迁完 `006` 不发外网；[计划](docs/plans/startide-v1.3-visual-unification-and-db.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 
@@ -19,9 +19,9 @@
 
 | 阶段 | 已完成摘要 |
 | --- | --- |
+| [dev.40](docs/dev-log/v1.0-dev.40.md) | `v1.3.0` 官方周/月榜低耗采编（`006`）与自有年度风向（年榜）全闭环合本地 `dev`（`f5b488e`） |
 | [dev.39](docs/dev-log/v1.0-dev.39.md) | 线上冷启动唤醒、全站联动刷新、登录零 401 预热与密码保存及待发总验（`dev` `c6c6656`） |
 | [dev.38](docs/dev-log/v1.0-dev.38.md) | `v1.2.0` 融合卡/`005`/轨迹/资料库/30日/RSS 与两轮前端精修（`origin/dev` `21abbd8`） |
 | [dev.37](docs/dev-log/v1.0-dev.37.md) | `v1.1.2` 冻榜去重、`004` 指纹、双形态日历、M3 深化、方案 A 底座与周环比（`origin/dev` `84bf4a1`） |
-| [dev.36](docs/dev-log/v1.0-dev.36.md) | `v1.1.1` 全天补采、切日零跳动、调度瘦身、版本体系与全栈排雷 13 项上线（`main` `358d520`） |
 
-更早阶段（dev.35 ～ dev.1）及备忘见 [归档](docs/dev-log/ARCHIVE.md)；阶段号与历史测试不等于正式发布。
+更早阶段（dev.36 ～ dev.1）及备忘见 [归档](docs/dev-log/ARCHIVE.md)；阶段号与历史测试不等于正式发布。
