@@ -158,7 +158,7 @@ function confirmToggle(): void {
       <div class="recent">
         <div class="recent-head">
           <h3>最近 5 次更新记录</h3>
-          <span v-if="status.recentJobs.length" class="recent-tip">点击条目可在上方查看详情</span>
+          <span v-if="status.recentJobs.length" class="recent-tip">点击条目切回「日常发布」查看详情</span>
         </div>
         <p v-if="!status.recentJobs.length" class="empty">暂无历史更新记录。</p>
         <ul v-else class="job-list">

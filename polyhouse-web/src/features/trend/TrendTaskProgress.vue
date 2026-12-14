@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ElButton, ElIcon } from 'element-plus'
-import { Clock, Collection, MagicStick, Promotion, Right } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, Clock, Collection, MagicStick, Promotion, Right } from '@element-plus/icons-vue'
 import type { TrendJob } from '../../api/trend'
 import { starTide } from '../../config/starTide'
 import { trendTime } from './presentation'
@@ -14,11 +14,18 @@ interface Props {
   waiting: boolean
   error: string
   note: string
+  /** 开启后在空闲或已完成态收薄为单行摘要条，进行中/失败/异常自动展开。 */
+  collapsible?: boolean
+  /** 外部请求展开（例如从「自动调度」点选历史任务切回时立即展示详情）。 */
+  expandTrigger?: number
 }
 interface Emits {
   refresh: []
 }
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  collapsible: false,
+  expandTrigger: 0,
+})
 defineEmits<Emits>()
 
 const states: Record<TrendJob['state'], string> = {
@@ -53,6 +60,36 @@ const headline = computed(() => {
 })
 const published = computed(() => props.job?.state === 'SUCCEEDED' || props.job?.state === 'PARTIAL')
 const stopped = computed(() => props.job?.state === 'FAILED' || props.job?.state === 'INTERRUPTED')
+const active = computed(() => props.job?.state === 'QUEUED' || props.job?.state === 'RUNNING')
+const userExpanded = ref(props.expandTrigger > 0)
+watch(
+  () => props.expandTrigger,
+  (next, prev) => {
+    if (next > (prev ?? 0)) userExpanded.value = true
+  },
+)
+/** 任务进行中、异常停止、存在报错或待确认重放时强制展开，避免屋主漏看关键进展。 */
+const autoExpanded = computed(
+  () =>
+    active.value ||
+    stopped.value ||
+    Boolean(props.error) ||
+    Boolean(props.note) ||
+    (props.tracking && !props.job),
+)
+const isCompact = computed(
+  () => props.collapsible && !autoExpanded.value && !userExpanded.value,
+)
+const compactSummary = computed(() => {
+  if (published.value && props.job?.summary) {
+    const s = props.job.summary
+    return `收录 ${s.total} 项 · 新生成 ${s.generated} 篇 · 有效复用 ${s.reused} 篇 · 发起于 ${trendTime(props.job.createdAt)}`
+  }
+  if (props.job) {
+    return `${props.job.trigger === 'MANUAL' ? '手动更新' : '自动更新'} · 发起于 ${trendTime(props.job.createdAt)}（北京时间）`
+  }
+  return '暂无历史发布任务，点击右上角「更新本期日报」可立即触发'
+})
 const statusClass = computed(() => {
   const state = props.job?.state
   if (state === 'SUCCEEDED') return 'ready'
@@ -73,17 +110,35 @@ function isStepCompleted(phase: (typeof steps)[number]['phase']): boolean {
 </script>
 
 <template>
-  <section class="task" aria-labelledby="task-title">
+  <section class="task" :class="{ 'is-compact': isCompact }" aria-labelledby="task-title">
     <header class="panel-head">
-      <div class="title-row">
-        <h2 id="task-title">本次任务</h2>
-        <span class="status-pill" :class="statusClass" aria-live="polite">{{ headline }}</span>
+      <div class="title-block">
+        <div class="title-row">
+          <h2 id="task-title">本次任务</h2>
+          <span class="status-pill" :class="statusClass" aria-live="polite">{{ headline }}</span>
+        </div>
+        <p v-if="isCompact" class="compact-summary">{{ compactSummary }}</p>
       </div>
-      <ElButton v-if="tracking" :disabled="busy || waiting" @click="$emit('refresh')"
-        >重查任务</ElButton
-      >
+      <div class="head-actions">
+        <ElButton v-if="tracking" :disabled="busy || waiting" @click="$emit('refresh')"
+          >重查任务</ElButton
+        >
+        <button
+          v-if="collapsible && !autoExpanded"
+          type="button"
+          class="collapse-toggle"
+          :aria-expanded="!isCompact"
+          @click="userExpanded = !userExpanded"
+        >
+          <span>{{ isCompact ? '展开详情' : '收起详情' }}</span>
+          <ElIcon aria-hidden="true">
+            <ArrowDown v-if="isCompact" />
+            <ArrowUp v-else />
+          </ElIcon>
+        </button>
+      </div>
     </header>
-    <div class="body">
+    <div v-if="!isCompact" class="body">
       <div class="result" aria-live="polite">
         <div class="summary-fixed">
           <template v-if="published && job?.summary">
@@ -167,24 +222,84 @@ function isStepCompleted(phase: (typeof steps)[number]['phase']): boolean {
 
 <style scoped>
 .task {
-  margin: 20px 0;
+  margin: 16px 0;
   border: 1px solid var(--st-line);
   border-radius: 14px;
   background: var(--st-card);
   padding: clamp(18px, 2.4vw, 26px);
 }
+.task.is-compact {
+  padding: 12px clamp(16px, 2.2vw, 22px);
+}
 .panel-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px 16px;
+  gap: 10px 16px;
   flex-wrap: wrap;
+}
+.title-block {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  flex: 1 1 300px;
 }
 .title-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 10px;
+}
+.task.is-compact h2 {
+  font-size: 16px;
+}
+.compact-summary {
+  margin: 0;
+  color: var(--st-muted);
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.head-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 9px;
+  background: var(--st-card-soft);
+  color: var(--st-ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+.collapse-toggle:hover {
+  background: var(--st-card-hover);
+}
+.collapse-toggle:active {
+  border-color: var(--st-accent);
+}
+.collapse-toggle:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
 }
 .body {
   display: flex;
@@ -359,6 +474,12 @@ small {
   ol {
     padding-top: 12px;
     border-top: 1px solid var(--st-line);
+  }
+  .head-actions {
+    width: 100%;
+  }
+  .collapse-toggle {
+    min-height: 44px;
   }
 }
 </style>

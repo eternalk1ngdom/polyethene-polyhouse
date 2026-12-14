@@ -1013,6 +1013,8 @@ test('TrendTaskProgress.vue 去除常驻「按需」副文案，按状态对齐�
   `)
   const fakeIcons = dataUrl(`
     const icon = { render() { return null } }
+    export const ArrowDown = icon
+    export const ArrowUp = icon
     export const Clock = icon
     export const Collection = icon
     export const MagicStick = icon

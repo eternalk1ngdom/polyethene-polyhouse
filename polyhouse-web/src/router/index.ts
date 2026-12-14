@@ -90,6 +90,8 @@ const router = createRouter({
     // 审核分区也是同页只读切换，保留当前位置；跨工作区仍正常回顶。
     if (to.name === 'profile-review' && _from.name === 'profile-review') return false
     if (to.name === starTide.name && _from.name === starTide.name) return false
+    // 星潮发布台 3 分区为同页 Tab 切换，保留滚动位置不硬跳页顶。
+    if (to.name === 'star-tide-owner' && _from.name === 'star-tide-owner') return false
     if (to.path === '/' && (to.hash === '#tools' || to.hash === '#about')) {
       // 原生平滑滚动随距离自然缓入缓出；系统要求减少动态时立即定位，不强制播放动画。
       const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
