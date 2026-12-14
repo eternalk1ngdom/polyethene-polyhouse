@@ -6,6 +6,7 @@
 
 | 计划 | 状态 | 所属阶段 |
 | --- | --- | --- |
+| [星潮 v1.3.0：GitHub 官方周/月榜低耗采编与自有年度风向（年榜）](startide-v1.3-periodic-boards-and-annual.md) | 待用户批准（草案，尚未实施；P1～P3 三闭环） | 待排期 |
 | [线上冷启动无感唤醒、全站联动刷新与浏览器密码自动保存](online-cold-start-and-login-ux.md) | W1/W2 全闭环已验完合本地 `dev`，待最终基线总验后随 `v1.2.0` 同发 | [dev.39](../dev-log/v1.0-dev.39.md) |
 | [星潮 v1.2.0：双层总览融合、全站资料库、历史轨迹、多周期风向与 RSS](startide-v1.2-archive-insights-and-ux.md) | M0～M5 与两轮体验精修已对齐 `origin/dev`（`21abbd8`），待与 W1/W2 总验后合入 `main` | [dev.38](../dev-log/v1.0-dev.38.md) |
 | [星潮 v1.1.2：样本去重、变动标识与七日风向深化](startide-v1.1.2-sample-dedup-and-window.md) | M0～M4 全闭环已验完并同步 `origin/dev`（`84bf4a1`，暂不合入 `main`） | [dev.37](../dev-log/v1.0-dev.37.md) |
