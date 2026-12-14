@@ -4,7 +4,7 @@
 
 ## 当前焦点
 
-- **dev.42（星潮 `v1.3.2` 三榜对齐与期号选择器）**：已批准实施中（B1 命名对齐 → B2 `ArchivePeriodPicker` → B3 周/月榜筛选与排版齐平，[计划](docs/plans/startide-v1.3.2-board-parity.md)）。
+- **dev.42（星潮 `v1.3.2` 三榜对齐与期号选择器）**：B1～B3、三断点双主题 `0px` 零跳动、实库走查与全仓总检全绿合本地 `dev`，待确认推送（[计划](docs/plans/startide-v1.3.2-board-parity.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 
