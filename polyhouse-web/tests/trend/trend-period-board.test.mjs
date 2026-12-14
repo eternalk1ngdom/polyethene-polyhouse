@@ -99,7 +99,7 @@ function makeReadyWeeklyPayload() {
         seenInDailyArchive: true,
         latestDailyPeriod: '2026-12-12',
         insightStatus: 'REUSED',
-        insight: makeSampleInsight('站内复用解读一句话定位。'),
+        insight: makeSampleInsight('用于加速后端构建的轻量工具。'),
       },
       {
         rankNum: 2,
@@ -114,7 +114,7 @@ function makeReadyWeeklyPayload() {
         seenInDailyArchive: false,
         latestDailyPeriod: null,
         insightStatus: 'ANALYZED',
-        insight: makeSampleInsight('周榜新补慢热新面孔完整中文定位。'),
+        insight: makeSampleInsight('用于本地排查网络流量的命令行工具。'),
       },
       {
         rankNum: 3,
@@ -299,45 +299,53 @@ test('TrendPeriodBoardView 完整呈现复用/新补/原榜简览三层条目、
   const text = collectText(mounted.root)
   assert.match(text, /开源周刊/)
   assert.doesNotMatch(text, /GitHub 官方/)
+  assert.doesNotMatch(text, /慢热新面孔/)
+  assert.doesNotMatch(text, /站内复用解读|限量新补解读/)
+  assert.doesNotMatch(text, /已配中文精读/)
   assert.match(text, /2026 第 51 周/)
   assert.match(text, /本期 3 个项目/)
-  assert.match(text, /慢热新面孔 2 个/)
-  assert.match(text, /已配中文精读 2 篇/)
+  assert.match(text, /周榜独有 2 个/)
+  assert.match(text, /部分解读暂缺/)
   assert.match(text, /排名 ／ 项目/)
   assert.doesNotMatch(text, /排名 ／ 项目（共/)
-  assert.match(text, /慢热新面孔/)
   assert.match(text, /原榜简览/)
+  assert.match(text, /原榜简介/)
   assert.match(text, /Pure brief fallback description from GitHub/)
   assert.equal(loadedEvents.at(-1)?.periodKey, '2026-W51')
 
-  // 验证周/月榜筛选条：慢热新面孔、中文精读、语言、分类组合筛选、筛选计数列头与空态一键重置。
-  const slowBurnBtn = findAll(
+  // 不再渲染「中文精读」快捷筛选按钮；保留「周榜独有」快捷胶囊、语言/分类下拉与空态一键重置。
+  const insightFilterBtns = findAll(
     mounted.root,
-    (node) => node.tag === 'button' && collectText(node).includes('慢热新面孔 2'),
+    (node) =>
+      node.tag === 'button' &&
+      String(node.props?.class || '').includes('filter-pill') &&
+      collectText(node).includes('中文精读'),
+  )
+  assert.equal(insightFilterBtns.length, 0, '全员精读后不应再保留中文精读筛选胶囊')
+
+  const exclusiveBtn = findAll(
+    mounted.root,
+    (node) => node.tag === 'button' && collectText(node).includes('周榜独有 2'),
   )[0]
-  assert.ok(slowBurnBtn)
-  slowBurnBtn.props.onClick()
+  assert.ok(exclusiveBtn)
+  exclusiveBtn.props.onClick()
   await nextTick()
   assert.match(collectText(mounted.root), /筛选后 2 \/ 3 条 · 保留来源排名/)
   assert.doesNotMatch(collectText(mounted.root), /acme\/reused-daily/)
 
-  const insightBtn = findAll(
+  // 叠加编程语言 Rust 精准命中周榜独有新补条目。
+  const langSelect = findAll(
     mounted.root,
-    (node) => node.tag === 'button' && collectText(node).includes('中文精读 2'),
+    (node) => node.tag === 'select' && node.props?.['aria-label'] === '按编程语言筛选',
   )[0]
-  assert.ok(insightBtn)
-  insightBtn.props.onClick()
+  assert.ok(langSelect)
+  langSelect.props.onChange({ target: { value: 'Rust' } })
   await nextTick()
   assert.match(collectText(mounted.root), /筛选后 1 \/ 3 条 · 保留来源排名/)
   assert.match(collectText(mounted.root), /acme\/slow-burn-fresh/)
   assert.doesNotMatch(collectText(mounted.root), /acme\/brief-only-item/)
 
   // 叠加不匹配的语言筛选 → 展示「查看全部」零死胡同兜底并一键清空。
-  const langSelect = findAll(
-    mounted.root,
-    (node) => node.tag === 'select' && node.props?.['aria-label'] === '按编程语言筛选',
-  )[0]
-  assert.ok(langSelect)
   langSelect.props.onChange({ target: { value: 'Go' } })
   await nextTick()
   assert.match(collectText(mounted.root), /本期没有符合条件的项目/)

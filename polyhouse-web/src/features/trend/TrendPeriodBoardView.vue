@@ -8,7 +8,6 @@ import {
   formatPeriodBoardLabel,
   getTrendPeriodBoard,
   type TrendPeriodBoard,
-  type TrendPeriodBoardItem,
   type TrendPeriodBoardType,
 } from '../../api/trend'
 import { useServiceWakeReadyEpoch, useServiceWakeStore } from '../../stores/useServiceWakeStore'
@@ -48,14 +47,14 @@ const errorMessage = ref('')
 const expandedRepos = ref<Record<string, boolean>>({})
 const selectedLanguage = ref('')
 const selectedCategory = ref<'' | TrendCategoryFilter>('')
-const onlySlowBurn = ref(false)
-const onlyInsight = ref(false)
+const onlyExclusive = ref(false)
 const wakeEpoch = useServiceWakeReadyEpoch()
 let controller: AbortController | null = null
 let requestSeq = 0
 let lastFailedWasRateLimit = false
 
 const boardTitle = computed(() => (props.boardType === 'WEEKLY' ? '开源周刊' : '开源月刊'))
+const exclusiveLabel = computed(() => (props.boardType === 'WEEKLY' ? '周榜独有' : '月榜独有'))
 const unitText = computed(() => (props.boardType === 'WEEKLY' ? '本周新增星标' : '本月新增星标'))
 const unitShort = computed(() => (props.boardType === 'WEEKLY' ? '本周' : '本月'))
 const defaultSourceUrl = computed(() =>
@@ -67,16 +66,16 @@ const periodReadable = computed(() =>
   formatPeriodBoardLabel(props.boardType, board.value?.periodKey ?? (props.periodKey || null)),
 )
 
-const slowBurnCount = computed(() => {
+const exclusiveCount = computed(() => {
   const current = board.value
   if (!current || current.status !== 'READY') return 0
   return current.items.filter((item) => !item.seenInDailyArchive).length
 })
 
-const insightReadyCount = computed(() => {
+const missingInsightCount = computed(() => {
   const current = board.value
   if (!current || current.status !== 'READY') return 0
-  return current.items.filter((item) => Boolean(item.insight)).length
+  return current.items.filter((item) => !item.insight).length
 })
 
 const languages = computed<[string, number][]>(() => {
@@ -110,7 +109,7 @@ const categoryOptions = computed(() => {
 })
 
 const hasFilter = computed(() =>
-  Boolean(selectedLanguage.value || selectedCategory.value || onlySlowBurn.value || onlyInsight.value),
+  Boolean(selectedLanguage.value || selectedCategory.value || onlyExclusive.value),
 )
 
 const filteredItems = computed(() =>
@@ -118,16 +117,14 @@ const filteredItems = computed(() =>
     (item) =>
       (!selectedLanguage.value || item.primaryLanguage === selectedLanguage.value) &&
       (!selectedCategory.value || projectCategory(item.insight?.category) === selectedCategory.value) &&
-      (!onlySlowBurn.value || !item.seenInDailyArchive) &&
-      (!onlyInsight.value || Boolean(item.insight)),
+      (!onlyExclusive.value || !item.seenInDailyArchive),
   ),
 )
 
 function clearFilters(): void {
   selectedLanguage.value = ''
   selectedCategory.value = ''
-  onlySlowBurn.value = false
-  onlyInsight.value = false
+  onlyExclusive.value = false
 }
 
 function onLanguageChange(event: Event): void {
@@ -139,12 +136,8 @@ function onCategoryChange(event: Event): void {
   selectedCategory.value = raw ? (raw as TrendCategoryFilter) : ''
 }
 
-function toggleSlowBurn(): void {
-  onlySlowBurn.value = !onlySlowBurn.value
-}
-
-function toggleInsightOnly(): void {
-  onlyInsight.value = !onlyInsight.value
+function toggleExclusive(): void {
+  onlyExclusive.value = !onlyExclusive.value
 }
 
 function isExpanded(fullName: string): boolean {
@@ -156,12 +149,6 @@ function toggleInlineInsight(fullName: string): void {
     ...expandedRepos.value,
     [fullName]: !expandedRepos.value[fullName],
   }
-}
-
-function insightOriginLabel(item: TrendPeriodBoardItem): string {
-  if (item.insightStatus === 'REUSED') return '站内复用解读'
-  if (item.insightStatus === 'ANALYZED') return '限量新补解读'
-  return 'GitHub 简介'
 }
 
 async function fetchBoard(): Promise<void> {
@@ -239,12 +226,18 @@ onScopeDispose(() => {
       <div class="head-title">
         <h2>{{ boardTitle }}</h2>
         <slot name="cycle-switch" />
+        <span
+          v-if="missingInsightCount > 0"
+          class="status-tag"
+          role="status"
+          :title="`本期有 ${missingInsightCount} 项暂缺中文精读，已保留 GitHub 原榜资料。`"
+          >部分解读暂缺</span
+        >
       </div>
       <p v-if="board?.status === 'READY'" class="meta">
         <time :datetime="board.periodKey ?? undefined">{{ periodReadable }}</time>
         <span>本期 {{ board.items.length }} 个项目</span>
-        <span>慢热新面孔 {{ slowBurnCount }} 个</span>
-        <span>已配中文精读 {{ insightReadyCount }} 篇</span>
+        <span>{{ exclusiveLabel }} {{ exclusiveCount }} 个</span>
         <span v-if="board.capturedAt">采集于 {{ trendTime(board.capturedAt) }}（北京时间）</span>
       </p>
       <a
@@ -331,24 +324,13 @@ onScopeDispose(() => {
           <button
             type="button"
             class="filter-pill"
-            :class="{ active: onlySlowBurn }"
-            :aria-pressed="onlySlowBurn"
-            :disabled="!onlySlowBurn && slowBurnCount === 0"
-            title="仅看未在站内日刊上榜的慢热新面孔"
-            @click="toggleSlowBurn"
+            :class="{ active: onlyExclusive }"
+            :aria-pressed="onlyExclusive"
+            :disabled="!onlyExclusive && exclusiveCount === 0"
+            :title="`仅看未在站内日刊上榜的${exclusiveLabel}项目`"
+            @click="toggleExclusive"
           >
-            慢热新面孔 {{ slowBurnCount }}
-          </button>
-          <button
-            type="button"
-            class="filter-pill insight-toggle"
-            :class="{ active: onlyInsight }"
-            :aria-pressed="onlyInsight"
-            :disabled="!onlyInsight && insightReadyCount === 0"
-            title="仅看已配备站内中文精读的项目"
-            @click="toggleInsightOnly"
-          >
-            中文精读 {{ insightReadyCount }}
+            {{ exclusiveLabel }} {{ exclusiveCount }}
           </button>
           <button
             v-if="hasFilter"
@@ -412,16 +394,16 @@ onScopeDispose(() => {
               </a>
             </h3>
 
-            <span v-if="!item.seenInDailyArchive" class="presence-badge presence-slowburn"
-              >慢热新面孔</span
-            >
+            <span v-if="!item.seenInDailyArchive" class="presence-badge presence-exclusive">{{
+              exclusiveLabel
+            }}</span>
             <span v-if="item.insightStatus === 'BRIEF_ONLY'" class="presence-badge presence-brief"
               >原榜简览</span
             >
           </div>
 
           <p v-if="item.insight || item.description" class="excerpt">
-            <span class="origin">{{ insightOriginLabel(item) }}</span>
+            <span v-if="!item.insight" class="origin">原榜简介</span>
             {{ item.insight?.definition ?? item.description }}
           </p>
 
@@ -562,6 +544,20 @@ onScopeDispose(() => {
   color: var(--st-ink-deep);
   font-size: 25px;
   letter-spacing: -0.04em;
+}
+.status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
+  white-space: nowrap;
 }
 .meta {
   grid-column: 1 / -1;
@@ -813,7 +809,7 @@ onScopeDispose(() => {
   white-space: nowrap;
   flex-shrink: 0;
 }
-.presence-slowburn {
+.presence-exclusive {
   background: var(--st-teal-bg);
   color: var(--st-teal-ink);
 }
