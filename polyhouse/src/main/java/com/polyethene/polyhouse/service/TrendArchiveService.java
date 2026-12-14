@@ -83,11 +83,15 @@ public class TrendArchiveService {
                 || collection == null || collection.capturedAt() == null || collection.projects().isEmpty()
                 || collection.projects().size() > 25) throw new BusinessException(ErrorCode.INVALID_PARAMETER);
         Set<String> names = new HashSet<>();
+        int prevRank = 0;
         for (int i = 0; i < collection.projects().size(); i++) {
             var item = collection.projects().get(i).snapshot();
-            if (item == null || item.rankNum() != i + 1 || !GithubTrendingParser.REPOSITORY.matcher(item.fullName()).matches()
+            // 允许因采编期跳过屋主已屏蔽仓库而保留其余项目真实官方排名（严格递增且在 1～25 之间），仍拒绝越界、倒序或重名。
+            if (item == null || item.rankNum() < 1 || item.rankNum() > 25 || item.rankNum() <= prevRank
+                    || !GithubTrendingParser.REPOSITORY.matcher(item.fullName()).matches()
                     || !item.repoUrl().equals("https://github.com/" + item.fullName())
                     || !names.add(item.fullName().toLowerCase(Locale.ROOT))) throw new BusinessException(ErrorCode.INVALID_PARAMETER);
+            prevRank = item.rankNum();
         }
         LocalDate date = collection.capturedAt().atZone(ZoneId.of("Asia/Shanghai")).toLocalDate();
         boolean complete = collection.projects().stream().allMatch(project -> "NOT_REQUIRED".equals(project.snapshot().insightStatus())

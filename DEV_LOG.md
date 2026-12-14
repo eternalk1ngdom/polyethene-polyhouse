@@ -4,7 +4,7 @@
 
 ## 当前焦点
 
-- **dev.43（星潮 `v1.4.0` 发布台重构与内容治理）**：G1～G3、L2 真库、双主题真机、本机 `007` 与总检全绿合本地 `dev`，待确认推送（[详案](docs/plans/startide-v1.4-console-and-moderation.md)）。
+- **dev.43（星潮 `v1.4.0` 发布台重构与内容治理）**：G1～G3、跳号校验与跨日文案修复及总检全绿并同步 `origin/dev`（[详案](docs/plans/startide-v1.4-console-and-moderation.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 

@@ -96,15 +96,22 @@ export function buildOwnerOverviewCards(input: BuildOverviewInput): readonly Own
     }
   } else if (scheduleStatus) {
     const mapped = DAILY_STATUS_LABEL[scheduleStatus.todayStatus]
+    const isWaitingWindow = scheduleStatus.todayStatus === 'WAITING_WINDOW'
+    const isCatchUpPending = scheduleStatus.todayStatus === 'CATCH_UP_PENDING'
+    const value =
+      isWaitingWindow && scheduleStatus.dailyTime
+        ? `待 ${scheduleStatus.dailyTime} 自动更新`
+        : mapped.text
+    const suffix = scheduleStatus.todayPublished
+      ? '已落库'
+      : isWaitingWindow || isCatchUpPending
+        ? '可随时手动先发'
+        : '未发布'
     dailyCard = {
       id: 'daily',
       label: '今日日报',
-      value: mapped.text,
-      hint: scheduleStatus.todayDate
-        ? `${scheduleStatus.todayDate}${scheduleStatus.todayPublished ? ' · 已落库' : ' · 未发布'}`
-        : scheduleStatus.todayPublished
-          ? '今日日报已落库'
-          : '今日日报尚未发布',
+      value,
+      hint: scheduleStatus.todayDate ? `${scheduleStatus.todayDate} · ${suffix}` : suffix,
       tone: mapped.tone,
     }
   } else {

@@ -1068,7 +1068,10 @@ test('TrendTaskProgress.vue 去除常驻「按需」副文案，按状态对齐�
     export const Right = icon
   `)
   const fakeConfig = dataUrl(`export const starTide = { route: '/star-tide' }`)
-  const fakePres = dataUrl(`export function trendTime() { return '11月30日 06:30' }`)
+  const fakePres = dataUrl(`
+    export function trendTime() { return '11月30日 06:30' }
+    export function shortTrendDate(v) { return v.slice(5).replace('-', '月') + '日' }
+  `)
 
   const Comp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendTaskProgress.vue', import.meta.url),

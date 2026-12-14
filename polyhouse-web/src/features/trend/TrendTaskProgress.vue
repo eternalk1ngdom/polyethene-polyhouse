@@ -5,7 +5,7 @@ import { ElButton, ElIcon } from 'element-plus'
 import { ArrowDown, ArrowUp, Clock, Collection, MagicStick, Promotion, Right } from '@element-plus/icons-vue'
 import type { TrendJob } from '../../api/trend'
 import { starTide } from '../../config/starTide'
-import { trendTime } from './presentation'
+import { shortTrendDate, trendTime } from './presentation'
 
 interface Props {
   job: TrendJob | null
@@ -18,6 +18,8 @@ interface Props {
   collapsible?: boolean
   /** 外部请求展开（例如从「自动调度」点选历史任务切回时立即展示详情）。 */
   expandTrigger?: number
+  /** 当前北京自然日（YYYY-MM-DD）；当展示的是早于今日的历史任务时，标题自动标注为「最近一次任务（M月D日）」。 */
+  todayDate?: string | null
 }
 interface Emits {
   refresh: []
@@ -25,8 +27,24 @@ interface Emits {
 const props = withDefaults(defineProps<Props>(), {
   collapsible: false,
   expandTrigger: 0,
+  todayDate: null,
 })
 defineEmits<Emits>()
+
+const beijingDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+function jobBeijingDate(instant: string | null | undefined): string | null {
+  if (!instant) return null
+  const parsed = new Date(instant)
+  if (Number.isNaN(parsed.getTime())) return null
+  const formatted = beijingDateFormatter.format(parsed)
+  return /^\d{4}-\d{2}-\d{2}$/.test(formatted) ? formatted : null
+}
 
 const states: Record<TrendJob['state'], string> = {
   QUEUED: '已排队',
@@ -61,6 +79,15 @@ const headline = computed(() => {
 const published = computed(() => props.job?.state === 'SUCCEEDED' || props.job?.state === 'PARTIAL')
 const stopped = computed(() => props.job?.state === 'FAILED' || props.job?.state === 'INTERRUPTED')
 const active = computed(() => props.job?.state === 'QUEUED' || props.job?.state === 'RUNNING')
+/** 当跨入新自然日且展示的是前序日期的历史任务时，用清晰日期区分「最近一次任务」，消除与顶部今日未发布的视觉冲突。 */
+const panelTitle = computed(() => {
+  if (!props.job || active.value || !props.todayDate) return '本次任务'
+  const jobDate = jobBeijingDate(props.job.createdAt)
+  if (jobDate && jobDate < props.todayDate) {
+    return `最近一次任务（${shortTrendDate(jobDate)}）`
+  }
+  return '本次任务'
+})
 const userExpanded = ref(props.expandTrigger > 0)
 watch(
   () => props.expandTrigger,
@@ -114,7 +141,7 @@ function isStepCompleted(phase: (typeof steps)[number]['phase']): boolean {
     <header class="panel-head">
       <div class="title-block">
         <div class="title-row">
-          <h2 id="task-title">本次任务</h2>
+          <h2 id="task-title">{{ panelTitle }}</h2>
           <span class="status-pill" :class="statusClass" aria-live="polite">{{ headline }}</span>
         </div>
         <p v-if="isCompact" class="compact-summary">{{ compactSummary }}</p>

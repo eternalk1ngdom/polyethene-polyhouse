@@ -285,6 +285,7 @@ function handleSelectHistoryJob(jobId: string): void {
             :note="submissionNote"
             :collapsible="true"
             :expand-trigger="taskExpandTrigger"
+            :today-date="scheduleStatus?.todayDate ?? null"
             @refresh="refreshJob"
           />
 

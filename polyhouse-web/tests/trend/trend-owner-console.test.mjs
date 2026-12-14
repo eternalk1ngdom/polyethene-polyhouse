@@ -197,6 +197,33 @@ test('ownerConsole 纯函数：解析 ?tab= 分区参数与推导 4 格顶部状
       expectValues: ['读取中', '待迁 006 表', '读取中', '待迁 007 表'],
       expectModerationAlert: false,
     },
+    {
+      name: '凌晨跨零点未到每日自动窗口（WAITING_WINDOW）：清晰标明自动时间与可随时手动先发',
+      input: {
+        job: makeJob(),
+        scheduleStatus: {
+          moduleEnabled: true,
+          jobsEnabled: true,
+          scheduleEnabled: true,
+          schedulePaused: false,
+          catchUpToday: false,
+          briefingAutoEnabled: true,
+          aiReady: true,
+          dailyTime: '06:30',
+          retryDelayMinutes: 45,
+          todayDate: '2026-12-15',
+          todayStatus: 'WAITING_WINDOW',
+          todayPublished: false,
+          recentJobs: [],
+        },
+        periodBoardStatus: null,
+        pendingModerationCount: 0,
+        moderationAvailable: true,
+      },
+      expectValues: ['待 06:30 自动更新', '读取中', '运行中', '暂无待核查'],
+      expectHints: ['2026-12-15 · 可随时手动先发'],
+      expectModerationAlert: false,
+    },
   ]
 
   for (const item of overviewCases) {
@@ -207,6 +234,9 @@ test('ownerConsole 纯函数：解析 ?tab= 分区参数与推导 4 格顶部状
         cards.map((c) => c.value),
         item.expectValues,
       )
+      if (item.expectHints) {
+        assert.equal(cards[0].hint, item.expectHints[0])
+      }
       assert.equal(Boolean(cards[3].alert), item.expectModerationAlert)
     })
   }
@@ -244,7 +274,13 @@ test('TrendTaskProgress.vue 可折叠模式：空闲收薄为摘要条，运行/
     export const Right = icon
   `)
   const fakeConfig = dataUrl(`export const starTide = { route: '/star-tide' }`)
-  const fakePres = dataUrl(`export function trendTime() { return '12月14日 08:00' }`)
+  const fakePres = dataUrl(`
+    export function trendTime() { return '12月14日 08:00' }
+    export function shortTrendDate(v) {
+      const [, m, d] = v.split('-')
+      return Number(m) + '月' + Number(d) + '日'
+    }
+  `)
 
   const Comp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendTaskProgress.vue', import.meta.url),
@@ -299,6 +335,21 @@ test('TrendTaskProgress.vue 可折叠模式：空闲收薄为摘要条，运行/
       testToggle: false,
     },
     {
+      name: '跨自然日展示前一天已完成任务时，标题自动标注为「最近一次任务（12月14日）」消除与今日未发布冲突',
+      props: {
+        job: makeJob({ createdAt: '2026-12-13T22:30:00Z' }),
+        tracking: true,
+        busy: false,
+        waiting: false,
+        error: '',
+        note: '',
+        todayDate: '2026-12-15',
+      },
+      expectInitialCompact: true,
+      expectTitle: '最近一次任务（12月14日）',
+      testToggle: false,
+    },
+    {
       name: '任务失败（FAILED）自动展开完整步骤条以便排查原因',
       props: {
         job: makeJob({ state: 'FAILED', phase: 'COLLECTING', reason: 'EXECUTION_FAILED' }),
@@ -323,6 +374,10 @@ test('TrendTaskProgress.vue 可折叠模式：空闲收薄为摘要条，运行/
 
       const hasStepsInitially = findAll(root, (n) => n.tag === 'ol').length > 0
       assert.equal(hasStepsInitially, !item.expectInitialCompact)
+      if (item.expectTitle) {
+        const h2 = findAll(root, (n) => n.tag === 'h2')[0]
+        assert.equal(collectText(h2).trim(), item.expectTitle)
+      }
 
       if (item.testToggle) {
         const toggleBtn = findAll(

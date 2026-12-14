@@ -223,4 +223,47 @@ class TrendModerationTest {
         // 严守零外网请求：绝不向 GitHub API 请求被屏蔽仓库的元数据、README 或目录。
         assertThat(requestedUris).noneMatch(u -> u.toString().toLowerCase().contains("sample/engine"));
     }
+
+    @Test
+    void archivePublishAllowsSkippedBlockedRankNumbersAndRejectsInvalidOrder() {
+        var trendMapper = mock(com.polyethene.polyhouse.mapper.TrendMapper.class);
+        var reportService = mock(com.polyethene.polyhouse.service.TrendReportService.class);
+        var txManager = mock(org.springframework.transaction.PlatformTransactionManager.class);
+        when(txManager.getTransaction(any())).thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
+        when(trendMapper.publish(any(), any())).thenReturn(1);
+
+        var archiveService = new com.polyethene.polyhouse.service.TrendArchiveService(
+                trendMapper, reportService, TrendFixture.json(), txManager, FIXED_CLOCK, null);
+
+        var rank2 = new TrendProjectVO(2, "1002", "acme/second", "https://github.com/acme/second",
+                "desc", "Go", 2000L, 400L, 50L, "MIT", false, "CODE_PROJECT", "CODE",
+                "AVAILABLE", "AVAILABLE", "ANALYZED");
+        var rank4 = new TrendProjectVO(4, "1004", "acme/fourth", "https://github.com/acme/fourth",
+                "desc", "Rust", 1500L, 300L, 30L, "MIT", false, "CODE_PROJECT", "CODE",
+                "AVAILABLE", "AVAILABLE", "ANALYZED");
+        String pubId = java.util.UUID.randomUUID().toString();
+        var published = archiveService.publish(pubId, new com.polyethene.polyhouse.model.entity.TrendCollection(
+                NOW, List.of(
+                        new com.polyethene.polyhouse.model.entity.TrendCollection.Project(rank2, null, ""),
+                        new com.polyethene.polyhouse.model.entity.TrendCollection.Project(rank4, null, "")
+                )));
+        assertThat(published.items()).extracting(TrendProjectVO::rankNum).containsExactly(2, 4);
+
+        // 倒序、重复与越界排名仍必须被拒绝。
+        var reversed = new com.polyethene.polyhouse.model.entity.TrendCollection(NOW, List.of(
+                new com.polyethene.polyhouse.model.entity.TrendCollection.Project(rank4, null, ""),
+                new com.polyethene.polyhouse.model.entity.TrendCollection.Project(rank2, null, "")
+        ));
+        assertThatThrownBy(() -> archiveService.publish(java.util.UUID.randomUUID().toString(), reversed))
+                .isInstanceOf(com.polyethene.polyhouse.common.exception.BusinessException.class);
+
+        var outOfRange = new TrendProjectVO(26, "1026", "acme/overflow", "https://github.com/acme/overflow",
+                "desc", "Go", 100L, 10L, 1L, "MIT", false, "CODE_PROJECT", "CODE",
+                "AVAILABLE", "AVAILABLE", "ANALYZED");
+        assertThatThrownBy(() -> archiveService.publish(java.util.UUID.randomUUID().toString(),
+                new com.polyethene.polyhouse.model.entity.TrendCollection(NOW, List.of(
+                        new com.polyethene.polyhouse.model.entity.TrendCollection.Project(outOfRange, null, "")
+                ))))
+                .isInstanceOf(com.polyethene.polyhouse.common.exception.BusinessException.class);
+    }
 }
