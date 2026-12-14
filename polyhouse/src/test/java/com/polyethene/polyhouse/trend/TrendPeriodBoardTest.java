@@ -360,6 +360,136 @@ class TrendPeriodBoardTest {
         assertThat(new TrendPeriodBoardProperties(false, 99, 9999).resolvedMaxNewInsights()).isEqualTo(25);
     }
 
+    @Test void manualSyncBackfillsMissingInsightsInPlaceWithoutRefetchingBoardOrTouchingExisting() throws Exception {
+        var mapper = mock(TrendPeriodBoardMapper.class);
+        var repoIndexMapper = mock(TrendRepoIndexMapper.class);
+        var aiLedger = mock(TrendAiLedger.class);
+        var aiService = mock(TrendAiService.class);
+        var source = mock(GithubTrendClient.class);
+        var ownerAuth = mock(TrendOwnerAuthorization.class);
+        var jobStore = mock(TrendJobStore.class);
+
+        when(ownerAuth.lockSession("owner-token")).thenReturn(ownerUser());
+
+        // 构造已归档但含 2 篇缺稿（1 篇站内新沉淀可免费复用、1 篇需 AI 补读）的当周快照。
+        TrendInsightVO existingInsight = sampleInsight("原已保存的中文精读");
+        List<TrendPeriodBoardItemVO> oldItems = List.of(
+                new TrendPeriodBoardItemVO(1, "101", "acme/already-ready", "https://github.com/acme/already-ready",
+                        "desc1", "Go", 5000L, 1200L, 100L, true, LocalDate.of(2026, 12, 10), "REUSED", existingInsight),
+                new TrendPeriodBoardItemVO(2, "102", "acme/now-cached", "https://github.com/acme/now-cached",
+                        "desc2", "Rust", 3000L, 900L, 60L, false, null, "BRIEF_ONLY", null),
+                new TrendPeriodBoardItemVO(3, "103", "acme/need-ai", "https://github.com/acme/need-ai",
+                        "desc3", "Python", 2000L, 700L, 40L, false, null, "BRIEF_ONLY", null)
+        );
+        LocalDateTime originalCaptured = LocalDateTime.ofInstant(MON_0705_BJT.minusSeconds(3600), ZoneOffset.UTC);
+        TrendPeriodBoardRecord partialRecord = new TrendPeriodBoardRecord(
+                "WEEKLY", "2026-W51", originalCaptured, originalCaptured.plusMinutes(1),
+                GithubTrendingParser.WEEKLY_SOURCE, 3, 1, 0, 2,
+                TrendFixture.json().writeValueAsString(oldItems));
+
+        when(mapper.findSummaryByTypeAndPeriod("WEEKLY", "2026-W51")).thenReturn(partialRecord);
+        when(mapper.findByTypeAndPeriod("WEEKLY", "2026-W51")).thenReturn(partialRecord);
+        when(mapper.updateBackfilledInsights(any())).thenReturn(1);
+
+        // 102 号现在站内已有缓存（零费用复用），103 号需走 AI 补读。
+        TrendInsightVO cachedNow = sampleInsight("站内新沉淀的免费复用解读");
+        when(aiLedger.repositories(anyCollection())).thenReturn(Map.of(
+                102L, new TrendAiRepository(102L, null, CODEC.encode(cachedNow))));
+        when(source.enrichSelectedProjects(anyList(), any(), any())).thenAnswer(inv -> {
+            List<TrendProjectVO> selected = inv.getArgument(0);
+            List<TrendCollection.Project> out = new ArrayList<>();
+            for (var p : selected) {
+                out.add(new TrendCollection.Project(p, "b".repeat(40), "readme", null));
+            }
+            return out;
+        });
+        TrendInsightVO freshFilled = sampleInsight("原位新补齐的中文精读");
+        when(aiService.enrich(anyString(), any(TrendCollection.class), any())).thenAnswer(inv -> {
+            TrendCollection in = inv.getArgument(1);
+            List<TrendCollection.Project> out = new ArrayList<>();
+            for (var p : in.projects()) {
+                out.add(new TrendCollection.Project(p.snapshot().withInsight("ANALYZED", freshFilled), p.readmeVersion(), p.readmeText(), null));
+            }
+            return new TrendCollection(in.capturedAt(), out);
+        });
+
+        var service = buildService(mapper, repoIndexMapper, aiLedger, aiService, source, ownerAuth, jobStore,
+                new TrendPeriodBoardProperties(true, 25, 60), readyAiProps());
+
+        // 1. 后台自动调度绝不触发原位补齐，避免定时任务反复消耗费用。
+        TrendPeriodBoardSyncVO scheduleRes = service.syncIfAbsentForSchedule("WEEKLY");
+        assertThat(scheduleRes.outcome()).isEqualTo(TrendPeriodBoardSyncVO.OUTCOME_ALREADY_EXISTS);
+        verify(source, never()).fetchPeriodListing(any(), any());
+        verify(source, never()).enrichSelectedProjects(anyList(), any(), any());
+
+        // 2. 屋主手动触发原位补齐：绝不重抓榜单，只补 103 号 AI + 免费复用 102 号，保留原 101 号与原抓榜时间。
+        TrendPeriodBoardSyncVO backfillRes = service.manualSync(new TrendPeriodBoardSyncDTO("WEEKLY"), "owner-token");
+        assertThat(backfillRes.outcome()).isEqualTo(TrendPeriodBoardSyncVO.OUTCOME_PUBLISHED);
+        assertThat(backfillRes.message()).contains("原位补齐 2 篇").contains("3/3");
+        assertThat(backfillRes.summary().reusedInsightCount()).isEqualTo(2);
+        assertThat(backfillRes.summary().freshInsightCount()).isEqualTo(1);
+        verify(source, never()).fetchPeriodListing(any(), any());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<TrendProjectVO>> enrichedCaptor = ArgumentCaptor.forClass(List.class);
+        verify(source, times(1)).enrichSelectedProjects(enrichedCaptor.capture(), any(), any());
+        assertThat(enrichedCaptor.getValue()).extracting(TrendProjectVO::fullName).containsExactly("acme/need-ai");
+
+        ArgumentCaptor<TrendPeriodBoardRecord> updatedCaptor = ArgumentCaptor.forClass(TrendPeriodBoardRecord.class);
+        verify(mapper, times(1)).updateBackfilledInsights(updatedCaptor.capture());
+        verify(mapper, never()).insert(any());
+        TrendPeriodBoardRecord savedRecord = updatedCaptor.getValue();
+        assertThat(savedRecord.capturedAt()).isEqualTo(originalCaptured);
+        assertThat(savedRecord.itemCount()).isEqualTo(3);
+        assertThat(savedRecord.newFaceCount()).isEqualTo(2);
+        List<TrendPeriodBoardItemVO> updatedItems = TrendFixture.json().readValue(savedRecord.payload(),
+                new com.fasterxml.jackson.core.type.TypeReference<>() { });
+        assertThat(updatedItems.get(0).insight().definition()).isEqualTo("原已保存的中文精读");
+        assertThat(updatedItems.get(1).insightStatus()).isEqualTo("REUSED");
+        assertThat(updatedItems.get(1).insight().definition()).isEqualTo("站内新沉淀的免费复用解读");
+        assertThat(updatedItems.get(2).insightStatus()).isEqualTo("ANALYZED");
+        assertThat(updatedItems.get(2).insight().definition()).isEqualTo("原位新补齐的中文精读");
+
+        // 3. 补齐完成后再次手动触发，零外网调用直接短路 ALREADY_EXISTS。
+        when(mapper.findSummaryByTypeAndPeriod("WEEKLY", "2026-W51")).thenReturn(savedRecord);
+        TrendPeriodBoardSyncVO completeRes = service.manualSync(new TrendPeriodBoardSyncDTO("WEEKLY"), "owner-token");
+        assertThat(completeRes.outcome()).isEqualTo(TrendPeriodBoardSyncVO.OUTCOME_ALREADY_EXISTS);
+        verify(source, times(1)).enrichSelectedProjects(anyList(), any(), any());
+    }
+
+    @Test void manualBackfillReturnsUnavailableAndDoesNotWriteWhenZeroInsightsFilled() throws Exception {
+        var mapper = mock(TrendPeriodBoardMapper.class);
+        var repoIndexMapper = mock(TrendRepoIndexMapper.class);
+        var aiLedger = mock(TrendAiLedger.class);
+        var aiService = mock(TrendAiService.class);
+        var source = mock(GithubTrendClient.class);
+        var ownerAuth = mock(TrendOwnerAuthorization.class);
+        var jobStore = mock(TrendJobStore.class);
+
+        when(ownerAuth.lockSession("owner-token")).thenReturn(ownerUser());
+        List<TrendPeriodBoardItemVO> oldItems = List.of(
+                new TrendPeriodBoardItemVO(1, "103", "acme/need-ai", "https://github.com/acme/need-ai",
+                        "desc", "Python", 2000L, 700L, 40L, false, null, "BRIEF_ONLY", null));
+        TrendPeriodBoardRecord partial = new TrendPeriodBoardRecord(
+                "WEEKLY", "2026-W51", LocalDateTime.ofInstant(MON_0705_BJT, ZoneOffset.UTC),
+                LocalDateTime.ofInstant(MON_0705_BJT, ZoneOffset.UTC),
+                GithubTrendingParser.WEEKLY_SOURCE, 1, 0, 0, 1,
+                TrendFixture.json().writeValueAsString(oldItems));
+        when(mapper.findSummaryByTypeAndPeriod("WEEKLY", "2026-W51")).thenReturn(partial);
+        when(mapper.findByTypeAndPeriod("WEEKLY", "2026-W51")).thenReturn(partial);
+        when(aiLedger.repositories(anyCollection())).thenReturn(Map.of());
+
+        var aiDisabled = new TrendAiProperties(false, "", "deepseek-flash",
+                BigDecimal.valueOf(2), BigDecimal.valueOf(8), 10_000_000L, false, "low");
+        var service = buildService(mapper, repoIndexMapper, aiLedger, aiService, source, ownerAuth, jobStore,
+                new TrendPeriodBoardProperties(true, 25, 60), aiDisabled);
+
+        TrendPeriodBoardSyncVO res = service.manualSync(new TrendPeriodBoardSyncDTO("WEEKLY"), "owner-token");
+        assertThat(res.outcome()).isEqualTo(TrendPeriodBoardSyncVO.OUTCOME_UNAVAILABLE);
+        assertThat(res.message()).contains("尚缺 1 篇解读");
+        verify(mapper, never()).updateBackfilledInsights(any());
+    }
+
     private static TrendPeriodBoardService buildService(TrendPeriodBoardMapper mapper,
                                                         TrendRepoIndexMapper repoIndexMapper,
                                                         TrendAiLedger aiLedger,

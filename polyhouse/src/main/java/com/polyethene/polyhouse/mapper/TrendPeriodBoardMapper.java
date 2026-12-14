@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 
@@ -30,6 +31,22 @@ public interface TrendPeriodBoardMapper {
         )
         """)
     int insert(TrendPeriodBoardRecord record);
+
+    /**
+     * 原位补齐当期快照中暂缺的中文精读：仅更新解读正文、复用/新补计数与发布时间，
+     * 严格保留原抓榜时间、来源地址、条目总数与独有项目数，绝不重排或覆写原始榜单快照。
+     * @return 受影响行数（1 表示原位更新成功）
+     */
+    @Update("""
+        UPDATE tool_trend_period_board
+        SET published_at = #{publishedAt},
+            reused_insight_count = #{reusedInsightCount},
+            fresh_insight_count = #{freshInsightCount},
+            payload = #{payload}
+        WHERE board_type = #{boardType} AND period_key = #{periodKey}
+        """)
+    @Options(timeout = 3)
+    int updateBackfilledInsights(TrendPeriodBoardRecord record);
 
     /** 查询指定周期类型与期号的完整快照记录。 */
     @Select("""

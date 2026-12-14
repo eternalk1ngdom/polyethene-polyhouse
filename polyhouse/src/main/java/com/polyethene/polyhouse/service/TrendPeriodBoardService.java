@@ -241,7 +241,7 @@ public class TrendPeriodBoardService {
 
         Instant now = clock.instant();
         String periodKey = TrendPeriodBoardKeys.currentPeriodKey(boardType, now);
-        TrendPeriodBoardSyncVO prechecked = checkExistingOrUnavailable(boardType, periodKey);
+        TrendPeriodBoardSyncVO prechecked = checkExistingOrUnavailable(boardType, periodKey, true);
         if (prechecked != null) {
             return prechecked;
         }
@@ -256,7 +256,7 @@ public class TrendPeriodBoardService {
             throw new TrendJobThrottle(15);
         }
         try {
-            TrendPeriodBoardSyncVO result = executeSync(boardType, periodKey);
+            TrendPeriodBoardSyncVO result = executeSyncOrBackfill(boardType, periodKey);
             if (TrendPeriodBoardSyncVO.OUTCOME_PUBLISHED.equals(result.outcome())) {
                 manualCooldownUntil.put(boardType,
                         clock.instant().plusSeconds(periodBoardProperties.resolvedManualCooldownSeconds()));
@@ -276,7 +276,7 @@ public class TrendPeriodBoardService {
             return new TrendPeriodBoardSyncVO(TrendPeriodBoardSyncVO.OUTCOME_UNAVAILABLE, "模块未开启", null);
         }
         String periodKey = TrendPeriodBoardKeys.currentPeriodKey(boardType, clock.instant());
-        TrendPeriodBoardSyncVO prechecked = checkExistingOrUnavailable(boardType, periodKey);
+        TrendPeriodBoardSyncVO prechecked = checkExistingOrUnavailable(boardType, periodKey, false);
         if (prechecked != null) {
             return prechecked;
         }
@@ -290,10 +290,13 @@ public class TrendPeriodBoardService {
         }
     }
 
-    private TrendPeriodBoardSyncVO checkExistingOrUnavailable(String boardType, String periodKey) {
+    private TrendPeriodBoardSyncVO checkExistingOrUnavailable(String boardType, String periodKey, boolean allowBackfillMissing) {
         try {
             TrendPeriodBoardRecord existing = boardMapper.findSummaryByTypeAndPeriod(boardType, periodKey);
             if (existing != null) {
+                if (allowBackfillMissing && hasMissingInsights(existing)) {
+                    return null;
+                }
                 return new TrendPeriodBoardSyncVO(
                         TrendPeriodBoardSyncVO.OUTCOME_ALREADY_EXISTS,
                         "当期 " + periodKey + " 榜单已归档，已自动跳过重复采编",
@@ -307,9 +310,211 @@ public class TrendPeriodBoardService {
         }
     }
 
+    private static boolean hasMissingInsights(TrendPeriodBoardRecord summary) {
+        if (summary == null || summary.itemCount() <= 0) {
+            return false;
+        }
+        return (summary.reusedInsightCount() + summary.freshInsightCount()) < summary.itemCount();
+    }
+
+    private TrendPeriodBoardSyncVO executeSyncOrBackfill(String boardType, String periodKey) {
+        TrendPeriodBoardRecord existing;
+        try {
+            existing = boardMapper.findByTypeAndPeriod(boardType, periodKey);
+        } catch (BadSqlGrammarException unmigrated) {
+            return new TrendPeriodBoardSyncVO(TrendPeriodBoardSyncVO.OUTCOME_UNAVAILABLE,
+                    "数据库尚未执行 006 官方周/月榜迁移脚本，请先完成迁移", null);
+        }
+        if (existing == null) {
+            return executeSync(boardType, periodKey);
+        }
+        if (!hasMissingInsights(existing)) {
+            return new TrendPeriodBoardSyncVO(
+                    TrendPeriodBoardSyncVO.OUTCOME_ALREADY_EXISTS,
+                    "当期 " + periodKey + " 榜单已归档，已自动跳过重复采编",
+                    toSummary(existing));
+        }
+        return backfillMissingInsights(existing);
+    }
+
+    /**
+     * 原位补齐当期已归档快照中暂缺的中文精读：
+     * 绝不重抓 GitHub Trending 榜单、绝不动原排名与已有解读，仅对缺稿项走站内免费复用 + 按上限补读。
+     */
+    private TrendPeriodBoardSyncVO backfillMissingInsights(TrendPeriodBoardRecord existing) {
+        String boardType = existing.boardType();
+        String periodKey = existing.periodKey();
+        List<TrendPeriodBoardItemVO> mutableItems = new ArrayList<>(decodeItems(existing.payload()));
+        List<Integer> missingIndices = new ArrayList<>();
+        List<TrendProjectVO> missingRawProjects = new ArrayList<>();
+        for (int i = 0; i < mutableItems.size(); i++) {
+            TrendPeriodBoardItemVO item = mutableItems.get(i);
+            if (item.insight() == null) {
+                missingIndices.add(i);
+                missingRawProjects.add(toProjectForEnrichment(item));
+            }
+        }
+        if (missingIndices.isEmpty()) {
+            return new TrendPeriodBoardSyncVO(
+                    TrendPeriodBoardSyncVO.OUTCOME_ALREADY_EXISTS,
+                    "当期 " + periodKey + " 榜单解读已齐全，无需补齐",
+                    toSummary(existing));
+        }
+
+        CatalogIndex catalogIndex = loadCatalogIndexSafely(missingRawProjects);
+        List<WorkingSlot> slots = new ArrayList<>(missingIndices.size());
+        Set<Long> lookupRepoIds = new LinkedHashSet<>();
+        for (int idx = 0; idx < missingIndices.size(); idx++) {
+            TrendPeriodBoardItemVO item = mutableItems.get(missingIndices.get(idx));
+            TrendProjectVO raw = missingRawProjects.get(idx);
+            TrendRepoCatalogRecord catalogRow = catalogIndex.match(raw);
+            String effectiveRepoId = raw.repositoryId() != null ? raw.repositoryId()
+                    : (catalogRow == null ? null : catalogRow.repositoryId());
+            Long parsedId = parsePositiveLong(effectiveRepoId);
+            if (parsedId != null) {
+                lookupRepoIds.add(parsedId);
+            }
+            slots.add(new WorkingSlot(raw.withRepositoryId(effectiveRepoId), parsedId,
+                    item.seenInDailyArchive(), item.latestDailyPeriod()));
+        }
+
+        // 第 1 层：优先零 API、零费用复用站内已沉淀解读。
+        Map<Long, TrendAiRepository> cachedRepos = aiLedger.repositories(lookupRepoIds);
+        List<WorkingSlot> cacheMisses = new ArrayList<>();
+        for (WorkingSlot slot : slots) {
+            TrendInsightVO reused = decodeCachedInsight(slot.parsedRepoId, cachedRepos);
+            if (reused != null) {
+                slot.insightStatus = INSIGHT_REUSED;
+                slot.insight = reused;
+            } else {
+                cacheMisses.add(slot);
+            }
+        }
+
+        // 第 2 层：仅对仍缺解读的条目按配置上限补读，严格共用 10 元共享月预算硬锁。
+        int maxNew = periodBoardProperties.resolvedMaxNewInsights();
+        Instant capturedAt = toInstant(existing.capturedAt());
+        Instant enrichAnchor = capturedAt != null ? capturedAt : clock.instant();
+        if (maxNew > 0 && !cacheMisses.isEmpty() && aiProperties.enabled() && aiProperties.ready()) {
+            List<WorkingSlot> selectedSlots = cacheMisses.subList(0, Math.min(maxNew, cacheMisses.size()));
+            List<TrendProjectVO> selectedProjects = selectedSlots.stream().map(slot -> slot.project).toList();
+            List<TrendCollection.Project> enrichedMaterials = source.enrichSelectedProjects(
+                    selectedProjects, enrichAnchor, () -> { });
+            if (!enrichedMaterials.isEmpty()) {
+                String executionId = UUID.randomUUID().toString();
+                TrendCollection enrichedCollection = aiService.enrich(
+                        executionId,
+                        new TrendCollection(enrichAnchor, enrichedMaterials),
+                        () -> { });
+                List<TrendCollection.Project> aiResults = enrichedCollection.projects();
+                for (int i = 0; i < Math.min(selectedSlots.size(), aiResults.size()); i++) {
+                    WorkingSlot slot = selectedSlots.get(i);
+                    TrendProjectVO snap = aiResults.get(i).snapshot();
+                    if (snap.repositoryId() != null) {
+                        slot.project = slot.project.withRepositoryId(snap.repositoryId());
+                    }
+                    if (snap.insight() != null) {
+                        slot.insight = snap.insight();
+                        slot.insightStatus = INSIGHT_ANALYZED.equals(snap.insightStatus())
+                                ? INSIGHT_ANALYZED : INSIGHT_REUSED;
+                    }
+                }
+            }
+        }
+
+        int newlyFilled = 0;
+        for (int idx = 0; idx < missingIndices.size(); idx++) {
+            WorkingSlot slot = slots.get(idx);
+            if (slot.insight == null) {
+                continue;
+            }
+            int pos = missingIndices.get(idx);
+            TrendPeriodBoardItemVO old = mutableItems.get(pos);
+            String finalRepoId = slot.project.repositoryId() != null ? slot.project.repositoryId() : old.repositoryId();
+            mutableItems.set(pos, new TrendPeriodBoardItemVO(
+                    old.rankNum(),
+                    finalRepoId,
+                    old.fullName(),
+                    old.repoUrl(),
+                    old.description(),
+                    old.primaryLanguage(),
+                    old.totalStars(),
+                    old.starsAdded(),
+                    old.forksCount(),
+                    old.seenInDailyArchive(),
+                    old.latestDailyPeriod(),
+                    slot.insightStatus,
+                    slot.insight));
+            newlyFilled++;
+        }
+
+        if (newlyFilled == 0) {
+            return new TrendPeriodBoardSyncVO(
+                    TrendPeriodBoardSyncVO.OUTCOME_UNAVAILABLE,
+                    String.format("当期 %s 尚缺 %d 篇解读，因未开启 AI、预算或冷却限制暂未补齐",
+                            periodKey, missingIndices.size()),
+                    toSummary(existing));
+        }
+
+        int reusedCount = 0;
+        int freshCount = 0;
+        for (TrendPeriodBoardItemVO item : mutableItems) {
+            if (INSIGHT_REUSED.equals(item.insightStatus()) && item.insight() != null) {
+                reusedCount++;
+            } else if (INSIGHT_ANALYZED.equals(item.insightStatus()) && item.insight() != null) {
+                freshCount++;
+            }
+        }
+        int remainingMissing = Math.max(0, mutableItems.size() - reusedCount - freshCount);
+        Instant publishedAt = clock.instant();
+        TrendPeriodBoardRecord updated = new TrendPeriodBoardRecord(
+                existing.boardType(),
+                existing.periodKey(),
+                existing.capturedAt(),
+                LocalDateTime.ofInstant(publishedAt, ZoneOffset.UTC),
+                existing.sourceUrl(),
+                existing.itemCount(),
+                reusedCount,
+                freshCount,
+                existing.newFaceCount(),
+                encodeItems(mutableItems));
+        transaction.executeWithoutResult(status -> boardMapper.updateBackfilledInsights(updated));
+        cacheEpoch.incrementAndGet();
+
+        TrendPeriodBoardSummaryVO summary = toSummary(updated);
+        LOGGER.info("星潮周期榜缺稿原位补齐完成：type={}，period={}，本次补齐={}，复用总计={}，新补总计={}，剩余缺稿={}",
+                boardType, periodKey, newlyFilled, reusedCount, freshCount, remainingMissing);
+        String msg = remainingMissing == 0
+                ? String.format("已为 %s 原位补齐 %d 篇中文精读（全期 %d/%d 篇已齐全）",
+                        periodKey, newlyFilled, mutableItems.size(), mutableItems.size())
+                : String.format("已为 %s 原位补齐 %d 篇中文精读（尚缺 %d 篇待补）",
+                        periodKey, newlyFilled, remainingMissing);
+        return new TrendPeriodBoardSyncVO(TrendPeriodBoardSyncVO.OUTCOME_PUBLISHED, msg, summary);
+    }
+
+    private static TrendProjectVO toProjectForEnrichment(TrendPeriodBoardItemVO item) {
+        return new TrendProjectVO(
+                item.rankNum(),
+                item.repositoryId(),
+                item.fullName(),
+                item.repoUrl(),
+                item.description(),
+                item.primaryLanguage(),
+                item.totalStars(),
+                item.starsAdded(),
+                item.forksCount(),
+                null,
+                null,
+                "UNKNOWN",
+                "INSUFFICIENT_EVIDENCE",
+                "UNAVAILABLE",
+                "UNAVAILABLE",
+                "NOT_ANALYZED");
+    }
+
     private TrendPeriodBoardSyncVO executeSync(String boardType, String periodKey) {
         // 进锁后二次核对，消除并发窗口下的重复外网请求。
-        TrendPeriodBoardSyncVO again = checkExistingOrUnavailable(boardType, periodKey);
+        TrendPeriodBoardSyncVO again = checkExistingOrUnavailable(boardType, periodKey, false);
         if (again != null) {
             return again;
         }

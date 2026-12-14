@@ -419,7 +419,7 @@ test('TrendPeriodBoardControl 按当前期归档与 006 迁移状态正确控制
         periodKey: '2026-W51',
         capturedAt: '2026-12-14T00:00:00Z',
         publishedAt: '2026-12-14T00:01:00Z',
-        itemCount: 25,
+        itemCount: 24,
         reusedInsightCount: 19,
         freshInsightCount: 5,
         newFaceCount: 6,
@@ -449,10 +449,62 @@ test('TrendPeriodBoardControl 按当前期归档与 006 迁移状态正确控制
   const buttons = findAll(mounted.root, (node) => node.tag === 'button')
   const weeklyBtn = buttons.find((b) => collectText(b).includes('本周已归档'))
   const monthlyBtn = buttons.find((b) => collectText(b).includes('立即采编本月榜'))
-  assert.equal(Boolean(weeklyBtn?.props?.disabled), true, '本周已归档时按钮必须禁用防重复操作')
+  assert.equal(Boolean(weeklyBtn?.props?.disabled), true, '本周已归档且全员齐全时按钮必须禁用防重复操作')
   assert.equal(Boolean(monthlyBtn?.props?.disabled), false, '本月未归档时按钮可点击')
   monthlyBtn.props.onClick()
   assert.deepEqual(synced, ['MONTHLY'])
+
+  // 验证当期已归档但存在缺稿时，按钮自动解锁为「补齐缺稿（N 篇）」并可触发原位补齐。
+  const backfillSynced = []
+  const partialMounted = mountHeadless(t, ControlComp, {
+    status: {
+      tableAvailable: true,
+      moduleEnabled: true,
+      autoEnabled: false,
+      autoConfigured: false,
+      schedulePaused: false,
+      maxNewInsightsPerRun: 25,
+      currentWeeklyPeriod: '2026-W51',
+      currentMonthlyPeriod: '2026-12',
+      latestWeekly: {
+        boardType: 'WEEKLY',
+        periodKey: '2026-W51',
+        capturedAt: '2026-12-14T00:00:00Z',
+        publishedAt: '2026-12-14T00:01:00Z',
+        itemCount: 18,
+        reusedInsightCount: 11,
+        freshInsightCount: 5,
+        newFaceCount: 7,
+      },
+      latestMonthly: {
+        boardType: 'MONTHLY',
+        periodKey: '2026-12',
+        capturedAt: '2026-12-14T00:00:00Z',
+        publishedAt: '2026-12-14T00:01:00Z',
+        itemCount: 16,
+        reusedInsightCount: 8,
+        freshInsightCount: 5,
+        newFaceCount: 9,
+      },
+    },
+    busy: false,
+    syncingType: null,
+    error: '',
+    note: '',
+    onSync: (boardType) => backfillSynced.push(boardType),
+  })
+  await nextTick()
+  const partialText = collectText(partialMounted.root)
+  assert.match(partialText, /尚缺 2 篇解读/)
+  assert.match(partialText, /尚缺 3 篇解读/)
+  const partialBtns = findAll(partialMounted.root, (node) => node.tag === 'button')
+  const backfillWeeklyBtn = partialBtns.find((b) => collectText(b).includes('补齐缺稿（2 篇）'))
+  const backfillMonthlyBtn = partialBtns.find((b) => collectText(b).includes('补齐缺稿（3 篇）'))
+  assert.ok(backfillWeeklyBtn && !backfillWeeklyBtn.props?.disabled, '周榜有缺稿时应允许点击补齐缺稿')
+  assert.ok(backfillMonthlyBtn && !backfillMonthlyBtn.props?.disabled, '月榜有缺稿时应允许点击补齐缺稿')
+  backfillWeeklyBtn.props.onClick()
+  backfillMonthlyBtn.props.onClick()
+  assert.deepEqual(backfillSynced, ['WEEKLY', 'MONTHLY'])
 
   // 验证未迁移 006 时禁用同步按钮并给出清晰迁移提示。
   const unmigrated = mountHeadless(t, ControlComp, {

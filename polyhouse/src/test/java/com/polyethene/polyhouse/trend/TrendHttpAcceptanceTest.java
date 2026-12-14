@@ -482,6 +482,35 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
             var specificResp = call("GET", "/api/trend/period-board?boardType=WEEKLY&periodKey=" + periodKey, null, null);
             assertThat(specificResp.statusCode()).isEqualTo(200);
             assertThat(specificResp.headers().firstValue("Cache-Control")).contains("max-age=300, public");
+
+            // 6. 原位补齐缺稿真库闭环：向月榜预置 1 条缺解读快照（BRIEF_ONLY），调用同一 sync 接口走真实 UPDATE 补齐。
+            String monthlyKey = com.polyethene.polyhouse.service.trend.TrendPeriodBoardKeys
+                    .currentPeriodKey("MONTHLY", Instant.now());
+            var missingMonthlyRaw = new com.polyethene.polyhouse.model.vo.TrendProjectVO(1, "7003", "acme/monthly-missing",
+                    "https://github.com/acme/monthly-missing", "monthly missing desc", "Go", 3200L, 1400L, 90L,
+                    null, null, "UNKNOWN", "INSUFFICIENT_EVIDENCE", "UNAVAILABLE", "UNAVAILABLE", "NOT_ANALYZED");
+            String missingPayload = TrendFixture.json().writeValueAsString(List.of(
+                    new com.polyethene.polyhouse.model.vo.TrendPeriodBoardItemVO(
+                            1, "7003", "acme/monthly-missing", "https://github.com/acme/monthly-missing",
+                            "monthly missing desc", "Go", 3200L, 1400L, 90L, false, null, "BRIEF_ONLY", null)));
+            jdbc.update("""
+                    INSERT INTO tool_trend_period_board (
+                        board_type, period_key, captured_at, published_at, source_url,
+                        item_count, reused_insight_count, fresh_insight_count, new_face_count, payload
+                    ) VALUES ('MONTHLY', ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(), 'https://github.com/trending?since=monthly',
+                              1, 0, 0, 1, ?)
+                    """, monthlyKey, missingPayload);
+            when(source.enrichSelectedProjects(anyList(), any(), any())).thenReturn(List.of(
+                    new TrendCollection.Project(missingMonthlyRaw, TrendAiFixture.SHA, "monthly missing readme")));
+
+            var backfillResp = call("POST", "/api/manage/trend/period-boards/sync", ownerToken, Map.of("boardType", "MONTHLY"));
+            assertThat(backfillResp.statusCode()).isEqualTo(200);
+            assertThat(data(backfillResp).path("outcome").asText()).isEqualTo("PUBLISHED");
+            assertThat(data(backfillResp).path("summary").path("freshInsightCount").asInt()).isEqualTo(1);
+            var monthlyAfter = call("GET", "/api/trend/period-board?boardType=MONTHLY", null, null);
+            assertThat(monthlyAfter.statusCode()).isEqualTo(200);
+            assertThat(data(monthlyAfter).path("items").get(0).path("insightStatus").asText()).isEqualTo("ANALYZED");
+            assertThat(data(monthlyAfter).path("items").get(0).path("insight").path("definition").asText()).isNotBlank();
         } finally {
             periodBoardService.evictHotCache();
             if (migrated) {

@@ -91,9 +91,21 @@ const archiveMetricTone = computed(() => {
   return 'tone-muted'
 })
 
+function missingInsightCount(
+  done: boolean,
+  latest: TrendPeriodBoardAdminStatus['latestWeekly'],
+): number {
+  if (!done || !latest) return 0
+  return Math.max(0, latest.itemCount - latest.reusedInsightCount - latest.freshInsightCount)
+}
+
 const boardRows = computed(() => {
   const current = props.status
   if (!current) return []
+  const weeklyMissing = missingInsightCount(weeklyCurrentDone.value, current.latestWeekly)
+  const monthlyMissing = missingInsightCount(monthlyCurrentDone.value, current.latestMonthly)
+  const weeklyComplete = weeklyCurrentDone.value && weeklyMissing === 0
+  const monthlyComplete = monthlyCurrentDone.value && monthlyMissing === 0
   return [
     {
       boardType: 'WEEKLY' as const,
@@ -104,9 +116,15 @@ const boardRows = computed(() => {
       currentLabel: formatPeriodBoardLabel('WEEKLY', current.currentWeeklyPeriod),
       latest: current.latestWeekly,
       done: weeklyCurrentDone.value,
+      missingCount: weeklyMissing,
+      complete: weeklyComplete,
       viewText: '查看周榜',
       viewTo: { path: starTide.route, query: { board: 'weekly' } },
-      actionLabel: weeklyCurrentDone.value ? '本周已归档' : '立即采编本周榜',
+      actionLabel: weeklyComplete
+        ? '本周已归档'
+        : weeklyCurrentDone.value
+          ? `补齐缺稿（${weeklyMissing} 篇）`
+          : '立即采编本周榜',
     },
     {
       boardType: 'MONTHLY' as const,
@@ -117,9 +135,15 @@ const boardRows = computed(() => {
       currentLabel: formatPeriodBoardLabel('MONTHLY', current.currentMonthlyPeriod),
       latest: current.latestMonthly,
       done: monthlyCurrentDone.value,
+      missingCount: monthlyMissing,
+      complete: monthlyComplete,
       viewText: '查看月榜',
       viewTo: { path: starTide.route, query: { board: 'monthly' } },
-      actionLabel: monthlyCurrentDone.value ? '本月已归档' : '立即采编本月榜',
+      actionLabel: monthlyComplete
+        ? '本月已归档'
+        : monthlyCurrentDone.value
+          ? `补齐缺稿（${monthlyMissing} 篇）`
+          : '立即采编本月榜',
     },
   ]
 })
@@ -213,7 +237,10 @@ const boardRows = computed(() => {
                 <p v-if="row.latest && row.done" class="row-meta">
                   已收录 {{ row.latest.itemCount }} 仓（复用 {{ row.latest.reusedInsightCount }} /
                   新补 {{ row.latest.freshInsightCount }} / {{ row.exclusiveLabel }}
-                  {{ row.latest.newFaceCount }}）· {{ trendTime(row.latest.publishedAt) }}
+                  {{ row.latest.newFaceCount }}）<template v-if="row.missingCount > 0"
+                    >· 尚缺 {{ row.missingCount }} 篇解读</template
+                  >
+                  · {{ trendTime(row.latest.publishedAt) }}
                 </p>
                 <p v-else-if="row.latest" class="row-meta">
                   本期尚待采编 · 最近归档
@@ -232,7 +259,7 @@ const boardRows = computed(() => {
                 class="trigger-btn"
                 type="primary"
                 :loading="syncingType === row.boardType"
-                :disabled="!canManualSync || Boolean(syncingType) || row.done"
+                :disabled="!canManualSync || Boolean(syncingType) || row.complete"
                 @click="emit('sync', row.boardType)"
               >
                 {{ row.actionLabel }}
