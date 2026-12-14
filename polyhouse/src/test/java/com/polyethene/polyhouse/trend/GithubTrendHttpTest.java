@@ -29,9 +29,20 @@ class GithubTrendHttpTest {
     @ValueSource(strings = {"http://api.github.com/repos/a/b", "https://user@api.github.com/repos/a/b",
             "https://api.github.com:8443/repos/a/b", "https://api.github.com/repos/a/b?token=bad",
             "https://api.github.com/repos/a/b/../../user", "https://api.github.com/repos/a/b%2f..",
-            "https://example.org/trending?since=daily", "https://github.com/trending?since=weekly"})
+            "https://example.org/trending?since=daily", "https://github.com/trending?since=yearly",
+            "https://github.com/trending?since=weekly&spoken_language_code=zh"})
     void refusesUnexpectedHostsPathsAndCredentialDestinations(String target) {
         assertThatThrownBy(() -> GithubTrendHttp.requireAllowed(URI.create(target))).isInstanceOf(BusinessException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://github.com/trending?since=daily",
+            "https://github.com/trending?since=weekly",
+            "https://github.com/trending?since=monthly"
+    })
+    void allowsOfficialDailyWeeklyAndMonthlyTrendingSources(String target) {
+        assertThatCode(() -> GithubTrendHttp.requireAllowed(URI.create(target))).doesNotThrowAnyException();
     }
 
     @ParameterizedTest

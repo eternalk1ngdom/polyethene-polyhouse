@@ -40,6 +40,28 @@ public class TrendAiLedger {
     /** 读取成功缓存不修改分析时间，陈旧与失败的回退由解读服务判断。 */
     public TrendAiRepository repository(long id) { return mapper.repository(id); }
 
+    /** 批量读取多个稳定仓库编号的站内成功缓存，供官方周/月榜免 N+1 零费用复用。 */
+    public java.util.Map<Long, TrendAiRepository> repositories(java.util.Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.List<Long> unique = ids.stream().filter(id -> id != null && id > 0).distinct().toList();
+        if (unique.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.List<TrendAiRepository> rows = mapper.repositoriesByIds(unique);
+        if (rows == null || rows.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<Long, TrendAiRepository> result = new java.util.LinkedHashMap<>(rows.size());
+        for (TrendAiRepository row : rows) {
+            if (row != null && row.repositoryId() > 0) {
+                result.put(row.repositoryId(), row);
+            }
+        }
+        return result;
+    }
+
     /**
      * 获准仅表示本次新调用；重放、已有执行、缓存被并发更新或预算不足都不能发起请求。
      * @param id 本次执行和仓库决定的 UUID

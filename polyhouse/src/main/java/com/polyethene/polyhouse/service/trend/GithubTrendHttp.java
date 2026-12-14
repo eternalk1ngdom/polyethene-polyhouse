@@ -110,7 +110,9 @@ public class GithubTrendHttp implements TrendSourceTransport, AutoCloseable {
         boolean common = "https".equals(uri.getScheme()) && uri.getUserInfo() == null
                 && (uri.getPort() == -1 || uri.getPort() == 443) && uri.getFragment() == null;
         boolean trending = "github.com".equals(uri.getHost()) && "/trending".equals(uri.getRawPath())
-                && "since=daily".equals(uri.getRawQuery());
+                && ("since=daily".equals(uri.getRawQuery())
+                || "since=weekly".equals(uri.getRawQuery())
+                || "since=monthly".equals(uri.getRawQuery()));
         boolean api = "api.github.com".equals(uri.getHost()) && uri.getRawQuery() == null
                 && uri.getRawPath().matches("/(repos/[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}|repositories/[1-9][0-9]{0,18})(/(contents|readme))?");
         if (!common || !(trending || api)) throw unavailable();

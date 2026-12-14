@@ -15,7 +15,7 @@ import org.springframework.http.HttpMethod;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({TrendProperties.class, TrendRssProperties.class, TrendAiProperties.class,
         TrendJobProperties.class, TrendScheduleProperties.class, TrendBriefingProperties.class,
-        TrendCacheProperties.class, ApiLimitProperties.class})
+        TrendPeriodBoardProperties.class, TrendCacheProperties.class, ApiLimitProperties.class})
 public class TrendConfiguration {
     /** 本地与生产都先限定 JSON 读取体积；生产全站已检查的缓冲请求仍受相同上界保护。 */
     @Bean

@@ -51,6 +51,10 @@ polyhouse:
       # 只要北京 06:30 起任意时刻被外部闹钟或访客唤醒且当日尚无公开日报，即自动补采一次；同日绝不重复受理。
       window-minutes: ${POLYHOUSE_TREND_SCHEDULE_WINDOW_MINUTES:90}
       catch-up-today: ${POLYHOUSE_TREND_SCHEDULE_CATCH_UP_TODAY:true}
+    period-board:
+      # 生产默认开启每周一早间自动抓官方周榜、每月 1 日早间自动抓官方月榜（同周期幂等防重，尊重自动采集急停与 10 元月预算）。
+      auto-enabled: ${POLYHOUSE_TREND_PERIOD_BOARD_AUTO_ENABLED:true}
+      max-new-insights-per-run: ${POLYHOUSE_TREND_PERIOD_BOARD_MAX_NEW_INSIGHTS:5}
   # 生产环境统一 L1～L4 单实例分级预算（总并发严格封顶 6，守住 Render 512MB 与 TiDB 3 连接底线）。
   api-limits:
     api:

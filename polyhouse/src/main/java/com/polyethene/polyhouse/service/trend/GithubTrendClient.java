@@ -103,6 +103,62 @@ public class GithubTrendClient {
         return new TrendCollection(batch.captured, List.of(projects));
     }
 
+    /**
+     * 仅抓取 GitHub 官方周期榜（周榜或月榜）单页 HTML，不发起任何仓库级 API 请求；
+     * 供三层瀑布采编的第 1 层使用，命中站内缓存的仓库彻底跳过 GitHub API 消耗。
+     */
+    public PeriodListing fetchPeriodListing(GithubTrendingParser.PeriodSince since, Runnable guard) {
+        Objects.requireNonNull(guard);
+        if (since == null || since == GithubTrendingParser.PeriodSince.DAILY) {
+            throw new BusinessException(ErrorCode.INVALID_PARAMETER);
+        }
+        if (!settings.enabled()) throw unavailable();
+        var batch = new Batch(clock.instant());
+        List<TrendProjectVO> ranking;
+        try {
+            var page = get(URI.create(since.sourceUrl()), guard);
+            try { ranking = parser.parse(page.body(), since); }
+            catch (BusinessException failure) { throw invalid(); }
+        } catch (FetchFailure failure) {
+            batch.failed(since.name().toLowerCase(Locale.ROOT), Stage.LISTING, failure);
+            throw failure;
+        }
+        return new PeriodListing(batch.captured, since.sourceUrl(), List.copyOf(ranking));
+    }
+
+    /**
+     * 仅对限量选中的前排慢热新面孔串行补齐元数据、README 与目录分类；
+     * 共用同批次限流熔断与冷却时间，一旦触及 GitHub 限流立即跳过剩余仓库，绝不轰击上游。
+     */
+    public List<TrendCollection.Project> enrichSelectedProjects(List<TrendProjectVO> selected,
+                                                                Instant capturedAt,
+                                                                Runnable guard) {
+        Objects.requireNonNull(guard);
+        if (!settings.enabled()) throw unavailable();
+        if (selected == null || selected.isEmpty()) return List.of();
+        if (selected.size() > 25) throw new BusinessException(ErrorCode.INVALID_PARAMETER);
+        var batch = new Batch(capturedAt == null ? clock.instant() : capturedAt);
+        selected.forEach(item -> batch.names.add(item.fullName().toLowerCase(Locale.ROOT)));
+        List<TrendCollection.Project> enriched = new ArrayList<>(selected.size());
+        for (var listed : selected) {
+            guard.run();
+            enriched.add(collectProject(listed, batch, guard));
+        }
+        if (batch.firstIssue != null || batch.skipped > 0) {
+            LOGGER.warn("星潮周期榜补全汇总：采集时间={}，首个仓库={}，首个故障={}，故障数={}，整仓跳过数={}",
+                    batch.captured, batch.firstRepo, batch.firstIssue, batch.failures, batch.skipped);
+        }
+        return List.copyOf(enriched);
+    }
+
+    /**
+     * 官方周/月榜基础单页抓取结果。
+     * @param capturedAt 采集开始时间（UTC）
+     * @param sourceUrl  固定白名单上游来源 URL
+     * @param items      按官方原榜排名顺序解析出的前 25 项基础资料
+     */
+    public record PeriodListing(Instant capturedAt, String sourceUrl, List<TrendProjectVO> items) { }
+
     private TrendCollection.Project collectProject(TrendProjectVO listed, Batch batch, Runnable guard) {
         String name = listed.fullName();
         if (batch.pause != null || clock.instant().isBefore(apiRetryAt.get())) {

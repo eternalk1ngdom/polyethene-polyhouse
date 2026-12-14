@@ -12,6 +12,20 @@ public interface TrendAiMapper {
     @Options(timeout = 3)
     TrendAiRepository repository(@Param("id") long id);
 
+    /** 批量按稳定编号读取站内已成功缓存的中文解读，供官方周/月榜第 1 层零 API 全量复用。 */
+    @Select("""
+        <script>
+        SELECT repository_id,active_request,payload
+        FROM tool_trend_ai_repository
+        WHERE repository_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        </script>
+        """)
+    @Options(timeout = 3)
+    java.util.List<TrendAiRepository> repositoriesByIds(@Param("ids") java.util.List<Long> ids);
+
     /** 新仓库行只由服务端稳定编号创建，重复执行仍取得同一行的锁。 */
     @Insert("INSERT INTO tool_trend_ai_repository(repository_id) VALUES(#{id}) ON DUPLICATE KEY UPDATE repository_id=repository_id")
     int ensureRepository(@Param("id") long id);

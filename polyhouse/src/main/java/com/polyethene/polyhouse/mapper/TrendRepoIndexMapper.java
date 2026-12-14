@@ -294,4 +294,24 @@ public interface TrendRepoIndexMapper {
         """)
     @Options(timeout = 5)
     List<TrendRepoCatalogRecord> findCatalogByRepoKeys(@Param("repoKeys") List<String> repoKeys);
+
+    /**
+     * 按仓库全名批量读取去重目录元数据，供官方周/月榜反查稳定编号与标记是否曾在站内日榜出现。
+     */
+    @Select("""
+        <script>
+        SELECT repo_key, repository_id, full_name, repo_url,
+               first_period_date, latest_period_date, effective_days,
+               best_rank, latest_rank, latest_total_stars, peak_stars_added, latest_stars_added,
+               primary_language, latest_category, has_insight, is_rising_star,
+               latest_definition, description, updated_at
+        FROM tool_trend_repo_catalog
+        WHERE full_name IN
+        <foreach collection="fullNames" item="name" open="(" separator="," close=")">
+            #{name}
+        </foreach>
+        </script>
+        """)
+    @Options(timeout = 5)
+    List<TrendRepoCatalogRecord> findCatalogByFullNames(@Param("fullNames") List<String> fullNames);
 }

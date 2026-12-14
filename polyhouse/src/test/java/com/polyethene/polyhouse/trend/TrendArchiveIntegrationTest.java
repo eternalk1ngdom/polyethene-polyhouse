@@ -3,8 +3,10 @@ package com.polyethene.polyhouse.trend;
 import com.polyethene.polyhouse.common.exception.BusinessException;
 import com.polyethene.polyhouse.config.TrendProperties;
 import com.polyethene.polyhouse.mapper.TrendMapper;
+import com.polyethene.polyhouse.mapper.TrendPeriodBoardMapper;
 import com.polyethene.polyhouse.mapper.TrendRepoIndexMapper;
 import com.polyethene.polyhouse.model.dto.*;
+import com.polyethene.polyhouse.model.entity.TrendPeriodBoardRecord;
 import com.polyethene.polyhouse.ops.TrendRepoIndexBackfillCommand;
 import com.polyethene.polyhouse.service.TrendArchiveService;
 import com.polyethene.polyhouse.service.TrendRepoIndexService;
@@ -37,6 +39,7 @@ class TrendArchiveIntegrationTest {
     private static Sandbox sandbox;
     private static TrendMapper mapper;
     private static TrendRepoIndexMapper repoIndexMapper;
+    private static TrendPeriodBoardMapper periodBoardMapper;
     private static TrendReportService reports;
     private static TrendRepoIndexService repoIndexService;
     private static TrendArchiveService archive;
@@ -51,12 +54,14 @@ class TrendArchiveIntegrationTest {
         configuration.setArgNameBasedConstructorAutoMapping(true);
         configuration.addMapper(TrendMapper.class);
         configuration.addMapper(TrendRepoIndexMapper.class);
+        configuration.addMapper(TrendPeriodBoardMapper.class);
         var factory = new SqlSessionFactoryBean();
         factory.setDataSource(dataSource);
         factory.setConfiguration(configuration);
         var template = new SqlSessionTemplate(Objects.requireNonNull(factory.getObject()));
         mapper = template.getMapper(TrendMapper.class);
         repoIndexMapper = template.getMapper(TrendRepoIndexMapper.class);
+        periodBoardMapper = template.getMapper(TrendPeriodBoardMapper.class);
         reports = new TrendReportService(mapper, TrendFixture.json(), new TrendProperties(true, null));
         manager = new DataSourceTransactionManager(dataSource);
         repoIndexService = new TrendRepoIndexService(mapper, repoIndexMapper, reports, manager);
@@ -316,6 +321,47 @@ class TrendArchiveIntegrationTest {
         assertThat(jdbc.queryForList("SHOW TABLES LIKE 'tool_trend_repo_appearance'")).isEmpty();
         archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-12-03T02:00:00Z"));
         assertThat(reports.report(new TrendReportQueryDTO("DAILY", "2026-12-03")).items()).hasSize(2);
+    }
+
+    @Test void migration006SupportsInsertIgnoreCheckConstraintsAndCleanRollback() throws Exception {
+        boolean migrated = false;
+        try {
+            try (var connection = Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
+                TrendSchemaFixture.applyPeriodBoardUpgrade(connection);
+                migrated = true;
+            }
+            var now = java.time.LocalDateTime.of(2026, 12, 14, 0, 5, 0);
+            var w50 = new TrendPeriodBoardRecord("WEEKLY", "2026-W50", now.minusDays(7), now.minusDays(7),
+                    "https://github.com/trending?since=weekly", 10, 6, 4, 4, "[]");
+            var w51 = new TrendPeriodBoardRecord("WEEKLY", "2026-W51", now, now,
+                    "https://github.com/trending?since=weekly", 12, 7, 5, 5, "[]");
+            assertThat(periodBoardMapper.insert(w50)).isEqualTo(1);
+            assertThat(periodBoardMapper.insert(w51)).isEqualTo(1);
+            // 同周期重复写入触发主键冲突（DuplicateKeyException），绝不静默覆盖原记录。
+            assertThatThrownBy(() -> periodBoardMapper.insert(w51))
+                    .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+
+            assertThat(periodBoardMapper.listPeriodKeys("WEEKLY", 52)).containsExactly("2026-W51", "2026-W50");
+            assertThat(periodBoardMapper.findLatest("WEEKLY").periodKey()).isEqualTo("2026-W51");
+            assertThat(periodBoardMapper.findLatestSummary("WEEKLY").payload()).isNull();
+
+            // CHECK 约束拦截非法周期类型及超项数统计。
+            var badType = new TrendPeriodBoardRecord("YEARLY", "2026", now, now,
+                    "https://github.com/trending?since=weekly", 5, 0, 0, 5, "[]");
+            assertThatThrownBy(() -> periodBoardMapper.insert(badType))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+            var badCounts = new TrendPeriodBoardRecord("MONTHLY", "2026-12", now, now,
+                    "https://github.com/trending?since=monthly", 5, 4, 2, 1, "[]");
+            assertThatThrownBy(() -> periodBoardMapper.insert(badCounts))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+        } finally {
+            if (migrated) {
+                jdbc.execute("DROP TABLE IF EXISTS tool_trend_period_board");
+            }
+        }
+        assertThat(jdbc.queryForList("SHOW TABLES LIKE 'tool_trend_period_board'")).isEmpty();
+        archive.publish(UUID.randomUUID().toString(), TrendFixture.collection("2026-12-04T02:00:00Z"));
+        assertThat(reports.report(new TrendReportQueryDTO("DAILY", "2026-12-04")).items()).hasSize(2);
     }
 
     @Test void publicationFailureRollsBackBothCandidateAndDayPointer() {

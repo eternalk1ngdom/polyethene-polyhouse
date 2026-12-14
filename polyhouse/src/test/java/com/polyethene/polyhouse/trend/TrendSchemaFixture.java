@@ -34,6 +34,12 @@ final class TrendSchemaFixture {
                 new EncodedResource(new FileSystemResource("sql/005_trend_repo_index.sql"), StandardCharsets.UTF_8));
     }
 
+    /** 在已有 001+002 随机隔离库上追加执行 006 星潮官方周榜/月榜轻量快照表脚本。 */
+    static void applyPeriodBoardUpgrade(Connection connection) {
+        ScriptUtils.executeSqlScript(connection,
+                new EncodedResource(new FileSystemResource("sql/006_trend_period_boards.sql"), StandardCharsets.UTF_8));
+    }
+
     /** 仅抓取指定表的当前 CREATE TABLE 语句，供单测验证删表回退后原地重建同结构表。 */
     static List<String> snapshotDdl(JdbcTemplate jdbc, List<String> tables) {
         List<String> ddls = new ArrayList<>(tables.size());

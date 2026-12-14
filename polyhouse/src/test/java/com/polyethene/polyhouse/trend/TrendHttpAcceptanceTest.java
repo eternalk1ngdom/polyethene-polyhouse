@@ -7,6 +7,7 @@ import com.polyethene.polyhouse.model.entity.TrendCollection;
 import com.polyethene.polyhouse.service.TrendJobRunner;
 import com.polyethene.polyhouse.service.TrendArchiveService;
 import com.polyethene.polyhouse.service.TrendBriefingService;
+import com.polyethene.polyhouse.service.TrendPeriodBoardService;
 import com.polyethene.polyhouse.service.TrendReportService;
 import com.polyethene.polyhouse.service.trend.DeepSeekGateway;
 import com.polyethene.polyhouse.service.trend.GithubTrendClient;
@@ -44,6 +45,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
     @Autowired private TrendArchiveService archive;
     @Autowired private TrendReportService reportService;
     @Autowired private TrendBriefingService briefingService;
+    @Autowired private TrendPeriodBoardService periodBoardService;
     @MockBean private GithubTrendClient source;
     @MockBean private DeepSeekGateway gateway;
     private final AtomicInteger collected = new AtomicInteger();
@@ -87,6 +89,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
         // 清理进程内热点缓存，避免同容器前序测例残留的已发布日报/简报污染后序空库测例。
         reportService.evictHotCache();
         briefingService.evictHotCache();
+        periodBoardService.evictHotCache();
     }
 
     @AfterAll void dropRandomDatabase() throws Exception {
@@ -364,6 +367,107 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
             if (migrated) {
                 jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_appearance");
                 jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_catalog");
+            }
+        }
+    }
+
+    @Test void periodBoardHttpFlowCoversUnmigratedDegradationSyncReuseCacheAndAuth() throws Exception {
+        // 1. 未迁 006 时公开接口返回 200 + BOARD_UNAVAILABLE + no-store，绝不返回 500。
+        var unmigratedResp = call("GET", "/api/trend/period-board?boardType=WEEKLY", null, null);
+        assertThat(unmigratedResp.statusCode()).isEqualTo(200);
+        assertThat(unmigratedResp.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(data(unmigratedResp).path("status").asText()).isEqualTo("BOARD_UNAVAILABLE");
+
+        // 非法周期类型和混传期号一律 400 + no-store。
+        var badType = call("GET", "/api/trend/period-board?boardType=YEARLY", null, null);
+        assertThat(badType.statusCode()).isEqualTo(400);
+        assertThat(badType.headers().firstValue("Cache-Control")).contains("no-store");
+        var badCross = call("GET", "/api/trend/period-board?boardType=WEEKLY&periodKey=2026-12", null, null);
+        assertThat(badCross.statusCode()).isEqualTo(400);
+        assertThat(badCross.headers().firstValue("Cache-Control")).contains("no-store");
+
+        boolean migrated = false;
+        try {
+            try (var connection = java.util.Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
+                TrendSchemaFixture.applyPeriodBoardUpgrade(connection);
+                migrated = true;
+            }
+            // 2. 迁移后空表返回 200 + EMPTY + no-store。
+            var emptyResp = call("GET", "/api/trend/period-board?boardType=WEEKLY", null, null);
+            assertThat(emptyResp.statusCode()).isEqualTo(200);
+            assertThat(emptyResp.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat(data(emptyResp).path("status").asText()).isEqualTo("EMPTY");
+
+            // 3. 权限隔离：未登录 401、非 OWNER 403。
+            assertThat(call("GET", "/api/manage/trend/period-boards/status", null, null).statusCode()).isEqualTo(401);
+            String adminToken = login(actor(UserRoleEnum.ADMIN, false));
+            assertThat(call("POST", "/api/manage/trend/period-boards/sync", adminToken, Map.of("boardType", "WEEKLY"))
+                    .statusCode()).isEqualTo(403);
+
+            // 4. 准备站内缓存（repo 7001 已有中文解读）与 1 个慢热新面孔（repo 7002），验证第 1 层 0 API 复用 + 第 2 层新补并入库 10 元账本。
+            var insightCodec = new com.polyethene.polyhouse.service.trend.TrendInsightCodec(new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules());
+            var existingInsight = new com.polyethene.polyhouse.model.vo.TrendInsightVO(
+                    "DEVTOOLS", "已有站内复用解读。", "痛点说明。", null,
+                    List.of("零依赖"), List.of(), List.of(), "开发工具风向", "英文简介译文",
+                    Instant.now().minusSeconds(3600), TrendAiFixture.SHA, "deepseek-flash",
+                    com.polyethene.polyhouse.service.trend.TrendInsightCodec.RULE);
+            jdbc.update("INSERT INTO tool_trend_ai_repository(repository_id, active_request, payload) VALUES (?, NULL, ?)",
+                    7001L, insightCodec.encode(existingInsight));
+
+            var cachedRaw = new com.polyethene.polyhouse.model.vo.TrendProjectVO(1, "7001", "acme/reused-weekly",
+                    "https://github.com/acme/reused-weekly", "cached desc", "Go", 3200L, 1200L, 140L,
+                    null, null, "UNKNOWN", "INSUFFICIENT_EVIDENCE", "UNAVAILABLE", "UNAVAILABLE", "NOT_ANALYZED");
+            var freshRaw = new com.polyethene.polyhouse.model.vo.TrendProjectVO(2, "7002", "acme/slow-burn-weekly",
+                    "https://github.com/acme/slow-burn-weekly", "slow burn desc", "Rust", 1800L, 950L, 60L,
+                    null, null, "UNKNOWN", "INSUFFICIENT_EVIDENCE", "UNAVAILABLE", "UNAVAILABLE", "NOT_ANALYZED");
+            when(source.fetchPeriodListing(eq(com.polyethene.polyhouse.service.trend.GithubTrendingParser.PeriodSince.WEEKLY), any()))
+                    .thenReturn(new GithubTrendClient.PeriodListing(Instant.now(),
+                            com.polyethene.polyhouse.service.trend.GithubTrendingParser.WEEKLY_SOURCE,
+                            List.of(cachedRaw, freshRaw)));
+            when(source.enrichSelectedProjects(anyList(), any(), any())).thenReturn(List.of(
+                    new TrendCollection.Project(freshRaw, TrendAiFixture.SHA, "slow burn readme")));
+
+            String ownerToken = login(actor(UserRoleEnum.OWNER, false));
+            var statusBefore = call("GET", "/api/manage/trend/period-boards/status", ownerToken, null);
+            assertThat(statusBefore.statusCode()).isEqualTo(200);
+            assertThat(statusBefore.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat(data(statusBefore).path("tableAvailable").asBoolean()).isTrue();
+            assertThat(data(statusBefore).path("maxNewInsightsPerRun").asInt()).isEqualTo(5);
+
+            var synced = call("POST", "/api/manage/trend/period-boards/sync", ownerToken, Map.of("boardType", "WEEKLY"));
+            assertThat(synced.statusCode()).isEqualTo(200);
+            assertThat(synced.headers().firstValue("Cache-Control")).contains("no-store");
+            assertThat(data(synced).path("outcome").asText()).isEqualTo("PUBLISHED");
+            assertThat(data(synced).path("summary").path("reusedInsightCount").asInt()).isEqualTo(1);
+            assertThat(data(synced).path("summary").path("freshInsightCount").asInt()).isEqualTo(1);
+            String periodKey = data(synced).path("summary").path("periodKey").asText();
+
+            // 同周二次触发走幂等 ALREADY_EXISTS，零外网调用与零额外费用。
+            var secondSync = call("POST", "/api/manage/trend/period-boards/sync", ownerToken, Map.of("boardType", "WEEKLY"));
+            assertThat(secondSync.statusCode()).isEqualTo(200);
+            assertThat(data(secondSync).path("outcome").asText()).isEqualTo("ALREADY_EXISTS");
+            verify(source, times(1)).fetchPeriodListing(any(), any());
+            verify(gateway, times(1)).complete(any());
+
+            // 5. 匿名读最新周榜返 200 + READY + max-age=60, public；指定期号返 max-age=300, public。
+            var latestResp = call("GET", "/api/trend/period-board?boardType=WEEKLY", null, null);
+            assertThat(latestResp.statusCode()).isEqualTo(200);
+            assertThat(latestResp.headers().firstValue("Cache-Control")).contains("max-age=60, public");
+            var latestBody = data(latestResp);
+            assertThat(latestBody.path("status").asText()).isEqualTo("READY");
+            assertThat(latestBody.path("periodKey").asText()).isEqualTo(periodKey);
+            assertThat(latestBody.path("availablePeriods").get(0).asText()).isEqualTo(periodKey);
+            assertThat(latestBody.path("items").size()).isEqualTo(2);
+            assertThat(latestBody.path("items").get(0).path("insightStatus").asText()).isEqualTo("REUSED");
+            assertThat(latestBody.path("items").get(1).path("insightStatus").asText()).isEqualTo("ANALYZED");
+
+            var specificResp = call("GET", "/api/trend/period-board?boardType=WEEKLY&periodKey=" + periodKey, null, null);
+            assertThat(specificResp.statusCode()).isEqualTo(200);
+            assertThat(specificResp.headers().firstValue("Cache-Control")).contains("max-age=300, public");
+        } finally {
+            periodBoardService.evictHotCache();
+            if (migrated) {
+                jdbc.execute("DROP TABLE IF EXISTS tool_trend_period_board");
             }
         }
     }

@@ -4,6 +4,7 @@ import com.polyethene.polyhouse.common.annotation.SkipBearerAuth;
 import com.polyethene.polyhouse.common.result.Result;
 import com.polyethene.polyhouse.model.dto.TrendArchiveSearchDTO;
 import com.polyethene.polyhouse.model.dto.TrendBriefingQueryDTO;
+import com.polyethene.polyhouse.model.dto.TrendPeriodBoardQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendPeriodsQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendRepoHistoryQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendReportQueryDTO;
@@ -11,12 +12,14 @@ import com.polyethene.polyhouse.model.dto.TrendRssQueryDTO;
 import com.polyethene.polyhouse.model.dto.TrendWindowQueryDTO;
 import com.polyethene.polyhouse.model.vo.TrendArchiveSearchVO;
 import com.polyethene.polyhouse.model.vo.TrendBriefingVO;
+import com.polyethene.polyhouse.model.vo.TrendPeriodBoardVO;
 import com.polyethene.polyhouse.model.vo.TrendPeriodsVO;
 import com.polyethene.polyhouse.model.vo.TrendRepoHistoryVO;
 import com.polyethene.polyhouse.model.vo.TrendReportVO;
 import com.polyethene.polyhouse.model.vo.TrendWindowStatsVO;
 import com.polyethene.polyhouse.service.TrendArchiveSearchService;
 import com.polyethene.polyhouse.service.TrendBriefingService;
+import com.polyethene.polyhouse.service.TrendPeriodBoardService;
 import com.polyethene.polyhouse.service.TrendRepoHistoryService;
 import com.polyethene.polyhouse.service.TrendReportService;
 import com.polyethene.polyhouse.service.TrendRssService;
@@ -47,17 +50,26 @@ public class TrendController {
     private final TrendRepoHistoryService repoHistories;
     private final TrendArchiveSearchService archiveSearch;
     private final TrendRssService rss;
+    private final TrendPeriodBoardService periodBoards;
 
     /** 兼容既有控制器测试的 2 参构造。 */
     public TrendController(TrendReportService reports, TrendBriefingService briefings) {
-        this(reports, briefings, null, null, null);
+        this(reports, briefings, null, null, null, null);
     }
 
     /** 兼容既有控制器测试的 4 参构造。 */
     public TrendController(TrendReportService reports, TrendBriefingService briefings,
                            TrendRepoHistoryService repoHistories,
                            TrendArchiveSearchService archiveSearch) {
-        this(reports, briefings, repoHistories, archiveSearch, null);
+        this(reports, briefings, repoHistories, archiveSearch, null, null);
+    }
+
+    /** 兼容既有控制器测试的 5 参构造。 */
+    public TrendController(TrendReportService reports, TrendBriefingService briefings,
+                           TrendRepoHistoryService repoHistories,
+                           TrendArchiveSearchService archiveSearch,
+                           TrendRssService rss) {
+        this(reports, briefings, repoHistories, archiveSearch, rss, null);
     }
 
     /** 只访问查询服务，不注入采集和发布组件，确保阅读没有外部调用副作用。 */
@@ -65,12 +77,14 @@ public class TrendController {
     public TrendController(TrendReportService reports, TrendBriefingService briefings,
                            @Autowired(required = false) TrendRepoHistoryService repoHistories,
                            @Autowired(required = false) TrendArchiveSearchService archiveSearch,
-                           @Autowired(required = false) TrendRssService rss) {
+                           @Autowired(required = false) TrendRssService rss,
+                           @Autowired(required = false) TrendPeriodBoardService periodBoards) {
         this.reports = reports;
         this.briefings = briefings;
         this.repoHistories = repoHistories;
         this.archiveSearch = archiveSearch;
         this.rss = rss;
+        this.periodBoards = periodBoards;
     }
 
     /** 只返回已发布日期，无报告时是空列表；日历日期及分页边界必须校验。 */
@@ -172,5 +186,23 @@ public class TrendController {
                 .contentType(RSS_MEDIA_TYPE)
                 .header(HttpHeaders.CACHE_CONTROL, PUBLIC_HISTORY)
                 .body(xml);
+    }
+
+    /**
+     * 公开只读查询 GitHub 官方周榜或月榜快照（严格只读，绝不触发外网抓取或 AI 调用）。
+     * READY 附 60s（最新期）或 300s（指定历史期）公共缓存；EMPTY / NOT_FOUND / BOARD_UNAVAILABLE 保持默认 no-store。
+     */
+    @SkipBearerAuth
+    @GetMapping("/period-board")
+    public Result<TrendPeriodBoardVO> periodBoard(@Valid @ModelAttribute TrendPeriodBoardQueryDTO request,
+                                                  HttpServletResponse response) {
+        if (periodBoards == null) {
+            return Result.success(TrendPeriodBoardVO.unavailable(request.boardType()));
+        }
+        TrendPeriodBoardVO view = periodBoards.query(request);
+        if (TrendPeriodBoardVO.STATUS_READY.equals(view.status())) {
+            response.setHeader(HttpHeaders.CACHE_CONTROL, request.periodKey() == null ? PUBLIC_SHORT : PUBLIC_HISTORY);
+        }
+        return Result.success(view);
     }
 }
