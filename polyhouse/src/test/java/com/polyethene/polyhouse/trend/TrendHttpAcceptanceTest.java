@@ -450,7 +450,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
             assertThat(statusBefore.statusCode()).isEqualTo(200);
             assertThat(statusBefore.headers().firstValue("Cache-Control")).contains("no-store");
             assertThat(data(statusBefore).path("tableAvailable").asBoolean()).isTrue();
-            assertThat(data(statusBefore).path("maxNewInsightsPerRun").asInt()).isEqualTo(5);
+            assertThat(data(statusBefore).path("maxNewInsightsPerRun").asInt()).isEqualTo(25);
 
             var synced = call("POST", "/api/manage/trend/period-boards/sync", ownerToken, Map.of("boardType", "WEEKLY"));
             assertThat(synced.statusCode()).isEqualTo(200);

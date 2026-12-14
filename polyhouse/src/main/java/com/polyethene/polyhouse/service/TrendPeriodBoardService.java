@@ -64,7 +64,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * GitHub 官方周榜/月榜三层瀑布低耗采编与公开只读服务：
  * 第 1 层零 GitHub API 全量复用站内 tool_trend_ai_repository 中文解读；
- * 第 2 层仅对前排未收录慢热新面孔限量（默认 5 仓，可设 0）补拉资料并共享 10 元月预算硬锁做 AI 解读；
+ * 第 2 层对未命中缓存的仓库按上限（默认 25 仓即全员补齐，可按需调低或设 0）补拉资料并共享 10 元月预算硬锁做 AI 解读；
  * 第 3 层其余未解读条目以 BRIEF_ONLY 原榜简览保留完整事实，绝不阻塞发布。
  */
 @Service
@@ -352,7 +352,7 @@ public class TrendPeriodBoardService {
             }
         }
 
-        // 第 2 层：严格封顶限量补解读（默认最多 5 仓，设 0 时直接跳过，严格共用 10 元共享月预算硬锁）。
+        // 第 2 层：按配置上限补解读（默认 25 仓全员补齐，设 0 时直接跳过，严格共用 10 元共享月预算硬锁）。
         int maxNew = periodBoardProperties.resolvedMaxNewInsights();
         if (maxNew > 0 && !cacheMisses.isEmpty() && aiProperties.enabled() && aiProperties.ready()) {
             List<WorkingSlot> selectedSlots = cacheMisses.subList(0, Math.min(maxNew, cacheMisses.size()));
@@ -440,12 +440,13 @@ public class TrendPeriodBoardService {
         }
 
         TrendPeriodBoardSummaryVO summary = toSummary(record);
-        LOGGER.info("星潮官方周期榜发布完成：type={}，period={}，收录={}，复用解读={}，新补解读={}，慢热新面孔={}",
-                boardType, periodKey, finalItems.size(), reusedCount, freshCount, newFaceCount);
+        String exclusiveLabel = TrendPeriodBoardKeys.TYPE_WEEKLY.equals(boardType) ? "周榜独有" : "月榜独有";
+        LOGGER.info("星潮周期榜发布完成：type={}，period={}，收录={}，复用解读={}，新补解读={}，{}={}",
+                boardType, periodKey, finalItems.size(), reusedCount, freshCount, exclusiveLabel, newFaceCount);
         return new TrendPeriodBoardSyncVO(
                 TrendPeriodBoardSyncVO.OUTCOME_PUBLISHED,
-                String.format("已发布 %s（收录 %d 仓：复用解读 %d 篇、新补 %d 篇、慢热新面孔 %d 个）",
-                        periodKey, finalItems.size(), reusedCount, freshCount, newFaceCount),
+                String.format("已发布 %s（收录 %d 仓：复用解读 %d 篇、新补 %d 篇、%s %d 个）",
+                        periodKey, finalItems.size(), reusedCount, freshCount, exclusiveLabel, newFaceCount),
                 summary);
     }
 

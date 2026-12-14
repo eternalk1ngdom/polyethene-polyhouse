@@ -403,7 +403,7 @@ test('TrendPeriodBoardControl 按当前期归档与 006 迁移状态正确控制
       autoEnabled: true,
       autoConfigured: true,
       schedulePaused: false,
-      maxNewInsightsPerRun: 5,
+      maxNewInsightsPerRun: 25,
       currentWeeklyPeriod: '2026-W51',
       currentMonthlyPeriod: '2026-12',
       latestWeekly: {
@@ -431,7 +431,8 @@ test('TrendPeriodBoardControl 按当前期归档与 006 迁移状态正确控制
   assert.match(text, /GitHub Trending 周\/月榜/)
   assert.doesNotMatch(text, /官方周榜|官方月榜/)
   assert.match(text, /自动采编运行中/)
-  assert.match(text, /最多 5 仓/)
+  assert.match(text, /全员补齐（≤ 25 仓）/)
+  assert.match(text, /周榜独有 6/)
   assert.match(text, /周榜 1\/1 · 月榜 0\/1/)
   const links = findAll(mounted.root, (node) => node.tag === 'a')
   assert.equal(links.length, 2, '应提供查看周榜与查看月榜两个直达阅读页链接')
@@ -482,7 +483,7 @@ test('TrendPeriodBoardControl 按当前期归档与 006 迁移状态正确控制
       autoEnabled: false,
       autoConfigured: false,
       schedulePaused: false,
-      maxNewInsightsPerRun: 5,
+      maxNewInsightsPerRun: 25,
       currentWeeklyPeriod: '2026-W51',
       currentMonthlyPeriod: '2026-12',
       latestWeekly: null,

@@ -353,6 +353,13 @@ class TrendPeriodBoardTest {
         assertThat(syncMethod.getAnnotation(RequireRole.class).value()).isEqualTo(UserRoleEnum.INSIDER);
     }
 
+    @Test void defaultPropertiesEnableFullBoardInsightCoverageWithinSafetyClamp() {
+        var defaults = new TrendPeriodBoardProperties(false, null, null);
+        assertThat(defaults.resolvedMaxNewInsights()).isEqualTo(25);
+        assertThat(new TrendPeriodBoardProperties(false, -3, 1).resolvedMaxNewInsights()).isZero();
+        assertThat(new TrendPeriodBoardProperties(false, 99, 9999).resolvedMaxNewInsights()).isEqualTo(25);
+    }
+
     private static TrendPeriodBoardService buildService(TrendPeriodBoardMapper mapper,
                                                         TrendRepoIndexMapper repoIndexMapper,
                                                         TrendAiLedger aiLedger,

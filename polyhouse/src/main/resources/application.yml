@@ -66,10 +66,10 @@ polyhouse:
     # 每日自动日报发布成功后顺路自动生成 7 日风口简报（独立开关，默认关闭；复用同指纹防重与 10 元共享月预算）。
     briefing:
       auto-enabled: ${POLYHOUSE_TREND_BRIEFING_AUTO_ENABLED:false}
-    # GitHub 官方周/月榜低耗采编（先全量复用站内解读，再按上限对前排慢热新面孔限量补解读；默认上限 5 仓，设为 0 则严格 0 额外 AI 费用）。
+    # GitHub 周/月榜低耗采编（先全量零费用复用站内解读，其余默认全员补齐中文精读；上限 25 仓，设为 0 则严格 0 额外 AI 费用）。
     period-board:
       auto-enabled: ${POLYHOUSE_TREND_PERIOD_BOARD_AUTO_ENABLED:false}
-      max-new-insights-per-run: ${POLYHOUSE_TREND_PERIOD_BOARD_MAX_NEW_INSIGHTS:5}
+      max-new-insights-per-run: ${POLYHOUSE_TREND_PERIOD_BOARD_MAX_NEW_INSIGHTS:25}
       manual-cooldown-seconds: ${POLYHOUSE_TREND_PERIOD_BOARD_MANUAL_COOLDOWN_SECONDS:60}
     # 单条公开内容缓存；数据库指针仍是权威，不用于防重或存放私有材料。
     cache:

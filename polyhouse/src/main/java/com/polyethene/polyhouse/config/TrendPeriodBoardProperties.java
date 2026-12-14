@@ -4,22 +4,22 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
- * GitHub 官方周榜/月榜低耗采编配置：
+ * GitHub 周榜/月榜低耗采编配置：
  * 通用默认关闭自动调度，生产默认开启每周一早间周榜与每月 1 日早间月榜自动采编，
- * 单次未收录慢热新面孔补解读上限默认 5 仓（可设为 0 切换严格零额外 AI 费用模式）。
+ * 单次未命中站内缓存的仓库默认全员补齐中文精读（上限 25 仓，可按需调低或设为 0 切换严格零额外 AI 费用模式）。
  *
- * @param autoEnabled          是否启用每周一/每月 1 日自动周期采编（生产默认 true，通用默认 false）
- * @param maxNewInsightsPerRun 单次周/月榜补解读慢热新面孔上限（0～25，默认 5；0 表示严格 0 元仅复用站内解读）
+ * @param autoEnabled           是否启用每周一/每月 1 日自动周期采编（生产默认 true，通用默认 false）
+ * @param maxNewInsightsPerRun  单次周/月榜补解读上限（0～25，默认 25 即全员补齐；0 表示严格 0 元仅复用站内解读）
  * @param manualCooldownSeconds 屋主手动触发同周期/连续采编冷却秒数（10～3600，默认 60）
  */
 @ConfigurationProperties("polyhouse.trend.period-board")
 public record TrendPeriodBoardProperties(boolean autoEnabled,
                                          Integer maxNewInsightsPerRun,
                                          Integer manualCooldownSeconds) {
-    /** 缺省补齐安全边界值；越界配置不放行失控 AI 费用。 */
+    /** 缺省补齐安全边界值；默认全员补齐（25 仓），越界配置自动钳回安全范围。 */
     @ConstructorBinding
     public TrendPeriodBoardProperties {
-        maxNewInsightsPerRun = maxNewInsightsPerRun == null ? 5 : maxNewInsightsPerRun;
+        maxNewInsightsPerRun = maxNewInsightsPerRun == null ? 25 : maxNewInsightsPerRun;
         manualCooldownSeconds = manualCooldownSeconds == null ? 60 : manualCooldownSeconds;
     }
 

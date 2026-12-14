@@ -98,6 +98,7 @@ const boardRows = computed(() => {
     {
       boardType: 'WEEKLY' as const,
       badge: '周榜',
+      exclusiveLabel: '周榜独有',
       badgeClass: 'board-badge--weekly',
       currentPeriod: current.currentWeeklyPeriod,
       currentLabel: formatPeriodBoardLabel('WEEKLY', current.currentWeeklyPeriod),
@@ -110,6 +111,7 @@ const boardRows = computed(() => {
     {
       boardType: 'MONTHLY' as const,
       badge: '月榜',
+      exclusiveLabel: '月榜独有',
       badgeClass: 'board-badge--monthly',
       currentPeriod: current.currentMonthlyPeriod,
       currentLabel: formatPeriodBoardLabel('MONTHLY', current.currentMonthlyPeriod),
@@ -132,8 +134,8 @@ const boardRows = computed(() => {
           <span class="status-pill" :class="pillMeta.tone">{{ pillMeta.text }}</span>
         </div>
         <p class="subtitle">
-          抓取 GitHub Trending 周/月榜，先全量零费用复用站内解读，再按上限限量补读前排慢热新面孔，共用
-          10 元共享月预算。
+          抓取 GitHub Trending 周/月榜，先全量零费用复用站内解读，其余全员补齐中文精读，共用 10
+          元共享月预算。
         </p>
       </div>
       <div class="actions">
@@ -156,18 +158,30 @@ const boardRows = computed(() => {
         </div>
 
         <div class="metric">
-          <span class="label">单次补解读上限</span>
+          <span class="label">单次补解读策略</span>
           <strong
             class="value"
-            :class="status.maxNewInsightsPerRun === 0 ? 'tone-ok' : 'tone-info'"
+            :class="
+              status.maxNewInsightsPerRun === 0 || status.maxNewInsightsPerRun >= 25
+                ? 'tone-ok'
+                : 'tone-info'
+            "
           >
             {{
               status.maxNewInsightsPerRun === 0
                 ? '0 仓（严格零费用）'
-                : `最多 ${status.maxNewInsightsPerRun} 仓 / 期`
+                : status.maxNewInsightsPerRun >= 25
+                  ? '全员补齐（≤ 25 仓）'
+                  : `最多 ${status.maxNewInsightsPerRun} 仓 / 期`
             }}
           </strong>
-          <span class="hint">优先复用站内解读 · 设 0 切换纯零费用模式</span>
+          <span class="hint">
+            {{
+              status.maxNewInsightsPerRun >= 25
+                ? '优先复用站内解读 · 其余全员补齐中文精读'
+                : '优先复用站内解读 · 设 0 切换纯零费用模式'
+            }}
+          </span>
         </div>
 
         <div class="metric">
@@ -198,7 +212,7 @@ const boardRows = computed(() => {
                 <strong class="row-period">{{ row.currentLabel }}</strong>
                 <p v-if="row.latest && row.done" class="row-meta">
                   已收录 {{ row.latest.itemCount }} 仓（复用 {{ row.latest.reusedInsightCount }} /
-                  新补 {{ row.latest.freshInsightCount }} / 新面孔
+                  新补 {{ row.latest.freshInsightCount }} / {{ row.exclusiveLabel }}
                   {{ row.latest.newFaceCount }}）· {{ trendTime(row.latest.publishedAt) }}
                 </p>
                 <p v-else-if="row.latest" class="row-meta">
