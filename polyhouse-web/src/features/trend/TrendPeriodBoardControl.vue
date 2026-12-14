@@ -31,7 +31,7 @@ const pillMeta = computed(() => {
   if (!current.moduleEnabled) return { text: '星潮未开启', tone: 'idle' }
   if (current.autoEnabled) return { text: '自动采编运行中', tone: 'ready' }
   if (current.autoConfigured && current.schedulePaused) return { text: '已随急停暂停', tone: 'warn' }
-  return { text: '仅手动触发', tone: 'idle' }
+  return { text: '本地仅手动', tone: 'idle' }
 })
 
 const weeklyCurrentDone = computed(
@@ -87,7 +87,9 @@ const canManualSync = computed(() =>
         <span>
           自动排期：
           <strong>{{
-            status.autoConfigured ? '每周一 07:00 周榜 · 每月 1 日 07:15 月榜' : '未启用自动排期'
+            status.autoConfigured
+              ? '每周一 07:00 周榜 · 每月 1 日 07:15 月榜'
+              : '当前环境仅手动（生产周一 07:00 / 1 日 07:15 自动）'
           }}</strong>
         </span>
       </div>

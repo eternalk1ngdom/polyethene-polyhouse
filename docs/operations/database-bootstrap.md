@@ -40,6 +40,16 @@ java -cp $ownerClassPath com.polyethene.polyhouse.ops.TrendRepoIndexBackfillComm
 
 需要回退时，按序执行 `DROP TABLE IF EXISTS tool_trend_repo_appearance; DROP TABLE IF EXISTS tool_trend_repo_catalog;` 即可无损回退，绝不影响不可变日报原件与外键。
 
+## 星潮官方周/月榜轻量快照表迁移（006）
+
+已有 `001+002` 库上线星潮 `v1.3.0` 官方周榜/月榜低耗采编前，先备份目标库并核对 `SELECT DATABASE();`，再执行 [006_trend_period_boards.sql](../../polyhouse/sql/006_trend_period_boards.sql)：仅纯增量新增一张轻量快照表 `tool_trend_period_board`，不修改任何既有日报原件、AI 缓存表或 `005` 派生表，兼容 MySQL 8.0 与 TiDB Cloud Serverless（TiDB 需确认 `tidb_enable_check_constraint=ON`）。旧库未执行 `006` 时，日刊/风向/资料库 100% 正常，周/月榜查询接口安全返回 `BOARD_UNAVAILABLE`（`no-store`，零 500 报错）。
+
+执行后用 `SHOW CREATE TABLE tool_trend_period_board;` 核对：
+- 联合主键 `PRIMARY KEY (board_type, period_key)` 与降序索引 `idx_period_board_latest`；
+- 白名单与统计守恒约束 `chk_trend_period_board`（`board_type IN ('WEEKLY','MONTHLY')`、`item_count BETWEEN 1 AND 25`、`reused_insight_count + fresh_insight_count <= item_count`）。
+
+需要回退时，直接执行 `DROP TABLE IF EXISTS tool_trend_period_board;` 即可随时无损回退，绝不影响既有日报原件、AI 缓存与 `005` 派生索引。
+
 ## 建库与核对
 
 1. 本机停写并备份后，在 MySQL 客户端执行 `CREATE DATABASE polyhouse_db CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;`。使用 `USE polyhouse_db;` 选中目标。TiDB Cloud 使用控制台给出的 TLS 参数连接并明确选中目标空库。

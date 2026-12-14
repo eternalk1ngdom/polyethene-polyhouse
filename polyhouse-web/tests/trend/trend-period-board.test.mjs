@@ -404,4 +404,28 @@ test('TrendPeriodBoardControl 按当前期归档与 006 迁移状态正确控制
   )
   assert.equal(syncBtns.length, 2)
   assert.ok(syncBtns.every((b) => Boolean(b.props?.disabled)))
+
+  // 验证本地仅手动环境（autoConfigured=false）清晰提示生产自动排期，避免误判。
+  const localManual = mountHeadless(t, ControlComp, {
+    status: {
+      tableAvailable: true,
+      moduleEnabled: true,
+      autoEnabled: false,
+      autoConfigured: false,
+      schedulePaused: false,
+      maxNewInsightsPerRun: 5,
+      currentWeeklyPeriod: '2026-W51',
+      currentMonthlyPeriod: '2026-12',
+      latestWeekly: null,
+      latestMonthly: null,
+    },
+    busy: false,
+    syncingType: null,
+    error: '',
+    note: '',
+  })
+  await nextTick()
+  const localText = collectText(localManual.root)
+  assert.match(localText, /本地仅手动/)
+  assert.match(localText, /生产周一 07:00 \/ 1 日 07:15 自动/)
 })
