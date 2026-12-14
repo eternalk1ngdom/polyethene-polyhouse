@@ -247,12 +247,9 @@ async function setupPeriodBoardComponents(t, initialResponse) {
     export default defineComponent({ setup() { return () => h('div', { class: 'skeleton' }, 'loading') } })
   `)
   const fakeLangColorsUrl = dataUrl(`export function languageColor() { return '#3178c6' }`)
-  const fakePresentationUrl = dataUrl(`
-    export function categoryLabel(c) { return c || '未分类' }
-    export function categoryPillStyle() { return {} }
-    export function trendNumber(v) { return v == null ? '—' : String(v) }
-    export function trendTime(v) { return String(v) }
-  `)
+  const fakePresentationUrl = await typeScriptModuleUrl(
+    new URL('../../src/features/trend/presentation.ts', import.meta.url),
+  )
 
   const ViewComp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendPeriodBoardView.vue', import.meta.url),
@@ -302,11 +299,57 @@ test('TrendPeriodBoardView 完整呈现复用/新补/原榜简览三层条目、
   const text = collectText(mounted.root)
   assert.match(text, /开源周刊/)
   assert.doesNotMatch(text, /GitHub 官方/)
-  assert.match(text, /复用站内解读 1 篇 · 新补解读 1 篇 · 慢热新面孔 2 个/)
+  assert.match(text, /2026 第 51 周/)
+  assert.match(text, /本期 3 个项目/)
+  assert.match(text, /慢热新面孔 2 个/)
+  assert.match(text, /已配中文精读 2 篇/)
+  assert.match(text, /排名 ／ 项目/)
+  assert.doesNotMatch(text, /排名 ／ 项目（共/)
   assert.match(text, /慢热新面孔/)
   assert.match(text, /原榜简览/)
   assert.match(text, /Pure brief fallback description from GitHub/)
   assert.equal(loadedEvents.at(-1)?.periodKey, '2026-W51')
+
+  // 验证周/月榜筛选条：慢热新面孔、中文精读、语言、分类组合筛选、筛选计数列头与空态一键重置。
+  const slowBurnBtn = findAll(
+    mounted.root,
+    (node) => node.tag === 'button' && collectText(node).includes('慢热新面孔 2'),
+  )[0]
+  assert.ok(slowBurnBtn)
+  slowBurnBtn.props.onClick()
+  await nextTick()
+  assert.match(collectText(mounted.root), /筛选后 2 \/ 3 条 · 保留来源排名/)
+  assert.doesNotMatch(collectText(mounted.root), /acme\/reused-daily/)
+
+  const insightBtn = findAll(
+    mounted.root,
+    (node) => node.tag === 'button' && collectText(node).includes('中文精读 2'),
+  )[0]
+  assert.ok(insightBtn)
+  insightBtn.props.onClick()
+  await nextTick()
+  assert.match(collectText(mounted.root), /筛选后 1 \/ 3 条 · 保留来源排名/)
+  assert.match(collectText(mounted.root), /acme\/slow-burn-fresh/)
+  assert.doesNotMatch(collectText(mounted.root), /acme\/brief-only-item/)
+
+  // 叠加不匹配的语言筛选 → 展示「查看全部」零死胡同兜底并一键清空。
+  const langSelect = findAll(
+    mounted.root,
+    (node) => node.tag === 'select' && node.props?.['aria-label'] === '按编程语言筛选',
+  )[0]
+  assert.ok(langSelect)
+  langSelect.props.onChange({ target: { value: 'Go' } })
+  await nextTick()
+  assert.match(collectText(mounted.root), /本期没有符合条件的项目/)
+  const emptyResetBtn = findAll(
+    mounted.root,
+    (node) => node.tag === 'button' && collectText(node).includes('查看全部'),
+  )[0]
+  assert.ok(emptyResetBtn)
+  emptyResetBtn.props.onClick()
+  await nextTick()
+  assert.match(collectText(mounted.root), /acme\/reused-daily/)
+  assert.doesNotMatch(collectText(mounted.root), /筛选后/)
 
   // 点击未上日榜但已补解读的慢热新面孔，原地展开完整中文精读内容，再点一次收起。
   assert.doesNotMatch(collectText(mounted.root), /解决跨环境抓包配置繁琐问题/)

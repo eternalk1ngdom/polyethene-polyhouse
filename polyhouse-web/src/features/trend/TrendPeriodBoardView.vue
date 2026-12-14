@@ -13,7 +13,17 @@ import {
 } from '../../api/trend'
 import { useServiceWakeReadyEpoch, useServiceWakeStore } from '../../stores/useServiceWakeStore'
 import { languageColor } from './languageColors'
-import { categoryLabel, categoryPillStyle, trendNumber, trendTime } from './presentation'
+import {
+  UNCATEGORIZED,
+  categoryCounts,
+  categoryLabel,
+  categoryPillStyle,
+  projectCategory,
+  trendCategoryKeys,
+  trendNumber,
+  trendTime,
+  type TrendCategoryFilter,
+} from './presentation'
 import TrendSkeleton from './TrendSkeleton.vue'
 
 interface Props {
@@ -36,6 +46,10 @@ const board = ref<TrendPeriodBoard | null>(null)
 const loading = ref(false)
 const errorMessage = ref('')
 const expandedRepos = ref<Record<string, boolean>>({})
+const selectedLanguage = ref('')
+const selectedCategory = ref<'' | TrendCategoryFilter>('')
+const onlySlowBurn = ref(false)
+const onlyInsight = ref(false)
 const wakeEpoch = useServiceWakeReadyEpoch()
 let controller: AbortController | null = null
 let requestSeq = 0
@@ -53,17 +67,85 @@ const periodReadable = computed(() =>
   formatPeriodBoardLabel(props.boardType, board.value?.periodKey ?? (props.periodKey || null)),
 )
 
-const sourceSummaryText = computed(() => {
+const slowBurnCount = computed(() => {
   const current = board.value
-  if (!current || current.status !== 'READY') return ''
-  const parts: string[] = [periodReadable.value]
-  parts.push(`复用站内解读 ${current.reusedInsightCount} 篇`)
-  if (current.freshInsightCount > 0) {
-    parts.push(`新补解读 ${current.freshInsightCount} 篇`)
-  }
-  parts.push(`慢热新面孔 ${current.newFaceCount} 个`)
-  return parts.join(' · ')
+  if (!current || current.status !== 'READY') return 0
+  return current.items.filter((item) => !item.seenInDailyArchive).length
 })
+
+const insightReadyCount = computed(() => {
+  const current = board.value
+  if (!current || current.status !== 'READY') return 0
+  return current.items.filter((item) => Boolean(item.insight)).length
+})
+
+const languages = computed<[string, number][]>(() => {
+  const counts = new Map<string, number>()
+  for (const item of board.value?.items ?? []) {
+    if (item.primaryLanguage) {
+      counts.set(item.primaryLanguage, (counts.get(item.primaryLanguage) ?? 0) + 1)
+    }
+  }
+  return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+})
+
+const categoryOptions = computed(() => {
+  const counts = categoryCounts((board.value?.items ?? []).map((item) => item.insight?.category))
+  const list: { key: TrendCategoryFilter; label: string; count: number }[] = trendCategoryKeys.map(
+    (key) => ({
+      key,
+      label: categoryLabel(key),
+      count: counts.get(key) ?? 0,
+    }),
+  )
+  const uncategorizedCount = counts.get(UNCATEGORIZED) ?? 0
+  if (uncategorizedCount > 0 || selectedCategory.value === UNCATEGORIZED) {
+    list.push({
+      key: UNCATEGORIZED,
+      label: categoryLabel(null),
+      count: uncategorizedCount,
+    })
+  }
+  return list
+})
+
+const hasFilter = computed(() =>
+  Boolean(selectedLanguage.value || selectedCategory.value || onlySlowBurn.value || onlyInsight.value),
+)
+
+const filteredItems = computed(() =>
+  (board.value?.items ?? []).filter(
+    (item) =>
+      (!selectedLanguage.value || item.primaryLanguage === selectedLanguage.value) &&
+      (!selectedCategory.value || projectCategory(item.insight?.category) === selectedCategory.value) &&
+      (!onlySlowBurn.value || !item.seenInDailyArchive) &&
+      (!onlyInsight.value || Boolean(item.insight)),
+  ),
+)
+
+function clearFilters(): void {
+  selectedLanguage.value = ''
+  selectedCategory.value = ''
+  onlySlowBurn.value = false
+  onlyInsight.value = false
+}
+
+function onLanguageChange(event: Event): void {
+  selectedLanguage.value = (event.target as HTMLSelectElement).value
+}
+
+function onCategoryChange(event: Event): void {
+  const raw = (event.target as HTMLSelectElement).value
+  selectedCategory.value = raw ? (raw as TrendCategoryFilter) : ''
+}
+
+function toggleSlowBurn(): void {
+  onlySlowBurn.value = !onlySlowBurn.value
+}
+
+function toggleInsightOnly(): void {
+  onlyInsight.value = !onlyInsight.value
+}
 
 function isExpanded(fullName: string): boolean {
   return Boolean(expandedRepos.value[fullName])
@@ -99,6 +181,7 @@ async function fetchBoard(): Promise<void> {
     if (seq !== requestSeq) return
     board.value = result
     expandedRepos.value = {}
+    clearFilters()
     emit('loaded', result)
   } catch (failure: unknown) {
     if (nextController.signal.aborted || seq !== requestSeq) return
@@ -158,7 +241,10 @@ onScopeDispose(() => {
         <slot name="cycle-switch" />
       </div>
       <p v-if="board?.status === 'READY'" class="meta">
-        <span>{{ sourceSummaryText }}</span>
+        <time :datetime="board.periodKey ?? undefined">{{ periodReadable }}</time>
+        <span>本期 {{ board.items.length }} 个项目</span>
+        <span>慢热新面孔 {{ slowBurnCount }} 个</span>
+        <span>已配中文精读 {{ insightReadyCount }} 篇</span>
         <span v-if="board.capturedAt">采集于 {{ trendTime(board.capturedAt) }}（北京时间）</span>
       </p>
       <a
@@ -201,12 +287,90 @@ onScopeDispose(() => {
     </div>
 
     <template v-else-if="board?.status === 'READY'">
+      <div class="daily-filter-bar" role="region" aria-label="本期榜单筛选">
+        <div class="daily-selects">
+          <select
+            v-if="languages.length || selectedLanguage"
+            id="period-language"
+            class="filter-select"
+            aria-label="按编程语言筛选"
+            :value="selectedLanguage"
+            @change="onLanguageChange"
+          >
+            <option value="">全部语言</option>
+            <option
+              v-if="selectedLanguage && !languages.some(([name]) => name === selectedLanguage)"
+              :value="selectedLanguage"
+            >
+              {{ selectedLanguage }} · 0
+            </option>
+            <option v-for="[name, count] in languages" :key="name" :value="name">
+              {{ name }} · {{ count }}
+            </option>
+          </select>
+          <select
+            v-if="board.items.length || selectedCategory"
+            id="period-category"
+            class="filter-select"
+            aria-label="按技术分类筛选"
+            :value="selectedCategory"
+            @change="onCategoryChange"
+          >
+            <option value="">全部分类</option>
+            <option
+              v-for="item in categoryOptions"
+              :key="item.key"
+              :value="item.key"
+              :disabled="item.count === 0 && item.key !== selectedCategory"
+            >
+              {{ item.label }} · {{ item.count }}
+            </option>
+          </select>
+        </div>
+        <div class="quick-filters" role="group" :aria-label="`${boardTitle}快捷筛选`">
+          <button
+            type="button"
+            class="filter-pill"
+            :class="{ active: onlySlowBurn }"
+            :aria-pressed="onlySlowBurn"
+            :disabled="!onlySlowBurn && slowBurnCount === 0"
+            title="仅看未在站内日刊上榜的慢热新面孔"
+            @click="toggleSlowBurn"
+          >
+            慢热新面孔 {{ slowBurnCount }}
+          </button>
+          <button
+            type="button"
+            class="filter-pill insight-toggle"
+            :class="{ active: onlyInsight }"
+            :aria-pressed="onlyInsight"
+            :disabled="!onlyInsight && insightReadyCount === 0"
+            title="仅看已配备站内中文精读的项目"
+            @click="toggleInsightOnly"
+          >
+            中文精读 {{ insightReadyCount }}
+          </button>
+          <button
+            v-if="hasFilter"
+            type="button"
+            class="filter-reset"
+            @click="clearFilters"
+          >
+            重置
+          </button>
+        </div>
+      </div>
+
       <div class="columns">
-        <span>排名 ／ 项目（共 {{ board.items.length }} 项）</span>
+        <span role="status">{{
+          hasFilter
+            ? `筛选后 ${filteredItems.length} / ${board.items.length} 条 · 保留来源排名`
+            : '排名 ／ 项目'
+        }}</span>
         <span>{{ unitText }}</span>
       </div>
 
-      <article v-for="item in board.items" :key="`${item.rankNum}-${item.fullName}`" class="entry">
+      <article v-for="item in filteredItems" :key="`${item.rankNum}-${item.fullName}`" class="entry">
         <span class="rank" :aria-label="`来源排名 ${item.rankNum}`">{{
           String(item.rankNum).padStart(2, '0')
         }}</span>
@@ -366,6 +530,11 @@ onScopeDispose(() => {
           <span class="stars-unit">{{ unitShort }}</span>
         </div>
       </article>
+
+      <p v-if="!filteredItems.length" class="state filter-empty" role="status">
+        本期没有符合条件的项目。
+        <button type="button" class="empty-reset-btn" @click="clearFilters">查看全部</button>
+      </p>
     </template>
   </section>
 </template>
@@ -385,7 +554,7 @@ onScopeDispose(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
+  gap: 6px 10px;
   min-width: 0;
 }
 .section-head h2 {
@@ -399,10 +568,141 @@ onScopeDispose(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 3px 14px;
-  margin: 4px 0 0;
+  margin: 0;
   color: var(--st-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.meta time {
+  font-weight: 650;
+}
+.daily-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 12px 0 8px;
+}
+.daily-selects {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.filter-select {
+  min-height: 34px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 9px;
+  background-color: var(--st-card);
+  color: var(--st-ink);
+  color-scheme: light dark;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+.filter-select:hover {
+  background-color: var(--st-card-hover);
+}
+.filter-select:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.quick-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--st-ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+.filter-pill:hover:not(:disabled) {
+  background: var(--st-card-hover);
+}
+.filter-pill:active:not(:disabled) {
+  border-color: var(--st-accent);
+}
+.filter-pill.active,
+.filter-pill.active:hover:not(:disabled) {
+  background: var(--st-accent-solid);
+  border-color: var(--st-accent-solid);
+  color: var(--st-on-accent);
+}
+.filter-pill.active:hover:not(:disabled) {
+  background: var(--st-accent-solid-hover);
+  border-color: var(--st-accent-solid-hover);
+}
+.filter-pill:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.filter-pill:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.filter-reset {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--st-link);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.filter-reset:hover {
+  background: var(--st-card-hover);
+}
+.filter-reset:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+}
+.empty-reset-btn {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--st-link);
+  font: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.empty-reset-btn:focus-visible {
+  outline: 2px solid var(--st-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .utility {
   grid-area: 1 / 2;
@@ -699,6 +999,32 @@ onScopeDispose(() => {
 @media (max-width: 620px) {
   .section-head {
     margin-top: 16px;
+  }
+  .head-title {
+    gap: 6px 8px;
+  }
+  .daily-filter-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .daily-selects {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+  .filter-select {
+    width: 100%;
+    min-height: 38px;
+  }
+  .quick-filters {
+    width: 100%;
+  }
+  .filter-pill {
+    min-height: 36px;
+    padding: 0 11px;
+    font-size: 12px;
   }
   .entry {
     grid-template-columns: 26px minmax(0, 1fr) auto;
