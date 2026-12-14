@@ -1,10 +1,10 @@
 # 聚妙屋：当前状态与日志索引
 
-更新时间：2026-12-14（Asia/Shanghai）。**v1.1.1 已上线。** 当前阶段：[v1.0-dev.39.md](docs/dev-log/v1.0-dev.39.md)。
+更新时间：2026-12-14（Asia/Shanghai）。**v1.1.1 已上线。** 当前阶段：[v1.0-dev.40.md](docs/dev-log/v1.0-dev.40.md)。
 
 ## 当前焦点
 
-- **dev.39（线上冷启动与登录体验）**：W1/W2 与全仓+L2 总验全绿合本地 `dev`，待确认云端迁移与发版（[计划](docs/plans/online-cold-start-and-login-ux.md)）。
+- **dev.40（星潮 `v1.3.0` 周/月榜与年榜）**：计划已批准（补解读上限 5 仓、开启自动调度），按 P1→P2→P3 推进（[计划](docs/plans/startide-v1.3-periodic-boards-and-annual.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 
@@ -19,9 +19,9 @@
 
 | 阶段 | 已完成摘要 |
 | --- | --- |
+| [dev.39](docs/dev-log/v1.0-dev.39.md) | 线上冷启动唤醒、全站联动刷新、登录零 401 预热与密码保存及待发总验（`dev` `c6c6656`） |
 | [dev.38](docs/dev-log/v1.0-dev.38.md) | `v1.2.0` 融合卡/`005`/轨迹/资料库/30日/RSS 与两轮前端精修（`origin/dev` `21abbd8`） |
 | [dev.37](docs/dev-log/v1.0-dev.37.md) | `v1.1.2` 冻榜去重、`004` 指纹、双形态日历、M3 深化、方案 A 底座与周环比（`origin/dev` `84bf4a1`） |
 | [dev.36](docs/dev-log/v1.0-dev.36.md) | `v1.1.1` 全天补采、切日零跳动、调度瘦身、版本体系与全栈排雷 13 项上线（`main` `358d520`） |
-| [dev.35](docs/dev-log/v1.0-dev.35.md) | v1.1 上线（TiDB `003`、90 分钟窗口/排雷、`username` 审核、卡面秒出、个人浮层，`main` `249c0a9`） |
 
-更早阶段（dev.34 ～ dev.1）及备忘见 [归档](docs/dev-log/ARCHIVE.md)；阶段号与历史测试不等于正式发布。
+更早阶段（dev.35 ～ dev.1）及备忘见 [归档](docs/dev-log/ARCHIVE.md)；阶段号与历史测试不等于正式发布。
