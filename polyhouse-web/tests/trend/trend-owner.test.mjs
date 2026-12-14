@@ -162,6 +162,37 @@ async function setupOwnerHarness(t, initialUser) {
           newFaceCount: 4,
         },
       }),
+      getTrendModerationList: async () => ({
+        tableAvailable: true,
+        pendingCount: 0,
+        blockedCount: 0,
+        approvedCount: 0,
+        status: 'PENDING_REVIEW',
+        page: 1,
+        size: 20,
+        total: 0,
+        hasMore: false,
+        items: [],
+      }),
+      submitTrendModerationDecision: async (_t, payload) => ({
+        tableAvailable: true,
+        status: payload.action === 'BLOCK' ? 'BLOCKED' : 'APPROVED',
+        repoKey: payload.repoKey ?? 'name:demo/repo',
+        fullName: payload.fullName ?? 'demo/repo',
+        pendingCount: 0,
+        blockedCount: payload.action === 'BLOCK' ? 1 : 0,
+        approvedCount: payload.action === 'BLOCK' ? 0 : 1,
+        message: '已更新',
+      }),
+      scanTrendExistingRepos: async () => ({
+        tableAvailable: true,
+        catalogAvailable: true,
+        scannedCount: 0,
+        newlyFlaggedCount: 0,
+        alreadyTrackedCount: 0,
+        pendingCount: 0,
+        message: '扫描完成',
+      }),
     },
   }
   patchGlobal(t, '__ownerHarness', state)
@@ -222,6 +253,21 @@ async function setupOwnerHarness(t, initialUser) {
     export function syncTrendPeriodBoard(token, boardType, signal) {
       return managed('syncTrendPeriodBoard', () =>
         h().handlers.syncTrendPeriodBoard(token, boardType, signal),
+      )
+    }
+    export function getTrendModerationList(token, options, signal) {
+      return managed('getTrendModerationList', () =>
+        h().handlers.getTrendModerationList(token, options, signal),
+      )
+    }
+    export function submitTrendModerationDecision(token, payload, signal) {
+      return managed('submitTrendModerationDecision', () =>
+        h().handlers.submitTrendModerationDecision(token, payload, signal),
+      )
+    }
+    export function scanTrendExistingRepos(token, signal) {
+      return managed('scanTrendExistingRepos', () =>
+        h().handlers.scanTrendExistingRepos(token, signal),
       )
     }
   `)

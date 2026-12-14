@@ -8,6 +8,7 @@ import TrendTaskProgress from '../features/trend/TrendTaskProgress.vue'
 import TrendScheduleCard from '../features/trend/TrendScheduleCard.vue'
 import TrendBriefingControl from '../features/trend/TrendBriefingControl.vue'
 import TrendPeriodBoardControl from '../features/trend/TrendPeriodBoardControl.vue'
+import TrendModerationPanel from '../features/trend/TrendModerationPanel.vue'
 import {
   buildOwnerOverviewCards,
   OWNER_CONSOLE_TABS,
@@ -41,6 +42,8 @@ const {
   briefingPeriodKey,
   scheduleStatus,
   periodBoardStatus,
+  moderationList,
+  moderationStatus,
   intent,
   knownJobId,
   jobBusy,
@@ -51,13 +54,18 @@ const {
   briefingGenerating,
   periodBoardBusy,
   periodBoardSyncingType,
+  moderationBusy,
+  moderationScanning,
+  moderationActingKey,
   jobError,
   briefingError,
   scheduleError,
   periodBoardError,
+  moderationError,
   submissionNote,
   briefingNote,
   periodBoardNote,
+  moderationNote,
   active,
   waiting,
   jobQueryWaiting,
@@ -71,15 +79,20 @@ const {
   generateBriefing,
   refreshPeriodBoardStatus,
   syncPeriodBoard,
+  refreshModerationList,
+  decideModerationRepo,
+  scanExistingModerationRepos,
 } = useTrendOwner()
 
 const activeTab = computed<OwnerConsoleTab>(() => resolveOwnerConsoleTab(route.query.tab))
 const taskExpandTrigger = ref(0)
 const tabButtons = ref<Array<HTMLButtonElement | null>>([])
 
-/** 内容治理队列接入前先返回 0 与未启用占位，G3 接入服务端真实待核查计数后自动点亮徽标。 */
-const pendingModerationCount = computed(() => 0)
-const moderationAvailable = computed(() => false)
+const pendingModerationCount = computed(() =>
+  moderationList.value?.tableAvailable ? moderationList.value.pendingCount : 0,
+)
+const moderationAvailable = computed(() => moderationList.value?.tableAvailable ?? false)
+const moderationLoading = computed(() => moderationBusy.value && !moderationList.value)
 
 const selectedJobId = computed(() => (intent.value ? null : (job.value?.jobId ?? knownJobId.value)))
 
@@ -90,6 +103,7 @@ const overviewCards = computed(() =>
     periodBoardStatus: periodBoardStatus.value,
     pendingModerationCount: pendingModerationCount.value,
     moderationAvailable: moderationAvailable.value,
+    moderationLoading: moderationLoading.value,
   }),
 )
 
@@ -328,21 +342,20 @@ function handleSelectHistoryJob(jobId: string): void {
           aria-labelledby="owner-tab-moderation"
           class="tab-panel"
         >
-          <section class="moderation-ready-panel" aria-labelledby="moderation-ready-title">
-            <header class="moderation-ready-head">
-              <div>
-                <h2 id="moderation-ready-title">内容治理工作台</h2>
-                <p class="moderation-ready-sub">
-                  采用 0 元自动标旗入队、绝不默认误杀隐藏、由屋主最终拍板的克制治理策略。
-                </p>
-              </div>
-              <span class="ready-pill">待接入 007 治理表</span>
-            </header>
-            <p class="moderation-ready-body">
-              完成 007 内容治理表与后端治理服务接入后，这里将统一展示「待核查 / 已屏蔽 /
-              已放行」队列，并支持一键扫描存量仓库与手动屏蔽恢复。
-            </p>
-          </section>
+          <TrendModerationPanel
+            :list="moderationList"
+            :active-status="moderationStatus"
+            :busy="moderationBusy"
+            :scanning="moderationScanning"
+            :acting-key="moderationActingKey"
+            :error="moderationError"
+            :note="moderationNote"
+            @switch-status="(s) => refreshModerationList({ status: s, page: 1 })"
+            @change-page="(p) => refreshModerationList({ page: p })"
+            @refresh="refreshModerationList()"
+            @scan-existing="scanExistingModerationRepos"
+            @decide="decideModerationRepo"
+          />
         </div>
       </template>
     </div>
@@ -638,48 +651,6 @@ function handleSelectHistoryJob(jobId: string): void {
 }
 .tone-muted {
   color: var(--st-muted);
-}
-.moderation-ready-panel {
-  border: 1px solid var(--st-line);
-  border-radius: 14px;
-  background: var(--st-card);
-  padding: clamp(18px, 2.4vw, 26px);
-}
-.moderation-ready-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px 16px;
-}
-.moderation-ready-head h2 {
-  margin: 0;
-  font-size: 20px;
-  line-height: 1.3;
-  color: var(--st-ink-deep);
-}
-.moderation-ready-sub {
-  margin: 6px 0 0;
-  font-size: 13.5px;
-  color: var(--st-muted);
-  line-height: 1.55;
-}
-.ready-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--st-card-soft);
-  color: var(--st-muted);
-  font-size: 12px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-.moderation-ready-body {
-  margin: 14px 0 0;
-  font-size: 14px;
-  line-height: 1.65;
-  color: var(--st-ink);
 }
 .gate {
   margin: 24px 0;

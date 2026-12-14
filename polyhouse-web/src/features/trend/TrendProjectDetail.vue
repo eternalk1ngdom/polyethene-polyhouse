@@ -23,11 +23,16 @@ interface Props {
   report: TrendReport
   /** 生成历史某期站内精读链接，供右侧上榜轨迹卡直达历史期号。 */
   resolveHistoryHref?: (targetDate: string, targetFullName: string) => string
+  /** 仅屋主账号可见就地「屏蔽此仓库」入口。 */
+  isOwner?: boolean
 }
 interface Emits {
   openHistoryDate: [event: MouseEvent, targetDate: string, targetFullName: string]
+  requestBlock: [project: TrendProject]
 }
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  isOwner: false,
+})
 const emit = defineEmits<Emits>()
 const risingStarTitle = computed(() =>
   props.project.risingStar
@@ -203,6 +208,11 @@ const facts = computed(() => {
           :resolve-date-href="resolveHistoryHref"
           @open-date="(event, date, name) => emit('openHistoryDate', event, date, name)"
         />
+        <div v-if="isOwner" class="owner-mod-bar">
+          <button type="button" class="owner-block-link" @click="emit('requestBlock', project)">
+            屏蔽此仓库
+          </button>
+        </div>
       </aside>
     </div>
   </article>
@@ -469,6 +479,43 @@ aside dd {
 }
 .note {
   margin: 16px 0 0;
+}
+.owner-mod-bar {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--st-line);
+  display: flex;
+  justify-content: flex-end;
+}
+.owner-block-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--st-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+.owner-block-link:hover {
+  background: var(--st-bad-bg);
+  color: var(--st-bad-ink);
+}
+.owner-block-link:active {
+  border-color: var(--st-bad-ink);
+}
+.owner-block-link:focus-visible {
+  outline: none;
+  border-color: var(--st-bad-ink);
+  box-shadow: inset 0 0 0 1px var(--st-bad-ink);
 }
 @media (max-width: 860px) {
   /* 窄屏按自然文档流先读完 AI 完整正文与原始简介，再看底部仓库快照与历史轨迹，避免把正文劈成两段。 */

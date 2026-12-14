@@ -4,15 +4,21 @@ import {
   generateTrendBriefing,
   getTrendBriefing,
   getTrendJob,
+  getTrendModerationList,
   getTrendPeriodBoardStatus,
   getTrendScheduleStatus,
   isTrendId,
+  scanTrendExistingRepos,
   setTrendSchedulePaused,
   submitTrendJob,
+  submitTrendModerationDecision,
   syncTrendPeriodBoard,
   type TrendBriefing,
   type TrendBriefingGenerateOutcome,
   type TrendJob,
+  type TrendModerationDecisionRequest,
+  type TrendModerationList,
+  type TrendModerationStatus,
   type TrendPeriodBoardAdminStatus,
   type TrendPeriodBoardType,
   type TrendScheduleStatus,
@@ -82,6 +88,9 @@ export function useTrendOwner() {
   const briefingPeriodKey = ref<string | undefined>(undefined)
   const scheduleStatus = ref<TrendScheduleStatus | null>(null)
   const periodBoardStatus = ref<TrendPeriodBoardAdminStatus | null>(null)
+  const moderationList = ref<TrendModerationList | null>(null)
+  const moderationStatus = ref<TrendModerationStatus>('PENDING_REVIEW')
+  const moderationPage = ref(1)
   const intent = ref<string | null>(null)
   const knownJobId = ref<string | null>(null)
   const jobBusy = ref(false)
@@ -92,13 +101,18 @@ export function useTrendOwner() {
   const briefingGenerating = ref(false)
   const periodBoardBusy = ref(false)
   const periodBoardSyncingType = ref<TrendPeriodBoardType | null>(null)
+  const moderationBusy = ref(false)
+  const moderationScanning = ref(false)
+  const moderationActingKey = ref<string | null>(null)
   const jobError = ref('')
   const briefingError = ref('')
   const scheduleError = ref('')
   const periodBoardError = ref('')
+  const moderationError = ref('')
   const submissionNote = ref('')
   const briefingNote = ref('')
   const periodBoardNote = ref('')
+  const moderationNote = ref('')
   const submitWaitUntil = ref(0)
   const jobQueryWaitUntil = ref(0)
   const briefingWaitUntil = ref(0)
@@ -161,6 +175,9 @@ export function useTrendOwner() {
     briefingPeriodKey.value = undefined
     scheduleStatus.value = null
     periodBoardStatus.value = null
+    moderationList.value = null
+    moderationStatus.value = 'PENDING_REVIEW'
+    moderationPage.value = 1
     intent.value = null
     knownJobId.value = null
     jobBusy.value = false
@@ -170,8 +187,13 @@ export function useTrendOwner() {
     briefingGenerating.value = false
     periodBoardBusy.value = false
     periodBoardSyncingType.value = null
+    moderationBusy.value = false
+    moderationScanning.value = false
+    moderationActingKey.value = null
     periodBoardError.value = ''
     periodBoardNote.value = ''
+    moderationError.value = ''
+    moderationNote.value = ''
     jobError.value = ''
     briefingError.value = ''
     scheduleError.value = ''
@@ -783,6 +805,107 @@ export function useTrendOwner() {
     }
   }
 
+  async function refreshModerationList(options?: {
+    status?: TrendModerationStatus
+    page?: number
+    keepNote?: boolean
+  }): Promise<void> {
+    const current = session
+    if (!current || moderationBusy.value) return
+    const nextStatus = options?.status ?? moderationStatus.value
+    const nextPage = options?.page ?? moderationPage.value
+    moderationStatus.value = nextStatus
+    moderationPage.value = nextPage
+    moderationBusy.value = true
+    moderationError.value = ''
+    if (!options?.keepNote) moderationNote.value = ''
+    try {
+      const result = await runManaged(current, () =>
+        getTrendModerationList(
+          current.token,
+          { status: nextStatus, page: nextPage, size: 20 },
+          current.requests.signal,
+        ),
+      )
+      if (!result || session !== current) return
+      moderationList.value = result
+    } catch (failure: unknown) {
+      if (session !== current) return
+      moderationError.value =
+        (failure instanceof ApiError && failure.message) ||
+        '暂时无法读取内容治理队列，请稍后重试。'
+    } finally {
+      if (session === current) moderationBusy.value = false
+    }
+  }
+
+  async function decideModerationRepo(
+    payload: TrendModerationDecisionRequest,
+  ): Promise<boolean> {
+    const current = session
+    if (!current || moderationActingKey.value) return false
+    const key = payload.repoKey ?? payload.fullName ?? 'manual'
+    moderationActingKey.value = key
+    moderationError.value = ''
+    moderationNote.value = ''
+    try {
+      const result = await runManaged(current, () =>
+        submitTrendModerationDecision(current.token, payload, current.requests.signal),
+      )
+      if (!result || session !== current) return false
+      if (!result.tableAvailable) {
+        moderationError.value = result.message
+        return false
+      }
+      moderationNote.value = result.message
+      clearTrendEditionCache()
+      // 同步回刷当前状态队列，若当前页已空且页码 > 1 自动回退一页。
+      const nextPage =
+        moderationPage.value > 1 && (moderationList.value?.items.length ?? 0) <= 1
+          ? moderationPage.value - 1
+          : moderationPage.value
+      await refreshModerationList({ status: moderationStatus.value, page: nextPage, keepNote: true })
+      return true
+    } catch (failure: unknown) {
+      if (session !== current) return false
+      moderationError.value =
+        (failure instanceof ApiError && failure.message) || '治理操作失败，请稍后重试。'
+      return false
+    } finally {
+      if (session === current) moderationActingKey.value = null
+    }
+  }
+
+  async function scanExistingModerationRepos(): Promise<void> {
+    const current = session
+    if (!current || moderationScanning.value) return
+    moderationScanning.value = true
+    moderationError.value = ''
+    moderationNote.value = ''
+    try {
+      const result = await runManaged(current, () =>
+        scanTrendExistingRepos(current.token, current.requests.signal),
+      )
+      if (!result || session !== current) return
+      if (!result.tableAvailable || !result.catalogAvailable) {
+        moderationError.value = result.message
+        return
+      }
+      moderationNote.value = result.message
+      await refreshModerationList({
+        status: result.newlyFlaggedCount > 0 ? 'PENDING_REVIEW' : moderationStatus.value,
+        page: 1,
+        keepNote: true,
+      })
+    } catch (failure: unknown) {
+      if (session !== current) return
+      moderationError.value =
+        (failure instanceof ApiError && failure.message) || '存量仓库扫描失败，请稍后重试。'
+    } finally {
+      if (session === current) moderationScanning.value = false
+    }
+  }
+
   /**
    * 登录初始化编排：公开只读简报可并行加载，管理读接口严格串行（并发=1），
    * 为屋主在进页瞬间点击「更新本期日报」或「生成简报」预留 1 个实时并发槽位。
@@ -796,6 +919,8 @@ export function useTrendOwner() {
     await refreshScheduleStatus()
     if (session !== current) return
     await refreshPeriodBoardStatus()
+    if (session !== current) return
+    await refreshModerationList()
   }
 
   watch(
@@ -824,6 +949,9 @@ export function useTrendOwner() {
     briefingPeriodKey,
     scheduleStatus,
     periodBoardStatus,
+    moderationList,
+    moderationStatus,
+    moderationPage,
     intent,
     knownJobId,
     jobBusy,
@@ -834,13 +962,18 @@ export function useTrendOwner() {
     briefingGenerating,
     periodBoardBusy,
     periodBoardSyncingType,
+    moderationBusy,
+    moderationScanning,
+    moderationActingKey,
     jobError,
     briefingError,
     scheduleError,
     periodBoardError,
+    moderationError,
     submissionNote,
     briefingNote,
     periodBoardNote,
+    moderationNote,
     active,
     waiting,
     jobQueryWaiting,
@@ -854,5 +987,8 @@ export function useTrendOwner() {
     generateBriefing,
     refreshPeriodBoardStatus,
     syncPeriodBoard,
+    refreshModerationList,
+    decideModerationRepo,
+    scanExistingModerationRepos,
   }
 }

@@ -388,6 +388,19 @@ test('TrendOwnerView.vue 3 分区底线导航、?tab= 深链与历史任务联�
       latestWeekly: null,
       latestMonthly: null,
     }),
+    moderationList: ref({
+      tableAvailable: true,
+      pendingCount: 1,
+      blockedCount: 0,
+      approvedCount: 0,
+      status: 'PENDING_REVIEW',
+      page: 1,
+      size: 20,
+      total: 1,
+      hasMore: false,
+      items: [],
+    }),
+    moderationStatus: ref('PENDING_REVIEW'),
     intent: ref(null),
     knownJobId: ref('11111111-2222-4333-8444-555555555555'),
     jobBusy: ref(false),
@@ -398,13 +411,18 @@ test('TrendOwnerView.vue 3 分区底线导航、?tab= 深链与历史任务联�
     briefingGenerating: ref(false),
     periodBoardBusy: ref(false),
     periodBoardSyncingType: ref(null),
+    moderationBusy: ref(false),
+    moderationScanning: ref(false),
+    moderationActingKey: ref(null),
     jobError: ref(''),
     briefingError: ref(''),
     scheduleError: ref(''),
     periodBoardError: ref(''),
+    moderationError: ref(''),
     submissionNote: ref(''),
     briefingNote: ref(''),
     periodBoardNote: ref(''),
+    moderationNote: ref(''),
     active: ref(false),
     waiting: ref(false),
     jobQueryWaiting: ref(false),
@@ -420,6 +438,9 @@ test('TrendOwnerView.vue 3 分区底线导航、?tab= 深链与历史任务联�
     generateBriefing: () => {},
     refreshPeriodBoardStatus: () => {},
     syncPeriodBoard: () => {},
+    refreshModerationList: () => {},
+    decideModerationRepo: () => Promise.resolve(true),
+    scanExistingModerationRepos: () => {},
   }
   patchGlobal(t, '__ownerViewRoute', route)
   patchGlobal(t, '__ownerViewRouter', mockRouter)
@@ -491,6 +512,10 @@ test('TrendOwnerView.vue 3 分区底线导航、?tab= 深链与历史任务联�
     import { h } from '${import.meta.resolve('vue')}'
     export default { render() { return h('div', { class: 'stub-period' }, 'stub-period') } }
   `)
+  const fakeModerationStub = dataUrl(`
+    import { h } from '${import.meta.resolve('vue')}'
+    export default { render() { return h('div', { class: 'stub-moderation' }, '内容治理工作台') } }
+  `)
   const ownerConsoleUrl = await typeScriptModuleUrl(
     new URL('../../src/features/trend/ownerConsole.ts', import.meta.url),
   )
@@ -512,6 +537,7 @@ test('TrendOwnerView.vue 3 分区底线导航、?tab= 深链与历史任务联�
       "'../features/trend/TrendScheduleCard.vue'": `'${fakeScheduleStub}'`,
       "'../features/trend/TrendBriefingControl.vue'": `'${fakeBriefingStub}'`,
       "'../features/trend/TrendPeriodBoardControl.vue'": `'${fakePeriodStub}'`,
+      "'../features/trend/TrendModerationPanel.vue'": `'${fakeModerationStub}'`,
       "'../features/trend/ownerConsole'": `'${ownerConsoleUrl}'`,
       "'../features/trend/useTrendOwner'": `'${fakeUseOwner}'`,
       "'../api/loginReadiness'": `'${fakeLoginReadiness}'`,
@@ -524,11 +550,11 @@ test('TrendOwnerView.vue 3 分区底线导航、?tab= 深链与历史任务联�
   const { root } = mountHeadless(t, Comp)
   await nextTick()
 
-  // 1. 默认落在「日常发布」Tab：展示 3 个底线标签、4 格速览、可折叠任务卡、周月榜与简报，不渲染自动调度卡。
+  // 1. 默认落在「日常发布」Tab：展示 3 个底线标签（内容治理带 1 项待核查徽标）、4 格速览、可折叠任务卡。
   const tabs = findAll(root, (n) => n.tag === 'button' && n.props.role === 'tab')
   assert.deepEqual(
-    tabs.map((b) => collectText(b).trim()),
-    ['日常发布', '自动调度', '内容治理'],
+    tabs.map((b) => collectText(b).replace(/\s+/g, '')),
+    ['日常发布', '自动调度', '内容治理1'],
   )
   assert.equal(tabs[0].props['aria-selected'], true)
   assert.equal(findAll(root, (n) => String(n.props.class ?? '').includes('overview-card')).length, 4)

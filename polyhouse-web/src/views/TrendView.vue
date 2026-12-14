@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
-import { ElButton, ElIcon } from 'element-plus'
+import { ElButton, ElDialog, ElIcon, ElMessage } from 'element-plus'
 import { Back, TopRight } from '@element-plus/icons-vue'
+import { ApiError } from '../api/index'
 import {
   formatPeriodBoardLabel,
   isTrendDate,
   isTrendMonthlyKey,
   isTrendWeeklyKey,
+  submitTrendModerationDecision,
   trendArchiveSorts,
   type TrendArchiveSort,
   type TrendPeriodBoard,
   type TrendPeriodBoardType,
+  type TrendProject,
   type TrendWindowCycle,
   type TrendWindowDays,
 } from '../api/trend'
@@ -48,7 +51,7 @@ import {
   UNCATEGORIZED,
   type TrendCategoryFilter,
 } from '../features/trend/presentation'
-import { useTrendEdition } from '../features/trend/useTrendEdition'
+import { clearTrendEditionCache, useTrendEdition } from '../features/trend/useTrendEdition'
 import type { ArchiveQueryPatch } from '../features/trend/TrendArchiveCatalog.vue'
 import TrendProjectEntry from '../features/trend/TrendProjectEntry.vue'
 import TrendRssDialog from '../features/trend/TrendRssDialog.vue'
@@ -548,6 +551,57 @@ const entryHrefs = computed(() => {
 function ordinaryClick(event: MouseEvent) {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 }
+const blockTarget = ref<TrendProject | null>(null)
+const blockNote = ref('')
+const blockingRepo = ref(false)
+const blockRepoError = ref('')
+const blockDialogVisible = computed({
+  get: () => blockTarget.value !== null,
+  set: (visible: boolean) => {
+    if (!visible && !blockingRepo.value) blockTarget.value = null
+  },
+})
+
+function openDetailBlockDialog(target: TrendProject): void {
+  if (!owner.value) return
+  blockTarget.value = target
+  blockNote.value = ''
+  blockRepoError.value = ''
+}
+
+function onBlockNoteInput(event: Event): void {
+  blockNote.value = (event.target as HTMLInputElement | null)?.value ?? ''
+}
+
+async function confirmDetailBlock(): Promise<void> {
+  const target = blockTarget.value
+  if (!target || blockingRepo.value || !user.token) return
+  blockingRepo.value = true
+  blockRepoError.value = ''
+  try {
+    const res = await submitTrendModerationDecision(user.token, {
+      repositoryId: target.repositoryId ?? undefined,
+      fullName: target.fullName,
+      action: 'BLOCK',
+      note: blockNote.value.trim() || undefined,
+    })
+    if (!res.tableAvailable) {
+      blockRepoError.value = res.message
+      return
+    }
+    clearTrendEditionCache()
+    blockTarget.value = null
+    ElMessage.success(`已屏蔽 ${target.fullName}，可在星潮发布台「内容治理」随时恢复`)
+    await router.replace(directoryLocation(selectedDate.value, ''))
+    void loadReport()
+  } catch (failure: unknown) {
+    blockRepoError.value =
+      (failure instanceof ApiError && failure.message) || '屏蔽操作失败，请稍后重试。'
+  } finally {
+    blockingRepo.value = false
+  }
+}
+
 async function openProject(event: MouseEvent, name: string, targetDate?: string) {
   if (!ordinaryClick(event)) return
   if (!isArchiveView.value && !isPeriodBoardView.value && !isAnnualWindowView.value && !report.value)
@@ -1401,11 +1455,13 @@ watch(
           <RouterView
             :project="project"
             :report="report"
+            :is-owner="owner"
             :resolve-history-href="
               (targetDate: string, targetName: string) =>
                 router.resolve(detailLocation(targetName, targetDate)).href
             "
             @open-history-date="openHistoryDate"
+            @request-block="openDetailBlockDialog"
           />
           <TrendSiblingNav
             v-if="neighbors"
@@ -1437,6 +1493,39 @@ watch(
         </div>
       </section>
       <TrendRssDialog :open="rssDialogOpen" @close="closeRssDialog" />
+      <ElDialog
+        v-if="owner"
+        v-model="blockDialogVisible"
+        title="屏蔽此仓库？"
+        width="min(440px, calc(100vw - 32px))"
+        :close-on-click-modal="false"
+      >
+        <p v-if="blockTarget" class="block-dialog-copy">
+          确认将 <strong>{{ blockTarget.fullName }}</strong> 加入屏蔽列表？屏蔽后将立即从全站日刊、周/月榜、开源资料库、风向与
+          RSS 中隐藏，且未来重上榜自动跳过不产生 AI 费用。历史原件不会被删除，随时可在「星潮发布台 → 内容治理」一键恢复。
+        </p>
+        <label class="block-note-field">
+          <span>备注（可选）</span>
+          <input
+            :value="blockNote"
+            type="text"
+            class="block-note-input"
+            maxlength="200"
+            placeholder="记录屏蔽原因，便于后续核对"
+            autocomplete="off"
+            @input="onBlockNoteInput"
+          />
+        </label>
+        <p v-if="blockRepoError" class="block-error" role="alert">{{ blockRepoError }}</p>
+        <template #footer>
+          <div class="block-dialog-actions">
+            <ElButton :disabled="blockingRepo" @click="blockDialogVisible = false">取消</ElButton>
+            <ElButton type="danger" :loading="blockingRepo" @click="confirmDetailBlock">
+              确认屏蔽
+            </ElButton>
+          </div>
+        </template>
+      </ElDialog>
     </div>
   </div>
 </template>
@@ -1447,6 +1536,49 @@ watch(
   color: var(--st-ink);
   min-height: 65vh;
   padding: 24px 0 64px;
+}
+.block-dialog-copy {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--st-ink);
+  overflow-wrap: anywhere;
+}
+.block-note-field {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--st-ink-deep);
+}
+.block-note-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 8px;
+  background: var(--st-card);
+  color: var(--st-ink-deep);
+  font-family: inherit;
+  font-size: 14px;
+}
+.block-note-input:focus {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.block-error {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--st-bad-ink);
+}
+.block-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .sheet {
   width: min(1110px, calc(100% - 48px));
