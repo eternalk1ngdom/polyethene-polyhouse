@@ -691,12 +691,39 @@ export function useTrendOwner() {
     }
   }
 
+  function isTransientSyncDisconnect(failure: unknown): boolean {
+    if (!(failure instanceof ApiError)) return false
+    return (
+      failure.status === 0 ||
+      failure.status === 502 ||
+      failure.status === 503 ||
+      failure.status === 504
+    )
+  }
+
+  function hasPeriodSummaryProgressed(
+    before: TrendPeriodBoardAdminStatus['latestWeekly'],
+    after: TrendPeriodBoardAdminStatus['latestWeekly'],
+  ): boolean {
+    if (!after) return false
+    if (!before) return true
+    if (after.periodKey !== before.periodKey) return true
+    if (after.publishedAt !== before.publishedAt) return true
+    const beforeFilled = before.reusedInsightCount + before.freshInsightCount
+    const afterFilled = after.reusedInsightCount + after.freshInsightCount
+    return afterFilled > beforeFilled
+  }
+
   async function syncPeriodBoard(boardType: TrendPeriodBoardType): Promise<void> {
     const current = session
     if (!current || periodBoardSyncingType.value) return
     periodBoardSyncingType.value = boardType
     periodBoardError.value = ''
     periodBoardNote.value = ''
+    const beforeSummary =
+      boardType === 'WEEKLY'
+        ? (periodBoardStatus.value?.latestWeekly ?? null)
+        : (periodBoardStatus.value?.latestMonthly ?? null)
     try {
       const result = await runManaged(current, () =>
         syncTrendPeriodBoard(current.token, boardType, current.requests.signal),
@@ -721,6 +748,32 @@ export function useTrendOwner() {
         periodBoardError.value = failure.retryAfterSeconds
           ? `操作冷却中，请约 ${failure.retryAfterSeconds} 秒后再试。`
           : '操作过于频繁，请稍后再试。'
+      } else if (isTransientSyncDisconnect(failure)) {
+        // 长耗时补读在客户端或网关断连后，服务端可能已在后台落库；立即静默回刷一次服务端状态对账。
+        try {
+          const reconciled = await runManaged(current, () =>
+            getTrendPeriodBoardStatus(current.token, current.requests.signal),
+          )
+          if (session !== current) return
+          if (reconciled) {
+            periodBoardStatus.value = reconciled
+            const afterSummary =
+              boardType === 'WEEKLY' ? reconciled.latestWeekly : reconciled.latestMonthly
+            if (hasPeriodSummaryProgressed(beforeSummary, afterSummary)) {
+              clearTrendEditionCache()
+              periodBoardError.value = ''
+              periodBoardNote.value = '连接虽曾超时，但服务端已完成归档并自动同步最新状态。'
+              return
+            }
+            periodBoardError.value =
+              '请求等待超时，服务端可能仍在后台补读中，请稍候点击「刷新状态」确认。'
+            return
+          }
+        } catch {
+          if (session !== current) return
+        }
+        periodBoardError.value =
+          '连接中断或等待超时，服务端可能仍在后台处理，请稍候点击「刷新状态」确认。'
       } else {
         periodBoardError.value =
           (failure instanceof ApiError && failure.message) || '周期榜同步失败，请稍后重试。'

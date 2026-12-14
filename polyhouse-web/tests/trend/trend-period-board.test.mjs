@@ -167,6 +167,48 @@ test('官方周/月榜期号校验、格式化与严格解码器边界（表驱�
     })
     await assert.rejects(() => mod.getTrendPeriodBoard('WEEKLY'), /来源地址不受支持/)
   })
+
+  await t.test('syncTrendPeriodBoard 显式配置 180 秒长超时，避免补齐多篇解读时被 12 秒默认超时误断', async () => {
+    const adminCalls = []
+    patchGlobal(t, '__periodBoardAdminApi', {
+      calls: adminCalls,
+      impl: async () => ({
+        outcome: 'PUBLISHED',
+        message: '已原位补齐',
+        summary: {
+          boardType: 'WEEKLY',
+          periodKey: '2026-W51',
+          capturedAt: '2026-12-14T00:00:00Z',
+          publishedAt: '2026-12-14T00:05:00Z',
+          itemCount: 18,
+          reusedInsightCount: 11,
+          freshInsightCount: 7,
+          newFaceCount: 7,
+        },
+      }),
+    })
+    const fakeIdx = dataUrl(`
+      export function isRecord(v) { return typeof v === 'object' && v !== null && !Array.isArray(v) }
+      export class ApiError extends Error {}
+      export async function apiRequest(config, decode, token) {
+        globalThis.__periodBoardAdminApi.calls.push({ config, token })
+        return decode(await globalThis.__periodBoardAdminApi.impl(config, token))
+      }
+    `)
+    const codecUrl = await typeScriptModuleUrl(
+      new URL('../../src/api/trendCodec.ts', import.meta.url),
+      { "'./index'": `'${fakeIdx}'` },
+    )
+    const adminUrl = await typeScriptModuleUrl(
+      new URL('../../src/api/trendAdmin.ts', import.meta.url),
+      { "'./index'": `'${fakeIdx}'`, "'./trendCodec'": `'${codecUrl}'` },
+    )
+    const { syncTrendPeriodBoard } = await import(adminUrl)
+    const res = await syncTrendPeriodBoard('owner-token', 'WEEKLY')
+    assert.equal(res.outcome, 'PUBLISHED')
+    assert.equal(adminCalls[0].config.timeout, 180_000)
+    assert.equal(adminCalls[0].config.method, 'POST')
+  })
 })
 
 async function setupPeriodBoardComponents(t, initialResponse) {

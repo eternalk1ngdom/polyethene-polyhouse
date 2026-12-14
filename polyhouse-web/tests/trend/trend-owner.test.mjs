@@ -1178,3 +1178,115 @@ test('useTrendOwner 发布新日报或生成新简报后主动清空星潮只读
     })
   }
 })
+
+test('useTrendOwner 周/月榜同步超时后自动静默对账，区分已完成与后台仍在进行（表驱动）', async (t) => {
+  const initialWeekly = {
+    boardType: 'WEEKLY',
+    periodKey: '2026-W51',
+    capturedAt: '2026-12-14T12:56:00Z',
+    publishedAt: '2026-12-14T12:58:00Z',
+    itemCount: 18,
+    reusedInsightCount: 11,
+    freshInsightCount: 5,
+    newFaceCount: 7,
+  }
+  const completedWeekly = {
+    ...initialWeekly,
+    publishedAt: '2026-12-14T14:19:00Z',
+    freshInsightCount: 7,
+  }
+
+  const cases = [
+    {
+      name: '超时但服务端其实已补齐：自动刷新为齐全态、清零报错、提示已同步并清空只读缓存',
+      reconcileImpl: async () => ({
+        tableAvailable: true,
+        moduleEnabled: true,
+        autoEnabled: false,
+        autoConfigured: false,
+        schedulePaused: false,
+        maxNewInsightsPerRun: 25,
+        currentWeeklyPeriod: '2026-W51',
+        currentMonthlyPeriod: '2026-12',
+        latestWeekly: completedWeekly,
+        latestMonthly: null,
+      }),
+      expectFreshCount: 7,
+      expectError: /^$/,
+      expectNote: /自动同步最新状态/,
+      expectCacheClears: 1,
+    },
+    {
+      name: '超时且服务端尚未落库：不误报网络不可用，温和提示稍候点击刷新状态确认',
+      reconcileImpl: async () => ({
+        tableAvailable: true,
+        moduleEnabled: true,
+        autoEnabled: false,
+        autoConfigured: false,
+        schedulePaused: false,
+        maxNewInsightsPerRun: 25,
+        currentWeeklyPeriod: '2026-W51',
+        currentMonthlyPeriod: '2026-12',
+        latestWeekly: initialWeekly,
+        latestMonthly: null,
+      }),
+      expectFreshCount: 5,
+      expectError: /后台补读中.*刷新状态/,
+      expectNote: /^$/,
+      expectCacheClears: 0,
+    },
+    {
+      name: '超时且对账请求亦中断：安全兜底提示并解除按钮加载态',
+      reconcileImpl: async () => {
+        throw new Error('still-offline')
+      },
+      expectFreshCount: 5,
+      expectError: /连接中断或等待超时.*刷新状态/,
+      expectNote: /^$/,
+      expectCacheClears: 0,
+    },
+  ]
+
+  for (const item of cases) {
+    await t.test(item.name, async (st) => {
+      const { useTrendOwner, state, ApiError } = await setupOwnerHarness(st)
+      let statusCalls = 0
+      state.handlers.getTrendPeriodBoardStatus = async () => {
+        statusCalls += 1
+        if (statusCalls === 1) {
+          return {
+            tableAvailable: true,
+            moduleEnabled: true,
+            autoEnabled: false,
+            autoConfigured: false,
+            schedulePaused: false,
+            maxNewInsightsPerRun: 25,
+            currentWeeklyPeriod: '2026-W51',
+            currentMonthlyPeriod: '2026-12',
+            latestWeekly: initialWeekly,
+            latestMonthly: null,
+          }
+        }
+        return item.reconcileImpl()
+      }
+      state.handlers.syncTrendPeriodBoard = async () => {
+        throw new ApiError('暂时无法连接服务，请检查网络后重试', 0)
+      }
+
+      const scope = effectScope()
+      st.after(() => scope.stop())
+      const owner = scope.run(() => useTrendOwner())
+      await flushMicrotasks()
+      assert.equal(owner.periodBoardStatus.value?.latestWeekly?.freshInsightCount, 5)
+
+      await owner.syncPeriodBoard('WEEKLY')
+      await flushMicrotasks()
+
+      assert.equal(owner.periodBoardSyncingType.value, null)
+      assert.equal(owner.periodBoardStatus.value?.latestWeekly?.freshInsightCount, item.expectFreshCount)
+      assert.match(owner.periodBoardError.value, item.expectError)
+      assert.match(owner.periodBoardNote.value, item.expectNote)
+      assert.equal(state.cacheClears, item.expectCacheClears)
+    })
+  }
+})

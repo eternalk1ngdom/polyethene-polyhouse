@@ -262,14 +262,23 @@ export function getTrendPeriodBoardStatus(
   )
 }
 
-/** 屋主手动立即采编当期官方周榜或月榜（同周期幂等防重，共享 10 元月预算硬锁）。 */
+/** 周/月榜采编与缺稿补读需串行拉取 README 并调用模型（最多 25 仓），独立放宽至 180 秒避免 12 秒全局默认超时误断。 */
+const PERIOD_BOARD_SYNC_TIMEOUT_MS = 180_000
+
+/** 屋主手动立即采编或原位补齐当期周榜/月榜（同周期幂等防重，共享 10 元月预算硬锁）。 */
 export function syncTrendPeriodBoard(
   token: string,
   boardType: TrendPeriodBoardType,
   signal?: AbortSignal,
 ): Promise<TrendPeriodBoardSyncResult> {
   return apiRequest(
-    { url: '/manage/trend/period-boards/sync', method: 'POST', data: { boardType }, signal },
+    {
+      url: '/manage/trend/period-boards/sync',
+      method: 'POST',
+      data: { boardType },
+      signal,
+      timeout: PERIOD_BOARD_SYNC_TIMEOUT_MS,
+    },
     periodBoardSyncResult,
     token,
   )
