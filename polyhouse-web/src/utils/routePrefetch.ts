@@ -14,6 +14,7 @@ export type PrefetchKey =
   | '/trend-detail'
   | '/trend-window'
   | '/trend-archive'
+  | '/trend-period-board'
   | '/replace'
   | '/targetkb'
 
@@ -32,6 +33,9 @@ export const loadTrendWindowOverview = () => import('../features/trend/TrendWind
 /** 精确类型的全站开源资料库异步加载器，供 TrendView 按需拆包与悬停预取共用。 */
 export const loadTrendArchiveCatalog = () => import('../features/trend/TrendArchiveCatalog.vue')
 
+/** 精确类型的官方周/月榜异步加载器，仅在用户切至周榜或月榜时按需加载。 */
+export const loadTrendPeriodBoardView = () => import('../features/trend/TrendPeriodBoardView.vue')
+
 /** 共享单实例模块加载表：路由表与意向预取复用同一份动态导入，避免重复触发。 */
 export const routeLoaders: Readonly<Record<PrefetchKey, RouteModuleLoader>> = {
   '/account': () => import('../views/AccountView.vue'),
@@ -39,6 +43,7 @@ export const routeLoaders: Readonly<Record<PrefetchKey, RouteModuleLoader>> = {
   '/trend-detail': () => import('../features/trend/TrendProjectDetail.vue'),
   '/trend-window': loadTrendWindowOverview,
   '/trend-archive': loadTrendArchiveCatalog,
+  '/trend-period-board': loadTrendPeriodBoardView,
   '/replace': () => import('../views/PolyReplaceView.vue'),
   '/targetkb': () => import('../views/TargetKbView.vue'),
 }

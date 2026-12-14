@@ -136,6 +136,32 @@ async function setupOwnerHarness(t, initialUser) {
         charged: false,
         briefing: makeBriefing(),
       }),
+      getTrendPeriodBoardStatus: async () => ({
+        tableAvailable: true,
+        moduleEnabled: true,
+        autoEnabled: true,
+        autoConfigured: true,
+        schedulePaused: false,
+        maxNewInsightsPerRun: 5,
+        currentWeeklyPeriod: '2026-W51',
+        currentMonthlyPeriod: '2026-12',
+        latestWeekly: null,
+        latestMonthly: null,
+      }),
+      syncTrendPeriodBoard: async (_t, boardType) => ({
+        outcome: 'PUBLISHED',
+        message: '已发布',
+        summary: {
+          boardType,
+          periodKey: boardType === 'WEEKLY' ? '2026-W51' : '2026-12',
+          capturedAt: '2026-12-14T00:00:00Z',
+          publishedAt: '2026-12-14T00:01:00Z',
+          itemCount: 10,
+          reusedInsightCount: 6,
+          freshInsightCount: 4,
+          newFaceCount: 4,
+        },
+      }),
     },
   }
   patchGlobal(t, '__ownerHarness', state)
@@ -186,6 +212,16 @@ async function setupOwnerHarness(t, initialUser) {
     export function generateTrendBriefing(token, anchorDate, signal) {
       return managed('generateTrendBriefing', () =>
         h().handlers.generateTrendBriefing(token, anchorDate, signal),
+      )
+    }
+    export function getTrendPeriodBoardStatus(token, signal) {
+      return managed('getTrendPeriodBoardStatus', () =>
+        h().handlers.getTrendPeriodBoardStatus(token, signal),
+      )
+    }
+    export function syncTrendPeriodBoard(token, boardType, signal) {
+      return managed('syncTrendPeriodBoard', () =>
+        h().handlers.syncTrendPeriodBoard(token, boardType, signal),
       )
     }
   `)

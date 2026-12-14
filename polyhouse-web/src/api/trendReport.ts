@@ -920,3 +920,154 @@ export function searchTrendArchive(
     archiveSearchResult,
   )
 }
+
+export const trendPeriodBoardTypes = ['WEEKLY', 'MONTHLY'] as const
+export type TrendPeriodBoardType = (typeof trendPeriodBoardTypes)[number]
+
+const periodBoardStatuses = ['READY', 'EMPTY', 'NOT_FOUND', 'BOARD_UNAVAILABLE'] as const
+export type TrendPeriodBoardStatus = (typeof periodBoardStatuses)[number]
+
+const periodBoardInsightStatuses = ['REUSED', 'ANALYZED', 'BRIEF_ONLY'] as const
+export type TrendPeriodBoardInsightStatus = (typeof periodBoardInsightStatuses)[number]
+
+/** GitHub 官方周榜/月榜单条展示数据。 */
+export interface TrendPeriodBoardItem {
+  rankNum: number
+  repositoryId: string | null
+  fullName: string
+  repoUrl: string
+  description: string | null
+  primaryLanguage: string | null
+  totalStars: number | null
+  starsAdded: number | null
+  forksCount: number | null
+  seenInDailyArchive: boolean
+  latestDailyPeriod: string | null
+  insightStatus: TrendPeriodBoardInsightStatus
+  insight: TrendInsight | null
+}
+
+/** GitHub 官方周榜/月榜只读返回视图。 */
+export interface TrendPeriodBoard {
+  status: TrendPeriodBoardStatus
+  boardType: TrendPeriodBoardType
+  periodKey: string | null
+  capturedAt: string | null
+  publishedAt: string | null
+  sourceUrl: string | null
+  itemCount: number
+  reusedInsightCount: number
+  freshInsightCount: number
+  newFaceCount: number
+  availablePeriods: string[]
+  items: TrendPeriodBoardItem[]
+}
+
+const WEEKLY_PERIOD_RE = /^20[2-9]\d-W(?:0[1-9]|[1-4]\d|5[0-3])$/
+const MONTHLY_PERIOD_RE = /^20[2-9]\d-(?:0[1-9]|1[0-2])$/
+
+/** 判断字符串是否为合法的官方周榜期号（YYYY-Www）。 */
+export function isTrendWeeklyKey(value: unknown): value is string {
+  return typeof value === 'string' && WEEKLY_PERIOD_RE.test(value)
+}
+
+/** 判断字符串是否为合法的官方月榜期号（YYYY-MM）。 */
+export function isTrendMonthlyKey(value: unknown): value is string {
+  return typeof value === 'string' && MONTHLY_PERIOD_RE.test(value)
+}
+
+/** 按榜单类型校验期号格式是否合法。 */
+export function isTrendPeriodBoardKey(boardType: TrendPeriodBoardType, value: unknown): value is string {
+  return boardType === 'WEEKLY' ? isTrendWeeklyKey(value) : isTrendMonthlyKey(value)
+}
+
+/** 将官方周/月榜期号格式化为中文可读标签（如 2026 第 50 周 / 2026 年 12 月）。 */
+export function formatPeriodBoardLabel(boardType: TrendPeriodBoardType, periodKey: string | null): string {
+  if (!periodKey) return boardType === 'WEEKLY' ? '最新一周' : '最新一月'
+  if (boardType === 'WEEKLY' && isTrendWeeklyKey(periodKey)) {
+    const [year, weekPart] = periodKey.split('-W')
+    return `${year} 第 ${Number(weekPart)} 周`
+  }
+  if (boardType === 'MONTHLY' && isTrendMonthlyKey(periodKey)) {
+    const [year, monthPart] = periodKey.split('-')
+    return `${year} 年 ${Number(monthPart)} 月`
+  }
+  return periodKey
+}
+
+function periodKeyString(boardType: TrendPeriodBoardType, value: unknown): string {
+  const raw = text(value)
+  if (!isTrendPeriodBoardKey(boardType, raw)) {
+    throw new Error('官方周期榜期号格式异常')
+  }
+  return raw
+}
+
+function periodBoardItem(value: unknown): TrendPeriodBoardItem {
+  const row = object(value)
+  const { fullName, repoUrl } = repoIdentity(row)
+  return {
+    rankNum: whole(row.rankNum),
+    repositoryId: optional(row.repositoryId, text),
+    fullName,
+    repoUrl,
+    description: optional(row.description, text),
+    primaryLanguage: optional(row.primaryLanguage, text),
+    totalStars: optional(row.totalStars, whole),
+    starsAdded: optional(row.starsAdded, whole),
+    forksCount: optional(row.forksCount, whole),
+    seenInDailyArchive: truth(row.seenInDailyArchive),
+    latestDailyPeriod: optional(row.latestDailyPeriod, date),
+    insightStatus: choice(row.insightStatus, periodBoardInsightStatuses),
+    insight: optional(row.insight, insight),
+  }
+}
+
+function periodBoardSourceUrl(value: unknown): string {
+  const url = text(value)
+  if (
+    url !== 'https://github.com/trending?since=weekly' &&
+    url !== 'https://github.com/trending?since=monthly'
+  ) {
+    throw new Error('官方周期榜来源地址不受支持')
+  }
+  return url
+}
+
+function periodBoard(value: unknown): TrendPeriodBoard {
+  const row = object(value)
+  const boardType = choice(row.boardType, trendPeriodBoardTypes)
+  return {
+    status: choice(row.status, periodBoardStatuses),
+    boardType,
+    periodKey: optional(row.periodKey, (v) => periodKeyString(boardType, v)),
+    capturedAt: optional(row.capturedAt, instant),
+    publishedAt: optional(row.publishedAt, instant),
+    sourceUrl: optional(row.sourceUrl, periodBoardSourceUrl),
+    itemCount: whole(row.itemCount),
+    reusedInsightCount: whole(row.reusedInsightCount),
+    freshInsightCount: whole(row.freshInsightCount),
+    newFaceCount: whole(row.newFaceCount),
+    availablePeriods: list(row.availablePeriods, 52, (v) => periodKeyString(boardType, v)),
+    items: list(row.items, 25, periodBoardItem),
+  }
+}
+
+/** 公开只读查询 GitHub 官方周榜或月榜快照（旧库未迁 006 时安全返回 BOARD_UNAVAILABLE）。 */
+export function getTrendPeriodBoard(
+  boardType: TrendPeriodBoardType,
+  periodKey?: string,
+  signal?: AbortSignal,
+): Promise<TrendPeriodBoard> {
+  return apiRequest(
+    {
+      url: '/trend/period-board',
+      params: {
+        boardType,
+        periodKey: periodKey || undefined,
+      },
+      signal,
+    },
+    periodBoard,
+  )
+}

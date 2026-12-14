@@ -7,6 +7,7 @@ import { starTide } from '../config/starTide'
 import TrendTaskProgress from '../features/trend/TrendTaskProgress.vue'
 import TrendScheduleCard from '../features/trend/TrendScheduleCard.vue'
 import TrendBriefingControl from '../features/trend/TrendBriefingControl.vue'
+import TrendPeriodBoardControl from '../features/trend/TrendPeriodBoardControl.vue'
 import { useTrendOwner } from '../features/trend/useTrendOwner'
 import { usesExternalLoginApi } from '../api/loginReadiness'
 import { useAccountUiStore } from '../stores/useAccountUiStore'
@@ -31,6 +32,7 @@ const {
   briefing,
   briefingPeriodKey,
   scheduleStatus,
+  periodBoardStatus,
   intent,
   knownJobId,
   jobBusy,
@@ -39,11 +41,15 @@ const {
   scheduleBusy,
   scheduleToggling,
   briefingGenerating,
+  periodBoardBusy,
+  periodBoardSyncingType,
   jobError,
   briefingError,
   scheduleError,
+  periodBoardError,
   submissionNote,
   briefingNote,
+  periodBoardNote,
   active,
   waiting,
   jobQueryWaiting,
@@ -55,6 +61,8 @@ const {
   refreshScheduleStatus,
   toggleSchedulePaused,
   generateBriefing,
+  refreshPeriodBoardStatus,
+  syncPeriodBoard,
 } = useTrendOwner()
 
 const selectedJobId = computed(() => (intent.value ? null : (job.value?.jobId ?? knownJobId.value)))
@@ -156,6 +164,15 @@ const autoBriefingMissingHint = computed(
           @refresh="refreshScheduleStatus"
           @toggle-pause="toggleSchedulePaused"
           @select-job="selectJob"
+        />
+        <TrendPeriodBoardControl
+          :status="periodBoardStatus"
+          :busy="periodBoardBusy"
+          :syncing-type="periodBoardSyncingType"
+          :error="periodBoardError"
+          :note="periodBoardNote"
+          @refresh="refreshPeriodBoardStatus"
+          @sync="syncPeriodBoard"
         />
       </template>
     </div>

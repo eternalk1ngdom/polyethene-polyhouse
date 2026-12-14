@@ -1,5 +1,6 @@
 import { apiRequest } from './index'
 import { choice, date, id, instant, list, object, optional, text, truth, whole } from './trendCodec'
+import { trendPeriodBoardTypes, type TrendPeriodBoardType } from './trendReport'
 
 const jobStates = ['QUEUED', 'RUNNING', 'SUCCEEDED', 'PARTIAL', 'FAILED', 'INTERRUPTED'] as const
 const jobPhases = ['QUEUED', 'COLLECTING', 'ANALYZING', 'PUBLISHING', 'DONE'] as const
@@ -170,6 +171,106 @@ export function setTrendSchedulePaused(
   return apiRequest(
     { url: '/manage/trend/jobs/schedule/pause', method: 'POST', data: { paused }, signal },
     scheduleStatus,
+    token,
+  )
+}
+
+/** 单期官方周/月榜轻量摘要。 */
+export interface TrendPeriodBoardSummary {
+  boardType: TrendPeriodBoardType
+  periodKey: string
+  capturedAt: string
+  publishedAt: string
+  itemCount: number
+  reusedInsightCount: number
+  freshInsightCount: number
+  newFaceCount: number
+}
+
+/** 屋主发布台「官方周/月榜同步」只读状态视图。 */
+export interface TrendPeriodBoardAdminStatus {
+  tableAvailable: boolean
+  moduleEnabled: boolean
+  autoEnabled: boolean
+  autoConfigured: boolean
+  schedulePaused: boolean
+  maxNewInsightsPerRun: number
+  currentWeeklyPeriod: string
+  currentMonthlyPeriod: string
+  latestWeekly: TrendPeriodBoardSummary | null
+  latestMonthly: TrendPeriodBoardSummary | null
+}
+
+const periodBoardSyncOutcomes = ['PUBLISHED', 'ALREADY_EXISTS', 'UNAVAILABLE'] as const
+export type TrendPeriodBoardSyncOutcome = (typeof periodBoardSyncOutcomes)[number]
+
+/** 屋主手动触发官方周/月榜采编后的回执视图。 */
+export interface TrendPeriodBoardSyncResult {
+  outcome: TrendPeriodBoardSyncOutcome
+  message: string
+  summary: TrendPeriodBoardSummary | null
+}
+
+function periodBoardSummary(value: unknown): TrendPeriodBoardSummary {
+  const row = object(value)
+  return {
+    boardType: choice(row.boardType, trendPeriodBoardTypes),
+    periodKey: text(row.periodKey),
+    capturedAt: instant(row.capturedAt),
+    publishedAt: instant(row.publishedAt),
+    itemCount: whole(row.itemCount),
+    reusedInsightCount: whole(row.reusedInsightCount),
+    freshInsightCount: whole(row.freshInsightCount),
+    newFaceCount: whole(row.newFaceCount),
+  }
+}
+
+function periodBoardAdminStatus(value: unknown): TrendPeriodBoardAdminStatus {
+  const row = object(value)
+  return {
+    tableAvailable: truth(row.tableAvailable),
+    moduleEnabled: truth(row.moduleEnabled),
+    autoEnabled: truth(row.autoEnabled),
+    autoConfigured: truth(row.autoConfigured),
+    schedulePaused: truth(row.schedulePaused),
+    maxNewInsightsPerRun: whole(row.maxNewInsightsPerRun),
+    currentWeeklyPeriod: text(row.currentWeeklyPeriod),
+    currentMonthlyPeriod: text(row.currentMonthlyPeriod),
+    latestWeekly: optional(row.latestWeekly, periodBoardSummary),
+    latestMonthly: optional(row.latestMonthly, periodBoardSummary),
+  }
+}
+
+function periodBoardSyncResult(value: unknown): TrendPeriodBoardSyncResult {
+  const row = object(value)
+  return {
+    outcome: choice(row.outcome, periodBoardSyncOutcomes),
+    message: text(row.message),
+    summary: optional(row.summary, periodBoardSummary),
+  }
+}
+
+/** 屋主只读查询官方周/月榜同步状态、最近期号与复用统计。 */
+export function getTrendPeriodBoardStatus(
+  token: string,
+  signal?: AbortSignal,
+): Promise<TrendPeriodBoardAdminStatus> {
+  return apiRequest(
+    { url: '/manage/trend/period-boards/status', signal },
+    periodBoardAdminStatus,
+    token,
+  )
+}
+
+/** 屋主手动立即采编当期官方周榜或月榜（同周期幂等防重，共享 10 元月预算硬锁）。 */
+export function syncTrendPeriodBoard(
+  token: string,
+  boardType: TrendPeriodBoardType,
+  signal?: AbortSignal,
+): Promise<TrendPeriodBoardSyncResult> {
+  return apiRequest(
+    { url: '/manage/trend/period-boards/sync', method: 'POST', data: { boardType }, signal },
+    periodBoardSyncResult,
     token,
   )
 }

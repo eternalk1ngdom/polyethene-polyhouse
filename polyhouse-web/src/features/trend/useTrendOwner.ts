@@ -4,13 +4,17 @@ import {
   generateTrendBriefing,
   getTrendBriefing,
   getTrendJob,
+  getTrendPeriodBoardStatus,
   getTrendScheduleStatus,
   isTrendId,
   setTrendSchedulePaused,
   submitTrendJob,
+  syncTrendPeriodBoard,
   type TrendBriefing,
   type TrendBriefingGenerateOutcome,
   type TrendJob,
+  type TrendPeriodBoardAdminStatus,
+  type TrendPeriodBoardType,
   type TrendScheduleStatus,
 } from '../../api/trend'
 import { useUserStore } from '../../stores/useUserStore'
@@ -77,6 +81,7 @@ export function useTrendOwner() {
   const briefing = ref<TrendBriefing | null>(null)
   const briefingPeriodKey = ref<string | undefined>(undefined)
   const scheduleStatus = ref<TrendScheduleStatus | null>(null)
+  const periodBoardStatus = ref<TrendPeriodBoardAdminStatus | null>(null)
   const intent = ref<string | null>(null)
   const knownJobId = ref<string | null>(null)
   const jobBusy = ref(false)
@@ -85,11 +90,15 @@ export function useTrendOwner() {
   const scheduleBusy = ref(false)
   const scheduleToggling = ref(false)
   const briefingGenerating = ref(false)
+  const periodBoardBusy = ref(false)
+  const periodBoardSyncingType = ref<TrendPeriodBoardType | null>(null)
   const jobError = ref('')
   const briefingError = ref('')
   const scheduleError = ref('')
+  const periodBoardError = ref('')
   const submissionNote = ref('')
   const briefingNote = ref('')
+  const periodBoardNote = ref('')
   const submitWaitUntil = ref(0)
   const jobQueryWaitUntil = ref(0)
   const briefingWaitUntil = ref(0)
@@ -151,6 +160,7 @@ export function useTrendOwner() {
     briefing.value = null
     briefingPeriodKey.value = undefined
     scheduleStatus.value = null
+    periodBoardStatus.value = null
     intent.value = null
     knownJobId.value = null
     jobBusy.value = false
@@ -158,6 +168,10 @@ export function useTrendOwner() {
     scheduleBusy.value = false
     scheduleToggling.value = false
     briefingGenerating.value = false
+    periodBoardBusy.value = false
+    periodBoardSyncingType.value = null
+    periodBoardError.value = ''
+    periodBoardNote.value = ''
     jobError.value = ''
     briefingError.value = ''
     scheduleError.value = ''
@@ -638,6 +652,9 @@ export function useTrendOwner() {
       )
       if (!result || session !== current) return false
       scheduleStatus.value = result
+      if (periodBoardStatus.value) {
+        void refreshPeriodBoardStatus()
+      }
       return true
     } catch (failure: unknown) {
       if (session !== current) return false
@@ -653,6 +670,66 @@ export function useTrendOwner() {
     }
   }
 
+  async function refreshPeriodBoardStatus(): Promise<void> {
+    const current = session
+    if (!current || periodBoardBusy.value) return
+    periodBoardBusy.value = true
+    periodBoardError.value = ''
+    try {
+      const result = await runManaged(current, () =>
+        getTrendPeriodBoardStatus(current.token, current.requests.signal),
+      )
+      if (!result || session !== current) return
+      periodBoardStatus.value = result
+    } catch (failure: unknown) {
+      if (session !== current) return
+      periodBoardError.value =
+        (failure instanceof ApiError && failure.message) ||
+        '暂时无法读取官方周/月榜同步状态，请稍后重试。'
+    } finally {
+      if (session === current) periodBoardBusy.value = false
+    }
+  }
+
+  async function syncPeriodBoard(boardType: TrendPeriodBoardType): Promise<void> {
+    const current = session
+    if (!current || periodBoardSyncingType.value) return
+    periodBoardSyncingType.value = boardType
+    periodBoardError.value = ''
+    periodBoardNote.value = ''
+    try {
+      const result = await runManaged(current, () =>
+        syncTrendPeriodBoard(current.token, boardType, current.requests.signal),
+      )
+      if (!result || session !== current) return
+      periodBoardNote.value = result.message
+      if (result.outcome === 'PUBLISHED') {
+        clearTrendEditionCache()
+      }
+      if (result.summary && periodBoardStatus.value) {
+        periodBoardStatus.value = {
+          ...periodBoardStatus.value,
+          latestWeekly:
+            boardType === 'WEEKLY' ? result.summary : periodBoardStatus.value.latestWeekly,
+          latestMonthly:
+            boardType === 'MONTHLY' ? result.summary : periodBoardStatus.value.latestMonthly,
+        }
+      }
+    } catch (failure: unknown) {
+      if (session !== current) return
+      if (failure instanceof ApiError && failure.status === 429) {
+        periodBoardError.value = failure.retryAfterSeconds
+          ? `操作冷却中，请约 ${failure.retryAfterSeconds} 秒后再试。`
+          : '操作过于频繁，请稍后再试。'
+      } else {
+        periodBoardError.value =
+          (failure instanceof ApiError && failure.message) || '官方周期榜同步失败，请稍后重试。'
+      }
+    } finally {
+      if (session === current) periodBoardSyncingType.value = null
+    }
+  }
+
   /**
    * 登录初始化编排：公开只读简报可并行加载，管理读接口严格串行（并发=1），
    * 为屋主在进页瞬间点击「更新本期日报」或「生成简报」预留 1 个实时并发槽位。
@@ -664,6 +741,8 @@ export function useTrendOwner() {
     }
     if (session !== current) return
     await refreshScheduleStatus()
+    if (session !== current) return
+    await refreshPeriodBoardStatus()
   }
 
   watch(
@@ -691,6 +770,7 @@ export function useTrendOwner() {
     briefing,
     briefingPeriodKey,
     scheduleStatus,
+    periodBoardStatus,
     intent,
     knownJobId,
     jobBusy,
@@ -699,11 +779,15 @@ export function useTrendOwner() {
     scheduleBusy,
     scheduleToggling,
     briefingGenerating,
+    periodBoardBusy,
+    periodBoardSyncingType,
     jobError,
     briefingError,
     scheduleError,
+    periodBoardError,
     submissionNote,
     briefingNote,
+    periodBoardNote,
     active,
     waiting,
     jobQueryWaiting,
@@ -715,5 +799,7 @@ export function useTrendOwner() {
     refreshScheduleStatus,
     toggleSchedulePaused,
     generateBriefing,
+    refreshPeriodBoardStatus,
+    syncPeriodBoard,
   }
 }

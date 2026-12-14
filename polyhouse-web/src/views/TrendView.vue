@@ -2,11 +2,16 @@
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { ElButton, ElIcon } from 'element-plus'
-import { Back, TopRight } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, Back, TopRight } from '@element-plus/icons-vue'
 import {
+  formatPeriodBoardLabel,
   isTrendDate,
+  isTrendMonthlyKey,
+  isTrendWeeklyKey,
   trendArchiveSorts,
   type TrendArchiveSort,
+  type TrendPeriodBoard,
+  type TrendPeriodBoardType,
   type TrendWindowDays,
 } from '../api/trend'
 import ArchiveDatePicker, {
@@ -18,6 +23,7 @@ import { buildTrailingDateRange } from '../core/calendar'
 import { useUserStore } from '../stores/useUserStore'
 import {
   loadTrendArchiveCatalog,
+  loadTrendPeriodBoardView,
   loadTrendWindowOverview,
   prefetchRoute,
 } from '../utils/routePrefetch'
@@ -45,11 +51,13 @@ import TrendRssDialog from '../features/trend/TrendRssDialog.vue'
 import TrendSiblingNav from '../features/trend/TrendSiblingNav.vue'
 import TrendSkeleton from '../features/trend/TrendSkeleton.vue'
 
-// 「趋势风向」与「开源资料库」非日刊首屏必需，按需拆包加载，显著削减首次进入星潮的 JS/CSS 阻塞体积。
+// 「趋势风向」「开源资料库」与「官方周/月榜」非日刊首屏必需，按需拆包加载，显著削减首次进入星潮的 JS/CSS 阻塞体积。
 const TrendWindowOverview = defineAsyncComponent(loadTrendWindowOverview)
 const TrendArchiveCatalog = defineAsyncComponent(loadTrendArchiveCatalog)
+const TrendPeriodBoardView = defineAsyncComponent(loadTrendPeriodBoardView)
 
 type TrendPrimaryView = 'daily' | 'window' | 'archive'
+type TrendBoardKind = 'daily' | 'weekly' | 'monthly'
 
 const route = useRoute()
 const router = useRouter()
@@ -65,6 +73,49 @@ const activeView = computed<TrendPrimaryView>(() => {
 })
 const isWindowView = computed(() => directory.value && activeView.value === 'window')
 const isArchiveView = computed(() => directory.value && activeView.value === 'archive')
+const activeBoardKind = computed<TrendBoardKind>(() => {
+  if (activeView.value !== 'daily') return 'daily'
+  if (route.query.board === 'weekly') return 'weekly'
+  if (route.query.board === 'monthly') return 'monthly'
+  return 'daily'
+})
+const isPeriodBoardView = computed(
+  () => directory.value && activeView.value === 'daily' && activeBoardKind.value !== 'daily',
+)
+const activePeriodBoardType = computed<TrendPeriodBoardType>(() =>
+  activeBoardKind.value === 'monthly' ? 'MONTHLY' : 'WEEKLY',
+)
+const selectedPeriodBoardKey = computed(() => {
+  const raw = typeof route.query.p === 'string' ? route.query.p : ''
+  if (activeBoardKind.value === 'weekly') return isTrendWeeklyKey(raw) ? raw : ''
+  if (activeBoardKind.value === 'monthly') return isTrendMonthlyKey(raw) ? raw : ''
+  return ''
+})
+const loadedPeriodBoard = ref<TrendPeriodBoard | null>(null)
+const periodBoardOptions = computed(() => {
+  const board = loadedPeriodBoard.value
+  if (!board || board.boardType !== activePeriodBoardType.value) return []
+  return board.availablePeriods
+})
+const effectivePeriodBoardKey = computed(() => {
+  if (selectedPeriodBoardKey.value) return selectedPeriodBoardKey.value
+  const board = loadedPeriodBoard.value
+  if (board && board.boardType === activePeriodBoardType.value && board.periodKey) {
+    return board.periodKey
+  }
+  return periodBoardOptions.value[0] ?? ''
+})
+const currentPeriodIndex = computed(() =>
+  effectivePeriodBoardKey.value
+    ? periodBoardOptions.value.indexOf(effectivePeriodBoardKey.value)
+    : -1,
+)
+const canStepOlderPeriod = computed(
+  () =>
+    currentPeriodIndex.value >= 0 &&
+    currentPeriodIndex.value < periodBoardOptions.value.length - 1,
+)
+const canStepNewerPeriod = computed(() => currentPeriodIndex.value > 0)
 const windowDays = computed<TrendWindowDays>(() => (route.query.wdays === '30' ? 30 : 7))
 const edition = computed(() => (directory.value ? route.query.date : route.params.date))
 const {
@@ -138,6 +189,17 @@ const headerMeta = computed(() => {
   if (isArchiveView.value) {
     return {
       subtitle: '开源资料库 · 按项目去重检索全站中文精读',
+      watermark: null,
+    }
+  }
+  if (isPeriodBoardView.value) {
+    const label = formatPeriodBoardLabel(
+      activePeriodBoardType.value,
+      effectivePeriodBoardKey.value || null,
+    )
+    const kindName = activeBoardKind.value === 'weekly' ? 'GitHub 官方周榜' : 'GitHub 官方月榜'
+    return {
+      subtitle: `${kindName} · ${label}`,
       watermark: null,
     }
   }
@@ -315,14 +377,36 @@ const returnView = computed<'window' | 'archive' | undefined>(() =>
       ? 'archive'
       : undefined,
 )
+const returnBoardKind = computed<'weekly' | 'monthly' | undefined>(() =>
+  route.query.board === 'weekly'
+    ? 'weekly'
+    : route.query.board === 'monthly'
+      ? 'monthly'
+      : undefined,
+)
+const returnPeriodBoardKey = computed(() => {
+  const raw = typeof route.query.p === 'string' ? route.query.p : ''
+  if (returnBoardKind.value === 'weekly') return isTrendWeeklyKey(raw) ? raw : ''
+  if (returnBoardKind.value === 'monthly') return isTrendMonthlyKey(raw) ? raw : ''
+  return ''
+})
 /** 从七日风向跳往历史某日站内精读页时，保留原七日风向锚点日以便返回原窗口。 */
 const windowReturnDate = computed(() =>
   isTrendDate(route.query.windowDate) ? route.query.windowDate : '',
 )
 const inWindowContext = computed(() => isWindowView.value || returnView.value === 'window')
 const inArchiveContext = computed(() => isArchiveView.value || returnView.value === 'archive')
-const returnTo = computed(() =>
-  directoryLocation(
+const returnTo = computed(() => {
+  if (returnBoardKind.value) {
+    return {
+      name: starTide.name,
+      query: {
+        board: returnBoardKind.value,
+        p: returnPeriodBoardKey.value || undefined,
+      },
+    }
+  }
+  return directoryLocation(
     returnView.value === 'window' && windowReturnDate.value
       ? windowReturnDate.value
       : selectedDate.value,
@@ -332,8 +416,8 @@ const returnTo = computed(() =>
     returnView.value,
     onlyNew.value,
     onlyRising.value,
-  ),
-)
+  )
+})
 const neighbors = computed(() => {
   if (!report.value || !project.value) return null
   // 从趋势风向或开源资料库进入时沿整期排名连读；从日刊进入时沿当前筛选结果连读，不在结果内则自动退回整期。
@@ -362,6 +446,20 @@ function detailLocation(name: string, targetDate?: string) {
       query: {
         view: 'archive',
         ...archiveQueryFields(),
+      },
+    }
+  }
+  if (isPeriodBoardView.value || returnBoardKind.value) {
+    const board = isPeriodBoardView.value ? activeBoardKind.value : returnBoardKind.value
+    const periodParam = isPeriodBoardView.value
+      ? effectivePeriodBoardKey.value
+      : returnPeriodBoardKey.value
+    return {
+      name: 'star-tide-project',
+      params: { date: period, owner, repo },
+      query: {
+        board: board === 'weekly' || board === 'monthly' ? board : undefined,
+        p: periodParam || undefined,
       },
     }
   }
@@ -398,9 +496,13 @@ function ordinaryClick(event: MouseEvent) {
 }
 async function openProject(event: MouseEvent, name: string, targetDate?: string) {
   if (!ordinaryClick(event)) return
-  if (!isArchiveView.value && !report.value) return
+  if (!isArchiveView.value && !isPeriodBoardView.value && !report.value) return
   event.preventDefault()
   const destination = detailLocation(name, targetDate)
+  if (isPeriodBoardView.value) {
+    await router.push({ ...destination, state: { tideOrigin: router.currentRoute.value.fullPath } })
+    return
+  }
   // 先固定实际期号与当前视图，跨午夜或刷新详情后仍可后退到同一期与原位置。
   const originDate = isWindowView.value
     ? (windowStats.value?.anchorDate ?? report.value?.periodKey ?? '')
@@ -489,6 +591,54 @@ function selectView(view: TrendPrimaryView) {
       onlyRising.value,
     ),
   )
+}
+function selectBoardKind(kind: TrendBoardKind) {
+  if (kind === activeBoardKind.value && activeView.value === 'daily') return
+  if (kind === 'daily') {
+    void router.replace(
+      directoryLocation(
+        selectedDate.value,
+        language.value,
+        category.value,
+        undefined,
+        undefined,
+        onlyNew.value,
+        onlyRising.value,
+      ),
+    )
+    return
+  }
+  loadedPeriodBoard.value = null
+  void router.replace({
+    name: starTide.name,
+    query: {
+      board: kind,
+    },
+  })
+}
+function selectPeriodBoardKey(nextPeriod: string) {
+  if (!isPeriodBoardView.value) return
+  void router.replace({
+    name: starTide.name,
+    query: {
+      board: activeBoardKind.value,
+      p: nextPeriod || undefined,
+    },
+  })
+}
+function handlePeriodBoardSelectChange(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  selectPeriodBoardKey(value)
+}
+function stepPeriodBoard(direction: 'older' | 'newer') {
+  const idx = currentPeriodIndex.value
+  if (idx < 0) return
+  const nextIdx = direction === 'older' ? idx + 1 : idx - 1
+  const target = periodBoardOptions.value[nextIdx]
+  if (target) selectPeriodBoardKey(target)
+}
+function onPeriodBoardLoaded(board: TrendPeriodBoard | null) {
+  loadedPeriodBoard.value = board
 }
 function selectDate(nextDate: string) {
   void router.push(
@@ -645,7 +795,7 @@ watch(
               :aria-selected="activeView === 'daily'"
               @click="selectView('daily')"
             >
-              开源日刊
+              开源榜单
             </button>
             <button
               type="button"
@@ -672,7 +822,47 @@ watch(
               开源资料库
             </button>
           </div>
-          <div v-if="!isArchiveView" class="nav-date">
+          <div v-if="isPeriodBoardView" class="nav-date">
+            <div
+              class="period-switcher"
+              role="group"
+              :aria-label="activeBoardKind === 'weekly' ? '官方周榜期号切换' : '官方月榜期号切换'"
+            >
+              <button
+                type="button"
+                class="period-step-btn"
+                :disabled="!canStepOlderPeriod"
+                aria-label="查看更早一期"
+                @click="stepPeriodBoard('older')"
+              >
+                <ElIcon aria-hidden="true"><ArrowLeft /></ElIcon>
+              </button>
+              <select
+                v-if="periodBoardOptions.length"
+                class="period-select"
+                :aria-label="activeBoardKind === 'weekly' ? '选择周榜期号' : '选择月榜期号'"
+                :value="effectivePeriodBoardKey"
+                @change="handlePeriodBoardSelectChange"
+              >
+                <option v-for="key in periodBoardOptions" :key="key" :value="key">
+                  {{ formatPeriodBoardLabel(activePeriodBoardType, key) }}
+                </option>
+              </select>
+              <span v-else class="period-placeholder">{{
+                formatPeriodBoardLabel(activePeriodBoardType, effectivePeriodBoardKey || null)
+              }}</span>
+              <button
+                type="button"
+                class="period-step-btn"
+                :disabled="!canStepNewerPeriod"
+                aria-label="查看更新一期"
+                @click="stepPeriodBoard('newer')"
+              >
+                <ElIcon aria-hidden="true"><ArrowRight /></ElIcon>
+              </button>
+            </div>
+          </div>
+          <div v-else-if="!isArchiveView" class="nav-date">
             <ArchiveDatePicker
               :model-value="selectedDate"
               :latest-date="effectiveLatestDate"
@@ -696,19 +886,77 @@ watch(
             />
           </div>
         </nav>
+
+        <!-- 「开源榜单」内嵌轻量周期子切换：默认落日榜，保持 3 个顶栏主栏目不膨胀。 -->
+        <div
+          v-if="activeView === 'daily'"
+          class="board-sub-bar"
+          role="tablist"
+          aria-label="开源榜单周期"
+        >
+          <button
+            type="button"
+            role="tab"
+            class="board-sub-pill"
+            :class="{ active: activeBoardKind === 'daily' }"
+            :aria-selected="activeBoardKind === 'daily'"
+            @click="selectBoardKind('daily')"
+          >
+            日榜
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="board-sub-pill"
+            :class="{ active: activeBoardKind === 'weekly' }"
+            :aria-selected="activeBoardKind === 'weekly'"
+            @pointerenter="prefetchRoute('/trend-period-board')"
+            @focus="prefetchRoute('/trend-period-board')"
+            @click="selectBoardKind('weekly')"
+          >
+            官方周榜
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="board-sub-pill"
+            :class="{ active: activeBoardKind === 'monthly' }"
+            :aria-selected="activeBoardKind === 'monthly'"
+            @pointerenter="prefetchRoute('/trend-period-board')"
+            @focus="prefetchRoute('/trend-period-board')"
+            @click="selectBoardKind('monthly')"
+          >
+            官方月榜
+          </button>
+        </div>
       </template>
       <a v-else class="utility back" :href="router.resolve(returnTo).href" @click="goBack"
         ><ElIcon aria-hidden="true"><Back /></ElIcon>
         {{
-          returnView === 'archive'
-            ? '返回开源资料库'
-            : returnView === 'window'
-              ? '返回趋势风向'
-              : '返回当期榜单'
+          returnBoardKind === 'weekly'
+            ? '返回官方周榜'
+            : returnBoardKind === 'monthly'
+              ? '返回官方月榜'
+              : returnView === 'archive'
+                ? '返回开源资料库'
+                : returnView === 'window'
+                  ? '返回趋势风向'
+                  : '返回当期榜单'
         }}</a
       >
+      <TrendPeriodBoardView
+        v-if="isPeriodBoardView"
+        :board-type="activePeriodBoardType"
+        :period-key="selectedPeriodBoardKey"
+        :resolve-daily-href="
+          (name, latestDailyDate) => router.resolve(detailLocation(name, latestDailyDate)).href
+        "
+        @loaded="onPeriodBoardLoaded"
+        @open-daily-project="openProject"
+        @select-latest="selectPeriodBoardKey('')"
+      />
       <TrendArchiveCatalog
-        v-if="isArchiveView"
+        v-else-if="isArchiveView"
         :q="archiveQ"
         :cat="archiveCat"
         :lang="archiveLang"
@@ -1207,6 +1455,107 @@ watch(
 }
 .nav-date {
   padding: 6px 0;
+}
+.period-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  padding: 2px;
+  border: 1px solid var(--st-line-strong);
+  border-radius: 9px;
+  background: var(--st-card);
+}
+.period-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--st-ink);
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+.period-step-btn:hover:not(:disabled) {
+  background: var(--st-card-hover);
+}
+.period-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.period-step-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--st-accent);
+}
+.period-select {
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--st-ink-deep);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.period-select:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--st-accent);
+}
+.period-placeholder {
+  padding: 0 10px;
+  color: var(--st-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.board-sub-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 3px;
+  border: 1px solid var(--st-line);
+  border-radius: 9px;
+  background: var(--st-card-soft);
+}
+.board-sub-pill {
+  min-height: 30px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--st-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+.board-sub-pill:hover {
+  color: var(--st-ink-deep);
+  background: var(--st-card);
+}
+.board-sub-pill.active {
+  background: var(--st-card);
+  border-color: var(--st-line-strong);
+  color: var(--st-ink-deep);
+  font-weight: 700;
+}
+.board-sub-pill:focus-visible {
+  outline: none;
+  border-color: var(--st-accent);
+  box-shadow: inset 0 0 0 1px var(--st-accent);
 }
 /* 方案 A 列表内置轻筛选条：控件收轻至 34px，未激活素净克制，激活时点亮语义色。 */
 .daily-filter-bar {
