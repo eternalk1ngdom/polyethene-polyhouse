@@ -4,7 +4,7 @@
 
 ## 当前焦点
 
-- **dev.41（星潮 `v1.3.x` 视觉深度统一与本机数据库落地）**：已批准 U1～U4 实施中（按推荐口径本机仅手动、迁完 `006` 不发外网；[计划](docs/plans/startide-v1.3-visual-unification-and-db.md)）。
+- **dev.41（星潮 `v1.3.x` 视觉深度统一与本机数据库落地）**：U1～U4、本机 `006` 迁移、双主题真浏览器与全仓总检全绿合本地 `dev`，待确认推送与发版（[计划](docs/plans/startide-v1.3-visual-unification-and-db.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 

@@ -6,7 +6,7 @@
 
 | 计划 | 状态 | 所属阶段 |
 | --- | --- | --- |
-| [星潮 v1.3.x：前端视觉深度统一与本机数据库落地](startide-v1.3-visual-unification-and-db.md) | 已批准实施中（U1～U4 四闭环；本机保持仅手动、迁完 `006` 仅验就绪态不发外网） | [dev.41](../dev-log/v1.0-dev.41.md) |
+| [星潮 v1.3.x：前端视觉深度统一与本机数据库落地](startide-v1.3-visual-unification-and-db.md) | U1～U4 全闭环、本机 `006` 落地、双主题真浏览器实库联调与全仓总检全绿合本地 `dev`，待确认推送与发版 | [dev.41](../dev-log/v1.0-dev.41.md) |
 | [星潮 v1.3.0：GitHub 官方周/月榜低耗采编与自有年度风向（年榜）](startide-v1.3-periodic-boards-and-annual.md) | P1～P3 全闭环及全仓/L2/真浏览器总检全绿合本地 `dev`，待确认推送、云端迁移与发版 | [dev.40](../dev-log/v1.0-dev.40.md) |
 | [线上冷启动无感唤醒、全站联动刷新与浏览器密码自动保存](online-cold-start-and-login-ux.md) | W1/W2 全闭环已验完合本地 `dev`，待最终基线总验后随 `v1.2.0` 同发 | [dev.39](../dev-log/v1.0-dev.39.md) |
 | [星潮 v1.2.0：双层总览融合、全站资料库、历史轨迹、多周期风向与 RSS](startide-v1.2-archive-insights-and-ux.md) | M0～M5 与两轮体验精修已对齐 `origin/dev`（`21abbd8`），待与 W1/W2 总验后合入 `main` | [dev.38](../dev-log/v1.0-dev.38.md) |
