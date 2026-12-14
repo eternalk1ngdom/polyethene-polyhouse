@@ -203,14 +203,24 @@ const headerMeta = computed(() => {
     }
   }
   if (isPeriodBoardView.value) {
-    const label = formatPeriodBoardLabel(
-      activePeriodBoardType.value,
-      effectivePeriodBoardKey.value || null,
-    )
+    const key = effectivePeriodBoardKey.value
+    const label = formatPeriodBoardLabel(activePeriodBoardType.value, key || null)
     const kindName = activeBoardKind.value === 'weekly' ? 'GitHub 官方周榜' : 'GitHub 官方月榜'
+    let watermark: { eyebrow: string; dayMark: string }
+    if (activeBoardKind.value === 'weekly') {
+      const m = /^(\d{4})-W(\d{2})$/.exec(key)
+      watermark = m
+        ? { eyebrow: `${m[1]} WEEKLY`, dayMark: `W${m[2]}` }
+        : { eyebrow: 'WEEKLY', dayMark: 'TOP' }
+    } else {
+      const m = /^(\d{4})-(\d{2})$/.exec(key)
+      watermark = m
+        ? { eyebrow: `${m[1]} MONTHLY`, dayMark: m[2]! }
+        : { eyebrow: 'MONTHLY', dayMark: 'TOP' }
+    }
     return {
       subtitle: `${kindName} · ${label}`,
-      watermark: null,
+      watermark,
     }
   }
   if (isAnnualWindowView.value) {
@@ -952,49 +962,6 @@ watch(
             />
           </div>
         </nav>
-
-        <!-- 「开源榜单」内嵌轻量周期子切换：默认落日榜，保持 3 个顶栏主栏目不膨胀。 -->
-        <div
-          v-if="activeView === 'daily'"
-          class="board-sub-bar"
-          role="tablist"
-          aria-label="开源榜单周期"
-        >
-          <button
-            type="button"
-            role="tab"
-            class="board-sub-pill"
-            :class="{ active: activeBoardKind === 'daily' }"
-            :aria-selected="activeBoardKind === 'daily'"
-            @click="selectBoardKind('daily')"
-          >
-            日榜
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="board-sub-pill"
-            :class="{ active: activeBoardKind === 'weekly' }"
-            :aria-selected="activeBoardKind === 'weekly'"
-            @pointerenter="prefetchRoute('/trend-period-board')"
-            @focus="prefetchRoute('/trend-period-board')"
-            @click="selectBoardKind('weekly')"
-          >
-            官方周榜
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="board-sub-pill"
-            :class="{ active: activeBoardKind === 'monthly' }"
-            :aria-selected="activeBoardKind === 'monthly'"
-            @pointerenter="prefetchRoute('/trend-period-board')"
-            @focus="prefetchRoute('/trend-period-board')"
-            @click="selectBoardKind('monthly')"
-          >
-            官方月榜
-          </button>
-        </div>
       </template>
       <a v-else class="utility back" :href="router.resolve(returnTo).href" @click="goBack"
         ><ElIcon aria-hidden="true"><Back /></ElIcon>
@@ -1020,7 +987,46 @@ watch(
         @loaded="onPeriodBoardLoaded"
         @open-daily-project="openProject"
         @select-latest="selectPeriodBoardKey('')"
-      />
+      >
+        <template #cycle-switch>
+          <div class="board-cycle-switch" role="tablist" aria-label="开源榜单周期">
+            <button
+              type="button"
+              role="tab"
+              class="board-cycle-btn"
+              :class="{ active: activeBoardKind === 'daily' }"
+              :aria-selected="activeBoardKind === 'daily'"
+              @click="selectBoardKind('daily')"
+            >
+              日榜
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="board-cycle-btn"
+              :class="{ active: activeBoardKind === 'weekly' }"
+              :aria-selected="activeBoardKind === 'weekly'"
+              @pointerenter="prefetchRoute('/trend-period-board')"
+              @focus="prefetchRoute('/trend-period-board')"
+              @click="selectBoardKind('weekly')"
+            >
+              官方周榜
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="board-cycle-btn"
+              :class="{ active: activeBoardKind === 'monthly' }"
+              :aria-selected="activeBoardKind === 'monthly'"
+              @pointerenter="prefetchRoute('/trend-period-board')"
+              @focus="prefetchRoute('/trend-period-board')"
+              @click="selectBoardKind('monthly')"
+            >
+              官方月榜
+            </button>
+          </div>
+        </template>
+      </TrendPeriodBoardView>
       <TrendArchiveCatalog
         v-else-if="isArchiveView"
         :q="archiveQ"
@@ -1053,13 +1059,115 @@ watch(
         @open-project="openProject"
         @open-date="openDailyDate"
       />
-      <TrendSkeleton v-else-if="loadingReport" :variant="directory ? 'list' : 'detail'" />
+      <template v-else-if="loadingReport">
+        <div v-if="directory && activeView === 'daily'" class="section-head section-head--fallback">
+          <div class="head-title">
+            <h2>开源日刊</h2>
+            <div class="board-cycle-switch" role="tablist" aria-label="开源榜单周期">
+              <button
+                type="button"
+                role="tab"
+                class="board-cycle-btn active"
+                aria-selected="true"
+                @click="selectBoardKind('daily')"
+              >
+                日榜
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="board-cycle-btn"
+                aria-selected="false"
+                @pointerenter="prefetchRoute('/trend-period-board')"
+                @focus="prefetchRoute('/trend-period-board')"
+                @click="selectBoardKind('weekly')"
+              >
+                官方周榜
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="board-cycle-btn"
+                aria-selected="false"
+                @pointerenter="prefetchRoute('/trend-period-board')"
+                @focus="prefetchRoute('/trend-period-board')"
+                @click="selectBoardKind('monthly')"
+              >
+                官方月榜
+              </button>
+            </div>
+          </div>
+        </div>
+        <TrendSkeleton :variant="directory ? 'list' : 'detail'" />
+      </template>
       <div v-else-if="reportError" class="state" role="alert">
+        <div v-if="directory && activeView === 'daily'" class="state-cycle-row">
+          <div class="board-cycle-switch" role="tablist" aria-label="开源榜单周期">
+            <button
+              type="button"
+              role="tab"
+              class="board-cycle-btn active"
+              aria-selected="true"
+              @click="selectBoardKind('daily')"
+            >
+              日榜
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="board-cycle-btn"
+              aria-selected="false"
+              @click="selectBoardKind('weekly')"
+            >
+              官方周榜
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="board-cycle-btn"
+              aria-selected="false"
+              @click="selectBoardKind('monthly')"
+            >
+              官方月榜
+            </button>
+          </div>
+        </div>
         <p>{{ reportError }}</p>
         <ElButton @click="loadReport">重新读取</ElButton>
         <RouterLink :to="starTide.route">查看最新一期</RouterLink>
       </div>
       <div v-else-if="noReport" class="state" role="status">
+        <div v-if="directory && activeView === 'daily'" class="state-cycle-row">
+          <div class="board-cycle-switch" role="tablist" aria-label="开源榜单周期">
+            <button
+              type="button"
+              role="tab"
+              class="board-cycle-btn active"
+              aria-selected="true"
+              @click="selectBoardKind('daily')"
+            >
+              日榜
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="board-cycle-btn"
+              aria-selected="false"
+              @click="selectBoardKind('weekly')"
+            >
+              官方周榜
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="board-cycle-btn"
+              aria-selected="false"
+              @click="selectBoardKind('monthly')"
+            >
+              官方月榜
+            </button>
+          </div>
+        </div>
         <h2>{{ selectedDate ? '该日没有已发布的日报' : '暂无已发布的日报' }}</h2>
         <RouterLink v-if="selectedDate" :to="starTide.route">返回最新一期</RouterLink>
       </div>
@@ -1085,6 +1193,42 @@ watch(
           <div class="section-head">
             <div class="head-title">
               <h2 ref="listHeading" tabindex="-1">开源日刊</h2>
+              <div class="board-cycle-switch" role="tablist" aria-label="开源榜单周期">
+                <button
+                  type="button"
+                  role="tab"
+                  class="board-cycle-btn"
+                  :class="{ active: activeBoardKind === 'daily' }"
+                  :aria-selected="activeBoardKind === 'daily'"
+                  @click="selectBoardKind('daily')"
+                >
+                  日榜
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="board-cycle-btn"
+                  :class="{ active: activeBoardKind === 'weekly' }"
+                  :aria-selected="activeBoardKind === 'weekly'"
+                  @pointerenter="prefetchRoute('/trend-period-board')"
+                  @focus="prefetchRoute('/trend-period-board')"
+                  @click="selectBoardKind('weekly')"
+                >
+                  官方周榜
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="board-cycle-btn"
+                  :class="{ active: activeBoardKind === 'monthly' }"
+                  :aria-selected="activeBoardKind === 'monthly'"
+                  @pointerenter="prefetchRoute('/trend-period-board')"
+                  @focus="prefetchRoute('/trend-period-board')"
+                  @click="selectBoardKind('monthly')"
+                >
+                  官方月榜
+                </button>
+              </div>
               <button
                 v-if="isUnchangedBoard && duplicateSourceDate"
                 type="button"
@@ -1581,13 +1725,18 @@ watch(
   padding: 0 8px;
   border: 0;
   border-radius: 6px;
-  background: transparent;
+  background-color: transparent;
   color: var(--st-ink-deep);
+  color-scheme: light dark;
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+}
+.period-select option {
+  background: var(--st-card);
+  color: var(--st-ink-deep);
 }
 .period-select:focus-visible {
   outline: none;
@@ -1600,48 +1749,57 @@ watch(
   font-weight: 600;
   white-space: nowrap;
 }
-.board-sub-bar {
+/* 复刻趋势风向 .window-cycle-switch 32px 胶囊，直接融入 section-head 消灭多余子导航行。 */
+.board-cycle-switch {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-top: 12px;
   padding: 3px;
-  border: 1px solid var(--st-line);
-  border-radius: 9px;
+  border-radius: 10px;
+  border: 1px solid var(--st-line-strong);
   background: var(--st-card-soft);
+  gap: 4px;
+  flex-shrink: 0;
 }
-.board-sub-pill {
-  min-height: 30px;
-  padding: 0 13px;
+.board-cycle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 11px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
   color: var(--st-muted);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
 }
-.board-sub-pill:hover {
-  color: var(--st-ink-deep);
-  background: var(--st-card);
+.board-cycle-btn:hover {
+  background: var(--st-card-hover);
+  color: var(--st-ink);
 }
-.board-sub-pill.active {
+.board-cycle-btn:active {
+  border-color: var(--st-accent);
+}
+.board-cycle-btn.active {
   background: var(--st-card);
   border-color: var(--st-line-strong);
   color: var(--st-ink-deep);
   font-weight: 700;
 }
-.board-sub-pill:focus-visible {
+.board-cycle-btn:focus-visible {
   outline: none;
   border-color: var(--st-accent);
   box-shadow: inset 0 0 0 1px var(--st-accent);
+}
+.state-cycle-row {
+  margin-bottom: 16px;
 }
 /* 方案 A 列表内置轻筛选条：控件收轻至 34px，未激活素净克制，激活时点亮语义色。 */
 .daily-filter-bar {
@@ -2049,7 +2207,23 @@ watch(
     margin-top: 16px;
   }
   .head-title {
-    gap: 4px 7px;
+    gap: 6px 8px;
+  }
+  .board-cycle-switch {
+    max-width: 100%;
+  }
+  .board-cycle-btn {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  .period-switcher {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .period-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    text-align: center;
   }
   .status-tag--unchanged {
     font-size: 11px;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { ElButton, ElIcon } from 'element-plus'
-import { ArrowDown, ArrowUp, StarFilled, TopRight } from '@element-plus/icons-vue'
+import { StarFilled, TopRight } from '@element-plus/icons-vue'
 import { ApiError } from '../../api/index'
 import { usesExternalLoginApi } from '../../api/loginReadiness'
 import {
@@ -44,7 +44,8 @@ let lastFailedWasRateLimit = false
 const boardTitle = computed(() =>
   props.boardType === 'WEEKLY' ? 'GitHub 官方周榜' : 'GitHub 官方月榜',
 )
-const unitText = computed(() => (props.boardType === 'WEEKLY' ? '本周新增' : '本月新增'))
+const unitText = computed(() => (props.boardType === 'WEEKLY' ? '本周新增星标' : '本月新增星标'))
+const unitShort = computed(() => (props.boardType === 'WEEKLY' ? '本周' : '本月'))
 const defaultSourceUrl = computed(() =>
   props.boardType === 'WEEKLY'
     ? 'https://github.com/trending?since=weekly'
@@ -57,7 +58,7 @@ const periodReadable = computed(() =>
 const sourceSummaryText = computed(() => {
   const current = board.value
   if (!current || current.status !== 'READY') return ''
-  const parts: string[] = [boardTitle.value]
+  const parts: string[] = [periodReadable.value]
   parts.push(`复用站内解读 ${current.reusedInsightCount} 篇`)
   if (current.freshInsightCount > 0) {
     parts.push(`新补解读 ${current.freshInsightCount} 篇`)
@@ -156,7 +157,7 @@ onScopeDispose(() => {
     <div class="section-head">
       <div class="head-title">
         <h2>{{ boardTitle }}</h2>
-        <span v-if="board?.status === 'READY'" class="period-badge">{{ periodReadable }}</span>
+        <slot name="cycle-switch" />
       </div>
       <p v-if="board?.status === 'READY'" class="meta">
         <span>{{ sourceSummaryText }}</span>
@@ -207,12 +208,7 @@ onScopeDispose(() => {
         <span>{{ unitText }}</span>
       </div>
 
-      <article
-        v-for="item in board.items"
-        :key="`${item.rankNum}-${item.fullName}`"
-        class="entry"
-        :class="{ 'entry--brief': item.insightStatus === 'BRIEF_ONLY' }"
-      >
+      <article v-for="item in board.items" :key="`${item.rankNum}-${item.fullName}`" class="entry">
         <span class="rank" :aria-label="`来源排名 ${item.rankNum}`">{{
           String(item.rankNum).padStart(2, '0')
         }}</span>
@@ -251,12 +247,15 @@ onScopeDispose(() => {
                 <span class="org">{{ item.fullName.split('/')[0] }}/</span><wbr />{{
                   item.fullName.split('/')[1]
                 }}
-                <ElIcon class="ext-icon" aria-hidden="true"><TopRight /></ElIcon>
               </a>
             </h3>
 
-            <span v-if="!item.seenInDailyArchive" class="tag tag--slowburn">慢热新面孔</span>
-            <span v-if="item.insightStatus === 'BRIEF_ONLY'" class="tag tag--brief">原榜简览</span>
+            <span v-if="!item.seenInDailyArchive" class="presence-badge presence-slowburn"
+              >慢热新面孔</span
+            >
+            <span v-if="item.insightStatus === 'BRIEF_ONLY'" class="presence-badge presence-brief"
+              >原榜简览</span
+            >
           </div>
 
           <p v-if="item.insight || item.description" class="excerpt">
@@ -279,32 +278,25 @@ onScopeDispose(() => {
             <span v-if="item.totalStars !== null" class="total-stars"
               >总星 {{ trendNumber(item.totalStars) }}</span
             >
-
+            <span class="meta-dot" aria-hidden="true">·</span>
             <button
               v-if="item.insight"
               type="button"
-              class="inline-expand-btn"
+              class="inline-action"
               :aria-expanded="isExpanded(item.fullName)"
               @click="toggleInlineInsight(item.fullName)"
             >
-              <span>{{ isExpanded(item.fullName) ? '收起精读' : '展开中文精读' }}</span>
-              <ElIcon aria-hidden="true">
-                <ArrowUp v-if="isExpanded(item.fullName)" />
-                <ArrowDown v-else />
-              </ElIcon>
+              {{
+                isExpanded(item.fullName)
+                  ? '收起精读'
+                  : item.latestDailyPeriod
+                    ? '展开精读'
+                    : '展开中文精读'
+              }}
             </button>
-
             <a
-              v-if="item.insight && item.latestDailyPeriod"
-              class="daily-jump-link"
-              :href="resolveDailyHref(item.fullName, item.latestDailyPeriod)"
-              @click="emit('openDailyProject', $event, item.fullName, item.latestDailyPeriod)"
-            >
-              站内精读页
-            </a>
-
-            <a
-              class="github-inline-link"
+              v-else
+              class="inline-action"
               :href="item.repoUrl"
               target="_blank"
               rel="noopener noreferrer"
@@ -343,6 +335,24 @@ onScopeDispose(() => {
             <p v-if="item.insight.trendSignal" class="insight-signal">
               <strong>风向观察：</strong>{{ item.insight.trendSignal }}
             </p>
+            <div class="insight-footer">
+              <a
+                v-if="item.latestDailyPeriod"
+                class="insight-link"
+                :href="resolveDailyHref(item.fullName, item.latestDailyPeriod)"
+                @click="emit('openDailyProject', $event, item.fullName, item.latestDailyPeriod)"
+              >
+                前往完整站内精读页
+              </a>
+              <a
+                class="insight-link"
+                :href="item.repoUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                查看 GitHub 仓库 <ElIcon aria-hidden="true"><TopRight /></ElIcon>
+              </a>
+            </div>
           </div>
         </div>
 
@@ -350,12 +360,12 @@ onScopeDispose(() => {
           <span
             class="stars"
             role="img"
-            :aria-label="`${unitText}星标：${trendNumber(item.starsAdded)}`"
+            :aria-label="`${unitText}：${trendNumber(item.starsAdded)}`"
           >
             <ElIcon aria-hidden="true"><StarFilled /></ElIcon>
             {{ item.starsAdded === null ? '—' : '+' + trendNumber(item.starsAdded) }}
           </span>
-          <span class="stars-unit">{{ boardType === 'WEEKLY' ? '本周' : '本月' }}</span>
+          <span class="stars-unit">{{ unitShort }}</span>
         </div>
       </article>
     </template>
@@ -367,77 +377,71 @@ onScopeDispose(() => {
   min-width: 0;
 }
 .section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px 18px;
-  padding: 16px 0 12px;
-  border-bottom: 1px solid var(--st-line);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 12px;
+  margin: 22px 0 9px;
 }
 .head-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
+  min-width: 0;
 }
-.head-title h2 {
+.section-head h2 {
   margin: 0;
   color: var(--st-ink-deep);
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-.period-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--st-line-strong);
-  background: var(--st-card-soft);
-  color: var(--st-ink);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 25px;
+  letter-spacing: -0.04em;
 }
 .meta {
-  margin: 0;
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: 3px 14px;
+  margin: 4px 0 0;
   color: var(--st-muted);
-  font-size: 13px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .utility {
+  grid-area: 1 / 2;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  width: fit-content;
+  gap: 5px;
+  min-height: 44px;
   color: var(--st-link);
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 650;
   text-decoration: none;
+  white-space: nowrap;
 }
 .utility:hover {
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: 4px;
 }
 .columns {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  padding: 12px 0 8px;
-  border-bottom: 1px solid var(--st-line);
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--st-line-strong);
   color: var(--st-muted);
   font-size: 12px;
-  letter-spacing: 0.02em;
+  font-weight: 650;
 }
 .entry {
+  position: relative;
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr) auto;
   align-items: start;
   gap: 16px;
   margin-inline: -10px;
-  padding: 16px 10px;
+  padding: 17px 10px;
   border-radius: 10px;
   border-bottom: 1px solid var(--st-line);
   transition: background-color 0.14s ease;
@@ -445,13 +449,10 @@ onScopeDispose(() => {
 .entry:hover {
   background: var(--st-card-soft);
 }
-.entry--brief {
-  padding-block: 14px;
-}
 .rank {
   color: var(--st-muted);
   font:
-    italic 21px/1.4 Georgia,
+    italic 21px/1.5 Georgia,
     serif;
 }
 .summary {
@@ -466,9 +467,9 @@ onScopeDispose(() => {
 }
 .title-line h3 {
   margin: 0;
-  font-size: clamp(17px, 2.2vw, 22px);
+  font-size: clamp(18px, 2.4vw, 24px);
   line-height: 1.32;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.035em;
 }
 .org {
   color: var(--st-muted);
@@ -476,9 +477,7 @@ onScopeDispose(() => {
 }
 .repo-link,
 .repo-toggle-btn {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  display: inline;
   color: var(--st-ink-deep);
   text-decoration: none;
   font: inherit;
@@ -490,138 +489,128 @@ onScopeDispose(() => {
   cursor: pointer;
 }
 .repo-link:hover,
-.repo-toggle-btn:hover {
-  color: var(--st-link);
+.repo-link:focus-visible,
+.repo-toggle-btn:hover,
+.repo-toggle-btn:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: var(--st-accent);
 }
 .repo-link:focus-visible,
 .repo-toggle-btn:focus-visible {
-  outline: 2px solid var(--st-link);
+  outline: 2px solid var(--st-accent);
   outline-offset: 2px;
   border-radius: 4px;
 }
-.ext-icon {
-  margin-left: 4px;
-  font-size: 14px;
-  color: var(--st-muted);
-}
-.tag {
+.presence-badge {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.3;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.4;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-.tag--slowburn {
-  border: 1px solid var(--st-line-strong);
-  background: var(--st-accent-soft, var(--st-card-soft));
-  color: var(--st-link);
+.presence-slowburn {
+  background: var(--st-teal-bg);
+  color: var(--st-teal-ink);
 }
-.tag--brief {
-  border: 1px solid var(--st-line);
-  background: var(--st-surface);
+.presence-brief {
+  background: var(--st-card-soft);
   color: var(--st-muted);
 }
 .excerpt {
-  margin: 7px 0 0;
-  color: var(--st-ink);
-  font-size: 14.5px;
-  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--st-muted);
+  margin: 6px 0 0;
+  line-height: 1.55;
+  font-size: 14px;
 }
 .origin {
-  display: inline-block;
-  margin-right: 7px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--st-line);
-  background: var(--st-card-soft);
-  color: var(--st-muted);
-  font-size: 11.5px;
-  font-weight: 600;
-  vertical-align: 1px;
+  color: var(--st-pill-ink);
+  font-size: 11px;
+  font-weight: 700;
+  margin-right: 4px;
 }
 .meta-tags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  margin-top: 10px;
-  font-size: 12.5px;
-  color: var(--st-muted);
+  gap: 6px 10px;
+  margin-top: 7px;
 }
 .category {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--st-pill-bg);
+  color: var(--st-pill-ink);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .language {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--st-ink);
+  font-size: 12px;
+  color: var(--st-muted);
+  white-space: nowrap;
 }
 .language::before {
   content: '';
   width: 8px;
   height: 8px;
+  background: var(--lang-color, #6e7f8d);
+  box-shadow: inset 0 0 0 1px rgba(20, 47, 70, 0.16);
   border-radius: 50%;
-  background: var(--lang-color, var(--st-muted));
 }
-.total-stars {
+.total-stars,
+.meta-dot {
+  font-size: 12px;
   color: var(--st-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.inline-expand-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--st-line);
-  background: var(--st-surface);
-  color: var(--st-link);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
-}
-.inline-expand-btn:hover {
-  background: var(--st-card-soft);
-}
-.inline-expand-btn:active {
-  border-color: var(--st-link);
-}
-.inline-expand-btn:focus-visible {
-  outline: 2px solid var(--st-link);
-  outline-offset: 1px;
-}
-.daily-jump-link,
-.github-inline-link {
+.inline-action {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--st-link);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 650;
   text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
 }
-.daily-jump-link:hover,
-.github-inline-link:hover {
+.inline-action:hover {
   text-decoration: underline;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
+}
+.inline-action:focus-visible {
+  outline: 2px solid var(--st-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .inline-insight {
   margin-top: 12px;
-  padding: 14px 16px;
-  border-radius: 10px;
+  padding: 16px 18px;
+  border-radius: 12px;
   border: 1px solid var(--st-line);
   background: var(--st-card);
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 .insight-block h4 {
   margin: 0 0 4px;
@@ -642,63 +631,116 @@ onScopeDispose(() => {
   padding-left: 18px;
   color: var(--st-ink);
   font-size: 13.5px;
-  line-height: 1.6;
+  line-height: 1.65;
+}
+.insight-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--st-line);
+}
+.insight-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--st-link);
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+}
+.insight-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .metrics {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 2px;
-  min-width: 78px;
-  padding-top: 3px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 .stars {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  color: var(--st-ink-deep);
-  font-size: 15px;
+  gap: 5px;
+  color: var(--st-star-ink);
+  background: var(--st-star-bg);
+  border: 1px solid transparent;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.stars .el-icon {
+  color: var(--st-star-ink);
 }
 .stars-unit {
   color: var(--st-muted);
   font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 .state {
-  margin: 22px 0;
-  padding: 24px 18px;
-  border-radius: 12px;
-  border: 1px solid var(--st-line);
-  background: var(--st-card);
-  text-align: center;
+  padding: 28px 0;
   color: var(--st-muted);
 }
 .state h3 {
   margin: 0 0 8px;
   color: var(--st-ink-deep);
-  font-size: 17px;
+  font-size: 20px;
 }
 .state p {
   margin: 0 0 12px;
   font-size: 14px;
+  line-height: 1.6;
 }
-@media (max-width: 640px) {
+@media (max-width: 620px) {
+  .section-head {
+    margin-top: 16px;
+  }
   .entry {
-    grid-template-columns: 30px minmax(0, 1fr);
-    gap: 8px 10px;
-    margin-inline: -4px;
-    padding: 14px 4px;
+    grid-template-columns: 26px minmax(0, 1fr) auto;
+    gap: 8px;
+    margin-inline: -6px;
+    padding: 14px 6px;
   }
   .rank {
-    font-size: 18px;
+    font-size: 17px;
+  }
+  .summary {
+    display: contents;
+  }
+  .title-line {
+    grid-column: 2 / -1;
+    gap: 5px 8px;
+  }
+  .excerpt {
+    grid-column: 2 / -1;
+    margin: 0;
+  }
+  .meta-tags {
+    grid-column: 2;
+    align-self: center;
+    margin: 0;
+  }
+  .inline-insight {
+    grid-column: 2 / -1;
   }
   .metrics {
-    grid-column: 2;
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
-    padding-top: 4px;
+    grid-column: 3;
+    align-self: center;
+    gap: 3px;
+  }
+  .stars {
+    font-size: 12px;
+    padding: 4px 8px;
+  }
+  .stars-unit {
+    font-size: 11px;
   }
 }
 </style>
