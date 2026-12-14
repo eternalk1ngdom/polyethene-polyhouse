@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { ElIcon } from 'element-plus'
-import { ArrowLeft, ArrowRight, StarFilled, TopRight } from '@element-plus/icons-vue'
+import { StarFilled, TopRight } from '@element-plus/icons-vue'
+import ArchivePeriodPicker, {
+  type ArchivePeriodOption,
+} from '../../components/ArchivePeriodPicker.vue'
 import type { TrendAnnualHeaderMeta } from './TrendAnnualPanel.vue'
 import type {
   TrendBriefing,
@@ -120,11 +123,13 @@ const annualAvailableYears = computed(() => annualMeta.value?.availableYears ?? 
 const annualActiveYear = computed(
   () => annualMeta.value?.year ?? props.annualYear ?? new Date().getFullYear(),
 )
-const annualYearIdx = computed(() => annualAvailableYears.value.indexOf(annualActiveYear.value))
-const canStepOlderAnnualYear = computed(
-  () => annualYearIdx.value >= 0 && annualYearIdx.value < annualAvailableYears.value.length - 1,
+const annualYearPickerOptions = computed<ArchivePeriodOption[]>(() =>
+  annualAvailableYears.value.map((y, index) => ({
+    value: String(y),
+    label: `${y} 年`,
+    badge: index === 0 && annualAvailableYears.value.length > 1 ? '最新' : undefined,
+  })),
 )
-const canStepNewerAnnualYear = computed(() => annualYearIdx.value > 0)
 const annualStatusTagText = computed(() => {
   const meta = annualMeta.value
   if (!meta || meta.status !== 'READY') return ''
@@ -137,16 +142,8 @@ function onAnnualMetaChange(meta: TrendAnnualHeaderMeta): void {
   annualMeta.value = meta
 }
 
-function stepAnnualYear(direction: 'older' | 'newer'): void {
-  const idx = annualYearIdx.value
-  if (idx < 0) return
-  const nextIdx = direction === 'older' ? idx + 1 : idx - 1
-  const target = annualAvailableYears.value[nextIdx]
-  if (target !== undefined) emit('updateAnnualYear', target)
-}
-
-function onSelectAnnualYear(event: Event): void {
-  const parsed = Number((event.target as HTMLSelectElement).value)
+function onPickAnnualYear(value: string): void {
+  const parsed = Number(value)
   if (Number.isInteger(parsed)) emit('updateAnnualYear', parsed)
 }
 
@@ -500,36 +497,20 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
             年度
           </button>
         </div>
-        <div v-if="isAnnualMode" class="annual-year-switcher" role="group" aria-label="年度切换器">
-          <button
-            type="button"
-            class="year-step-btn"
-            :disabled="!canStepOlderAnnualYear"
-            aria-label="查看上一年"
-            @click="stepAnnualYear('older')"
-          >
-            <ElIcon aria-hidden="true"><ArrowLeft /></ElIcon>
-          </button>
-          <select
-            v-if="annualAvailableYears.length"
-            class="year-select"
-            aria-label="选择统计年份"
-            :value="annualActiveYear"
-            @change="onSelectAnnualYear"
-          >
-            <option v-for="y in annualAvailableYears" :key="y" :value="y">{{ y }} 年</option>
-          </select>
-          <span v-else class="year-placeholder">{{ annualActiveYear }} 年</span>
-          <button
-            type="button"
-            class="year-step-btn"
-            :disabled="!canStepNewerAnnualYear"
-            aria-label="查看下一年"
-            @click="stepAnnualYear('newer')"
-          >
-            <ElIcon aria-hidden="true"><ArrowRight /></ElIcon>
-          </button>
-        </div>
+        <ArchivePeriodPicker
+          v-if="isAnnualMode"
+          :model-value="String(annualActiveYear)"
+          :options="annualYearPickerOptions"
+          size="compact"
+          align="right"
+          aria-label="年度切换器"
+          panel-title="选择统计年份"
+          :placeholder="`${annualActiveYear} 年`"
+          older-label="查看上一年"
+          newer-label="查看下一年"
+          unit-label="个年度"
+          @update:model-value="onPickAnnualYear"
+        />
         <time v-else-if="stats" class="window-range"
           >{{ stats.windowStart }} ～ {{ stats.windowEnd }}</time
         >
@@ -1459,66 +1440,6 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
   font-weight: 600;
   color: var(--st-muted);
   font-variant-numeric: tabular-nums;
-}
-.annual-year-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 36px;
-  padding: 2px;
-  border: 1px solid var(--st-line-strong);
-  border-radius: 9px;
-  background: var(--st-card);
-}
-.year-step-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--st-ink);
-  cursor: pointer;
-  transition: background-color 0.14s ease;
-}
-.year-step-btn:hover:not(:disabled) {
-  background: var(--st-card-hover);
-}
-.year-step-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.year-step-btn:focus-visible,
-.year-select:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--st-accent);
-}
-.year-select {
-  min-height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background-color: transparent;
-  color: var(--st-ink-deep);
-  color-scheme: light dark;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.year-select option {
-  background: var(--st-card);
-  color: var(--st-ink-deep);
-}
-.year-placeholder {
-  padding: 0 10px;
-  color: var(--st-muted);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 .kpi-strip {
   display: grid;

@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { ElButton, ElIcon } from 'element-plus'
-import { ArrowLeft, ArrowRight, Back, TopRight } from '@element-plus/icons-vue'
+import { Back, TopRight } from '@element-plus/icons-vue'
 import {
   formatPeriodBoardLabel,
   isTrendDate,
@@ -19,6 +19,9 @@ import ArchiveDatePicker, {
   type ArchiveDateLegendItem,
   type ArchiveDateMarker,
 } from '../components/ArchiveDatePicker.vue'
+import ArchivePeriodPicker, {
+  type ArchivePeriodOption,
+} from '../components/ArchivePeriodPicker.vue'
 import { starTide } from '../config/starTide'
 import { buildTrailingDateRange } from '../core/calendar'
 import { useUserStore } from '../stores/useUserStore'
@@ -106,17 +109,17 @@ const effectivePeriodBoardKey = computed(() => {
   }
   return periodBoardOptions.value[0] ?? ''
 })
-const currentPeriodIndex = computed(() =>
-  effectivePeriodBoardKey.value
-    ? periodBoardOptions.value.indexOf(effectivePeriodBoardKey.value)
-    : -1,
+const periodPickerOptions = computed<ArchivePeriodOption[]>(() =>
+  periodBoardOptions.value.map((key, index) => {
+    const yearMatch = /^(\d{4})-/.exec(key)
+    return {
+      value: key,
+      label: formatPeriodBoardLabel(activePeriodBoardType.value, key),
+      group: yearMatch ? `${yearMatch[1]} 年` : undefined,
+      badge: index === 0 && periodBoardOptions.value.length > 1 ? '最新' : undefined,
+    }
+  }),
 )
-const canStepOlderPeriod = computed(
-  () =>
-    currentPeriodIndex.value >= 0 &&
-    currentPeriodIndex.value < periodBoardOptions.value.length - 1,
-)
-const canStepNewerPeriod = computed(() => currentPeriodIndex.value > 0)
 const windowDays = computed<TrendWindowDays>(() => (route.query.wdays === '30' ? 30 : 7))
 const isAnnualWindowView = computed(
   () => isWindowView.value && route.query.wdays === 'annual',
@@ -702,17 +705,6 @@ function selectPeriodBoardKey(nextPeriod: string) {
     },
   })
 }
-function handlePeriodBoardSelectChange(event: Event) {
-  const value = (event.target as HTMLSelectElement).value
-  selectPeriodBoardKey(value)
-}
-function stepPeriodBoard(direction: 'older' | 'newer') {
-  const idx = currentPeriodIndex.value
-  if (idx < 0) return
-  const nextIdx = direction === 'older' ? idx + 1 : idx - 1
-  const target = periodBoardOptions.value[nextIdx]
-  if (target) selectPeriodBoardKey(target)
-}
 function onPeriodBoardLoaded(board: TrendPeriodBoard | null) {
   loadedPeriodBoard.value = board
 }
@@ -899,44 +891,20 @@ watch(
             </button>
           </div>
           <div v-if="isPeriodBoardView" class="nav-date">
-            <div
-              class="period-switcher"
-              role="group"
+            <ArchivePeriodPicker
+              :model-value="effectivePeriodBoardKey"
+              :options="periodPickerOptions"
+              align="right"
               :aria-label="activeBoardKind === 'weekly' ? '周榜期号切换' : '月榜期号切换'"
-            >
-              <button
-                type="button"
-                class="period-step-btn"
-                :disabled="!canStepOlderPeriod"
-                aria-label="查看更早一期"
-                @click="stepPeriodBoard('older')"
-              >
-                <ElIcon aria-hidden="true"><ArrowLeft /></ElIcon>
-              </button>
-              <select
-                v-if="periodBoardOptions.length"
-                class="period-select"
-                :aria-label="activeBoardKind === 'weekly' ? '选择周榜期号' : '选择月榜期号'"
-                :value="effectivePeriodBoardKey"
-                @change="handlePeriodBoardSelectChange"
-              >
-                <option v-for="key in periodBoardOptions" :key="key" :value="key">
-                  {{ formatPeriodBoardLabel(activePeriodBoardType, key) }}
-                </option>
-              </select>
-              <span v-else class="period-placeholder">{{
+              :panel-title="activeBoardKind === 'weekly' ? '选择周榜期号' : '选择月榜期号'"
+              :placeholder="
                 formatPeriodBoardLabel(activePeriodBoardType, effectivePeriodBoardKey || null)
-              }}</span>
-              <button
-                type="button"
-                class="period-step-btn"
-                :disabled="!canStepNewerPeriod"
-                aria-label="查看更新一期"
-                @click="stepPeriodBoard('newer')"
-              >
-                <ElIcon aria-hidden="true"><ArrowRight /></ElIcon>
-              </button>
-            </div>
+              "
+              older-label="查看更早一期"
+              newer-label="查看更新一期"
+              :unit-label="activeBoardKind === 'weekly' ? '期周榜' : '期月榜'"
+              @update:model-value="selectPeriodBoardKey"
+            />
           </div>
           <div v-else-if="!isArchiveView && !isAnnualWindowView" class="nav-date">
             <ArchiveDatePicker
@@ -1687,69 +1655,6 @@ watch(
 .nav-date {
   padding: 6px 0;
 }
-.period-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 36px;
-  padding: 2px;
-  border: 1px solid var(--st-line-strong);
-  border-radius: 9px;
-  background: var(--st-card);
-}
-.period-step-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--st-ink);
-  cursor: pointer;
-  transition: background-color 0.14s ease;
-}
-.period-step-btn:hover:not(:disabled) {
-  background: var(--st-card-hover);
-}
-.period-step-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.period-step-btn:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--st-accent);
-}
-.period-select {
-  min-height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background-color: transparent;
-  color: var(--st-ink-deep);
-  color-scheme: light dark;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-}
-.period-select option {
-  background: var(--st-card);
-  color: var(--st-ink-deep);
-}
-.period-select:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--st-accent);
-}
-.period-placeholder {
-  padding: 0 10px;
-  color: var(--st-muted);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
 /* 复刻趋势风向 .window-cycle-switch 32px 胶囊，直接融入 section-head 消灭多余子导航行。 */
 .board-cycle-switch {
   display: inline-flex;
@@ -2217,15 +2122,6 @@ watch(
   .board-cycle-btn {
     padding: 0 9px;
     font-size: 12px;
-  }
-  .period-switcher {
-    width: 100%;
-    justify-content: space-between;
-  }
-  .period-select {
-    flex: 1 1 auto;
-    min-width: 0;
-    text-align: center;
   }
   .status-tag--unchanged {
     font-size: 11px;

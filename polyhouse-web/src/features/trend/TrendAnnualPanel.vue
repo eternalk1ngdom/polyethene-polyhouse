@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { ElButton, ElIcon } from 'element-plus'
-import { ArrowLeft, ArrowRight, StarFilled, TopRight } from '@element-plus/icons-vue'
+import { StarFilled, TopRight } from '@element-plus/icons-vue'
+import ArchivePeriodPicker, {
+  type ArchivePeriodOption,
+} from '../../components/ArchivePeriodPicker.vue'
 import { ApiError } from '../../api/index'
 import { usesExternalLoginApi } from '../../api/loginReadiness'
 import { getTrendAnnual, type TrendAnnualStats } from '../../api/trend'
@@ -53,11 +56,13 @@ let lastFailedWasRateLimit = false
 
 const availableYears = computed(() => stats.value?.availableYears ?? [])
 const activeYear = computed(() => stats.value?.year ?? props.year ?? new Date().getFullYear())
-const activeYearIdx = computed(() => availableYears.value.indexOf(activeYear.value))
-const canStepOlderYear = computed(
-  () => activeYearIdx.value >= 0 && activeYearIdx.value < availableYears.value.length - 1,
+const yearPickerOptions = computed<ArchivePeriodOption[]>(() =>
+  availableYears.value.map((y, index) => ({
+    value: String(y),
+    label: `${y} 年`,
+    badge: index === 0 && availableYears.value.length > 1 ? '最新' : undefined,
+  })),
 )
-const canStepNewerYear = computed(() => activeYearIdx.value > 0)
 
 function emitHeaderMeta(): void {
   const current = stats.value
@@ -202,16 +207,8 @@ async function retryFetch(): Promise<void> {
   await fetchAnnual()
 }
 
-function stepYear(direction: 'older' | 'newer'): void {
-  const idx = activeYearIdx.value
-  if (idx < 0) return
-  const nextIdx = direction === 'older' ? idx + 1 : idx - 1
-  const target = availableYears.value[nextIdx]
-  if (target !== undefined) emit('updateYear', target)
-}
-
-function onSelectYear(event: Event): void {
-  const parsed = Number((event.target as HTMLSelectElement).value)
+function onPickYear(value: string): void {
+  const parsed = Number(value)
   if (Number.isInteger(parsed)) emit('updateYear', parsed)
 }
 
@@ -251,36 +248,19 @@ onScopeDispose(() => {
         </span>
       </div>
 
-      <div class="year-switcher" role="group" aria-label="年度切换器">
-        <button
-          type="button"
-          class="year-step-btn"
-          :disabled="!canStepOlderYear"
-          aria-label="查看上一年"
-          @click="stepYear('older')"
-        >
-          <ElIcon aria-hidden="true"><ArrowLeft /></ElIcon>
-        </button>
-        <select
-          v-if="availableYears.length"
-          class="year-select"
-          aria-label="选择统计年份"
-          :value="activeYear"
-          @change="onSelectYear"
-        >
-          <option v-for="y in availableYears" :key="y" :value="y">{{ y }} 年</option>
-        </select>
-        <span v-else class="year-placeholder">{{ activeYear }} 年</span>
-        <button
-          type="button"
-          class="year-step-btn"
-          :disabled="!canStepNewerYear"
-          aria-label="查看下一年"
-          @click="stepYear('newer')"
-        >
-          <ElIcon aria-hidden="true"><ArrowRight /></ElIcon>
-        </button>
-      </div>
+      <ArchivePeriodPicker
+        :model-value="String(activeYear)"
+        :options="yearPickerOptions"
+        size="compact"
+        align="right"
+        aria-label="年度切换器"
+        panel-title="选择统计年份"
+        :placeholder="`${activeYear} 年`"
+        older-label="查看上一年"
+        newer-label="查看下一年"
+        unit-label="个年度"
+        @update:model-value="onPickYear"
+      />
     </div>
 
     <div v-if="loading && !stats" class="window-skeleton" role="status" aria-busy="true">
@@ -634,63 +614,6 @@ onScopeDispose(() => {
 .freeze-note {
   color: var(--st-muted);
   font-size: 12px;
-}
-.year-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 36px;
-  padding: 2px;
-  border: 1px solid var(--st-line-strong);
-  border-radius: 9px;
-  background: var(--st-card);
-}
-.year-step-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--st-ink);
-  cursor: pointer;
-}
-.year-step-btn:hover:not(:disabled) {
-  background: var(--st-card-hover);
-}
-.year-step-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.year-step-btn:focus-visible,
-.year-select:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 1.5px var(--st-accent);
-}
-.year-select {
-  min-height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background-color: transparent;
-  color: var(--st-ink-deep);
-  color-scheme: light dark;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.year-select option {
-  background: var(--st-card);
-  color: var(--st-ink-deep);
-}
-.year-placeholder {
-  padding: 0 10px;
-  color: var(--st-muted);
-  font-size: 13px;
-  font-weight: 600;
 }
 .window-skeleton {
   display: flex;

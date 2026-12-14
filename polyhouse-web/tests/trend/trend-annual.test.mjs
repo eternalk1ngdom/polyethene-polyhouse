@@ -146,11 +146,23 @@ test('TrendAnnualPanel 渲染进行中徽章、双层结构、常青/黑马双�
   const fakeIconsUrl = dataUrl(`
     import { defineComponent, h } from '${import.meta.resolve('vue')}'
     const S = defineComponent({ setup() { return () => h('i') } })
+    export const ArrowDown = S
     export const ArrowLeft = S
     export const ArrowRight = S
+    export const Close = S
     export const StarFilled = S
     export const TopRight = S
   `)
+  const PickerComp = await compileSfcComponent(
+    new URL('../../src/components/ArchivePeriodPicker.vue', import.meta.url),
+    'trend-annual-period-picker',
+    {
+      "'element-plus'": `'${fakeEpUrl}'`,
+      "'@element-plus/icons-vue'": `'${fakeIconsUrl}'`,
+    },
+  )
+  patchGlobal(t, '__annualPeriodPicker', PickerComp)
+  const fakePickerUrl = dataUrl(`export default globalThis.__annualPeriodPicker`)
   const fakeLangUrl = dataUrl(`export function languageColor() { return '#3572A5' }`)
   const fakePresUrl = dataUrl(`
     export function categoryAccentColor() { return '#2563eb' }
@@ -166,6 +178,7 @@ test('TrendAnnualPanel 渲染进行中徽章、双层结构、常青/黑马双�
     {
       "'element-plus'": `'${fakeEpUrl}'`,
       "'@element-plus/icons-vue'": `'${fakeIconsUrl}'`,
+      "'../../components/ArchivePeriodPicker.vue'": `'${fakePickerUrl}'`,
       "'../../api/index'": `'${fakeApiIndexUrl}'`,
       "'../../api/loginReadiness'": `'${fakeReadinessUrl}'`,
       "'../../api/trend'": `'${fakeTrendUrl}'`,
@@ -204,6 +217,7 @@ test('TrendAnnualPanel 渲染进行中徽章、双层结构、常青/黑马双�
   await nextTick()
   const embeddedSelects = findAll(embedded.root, (node) => node.tag === 'select')
   assert.equal(embeddedSelects.length, 0, 'embeddedHead 模式不应渲染重复年份切换栏')
+  assert.equal(findAll(mounted.root, (node) => node.tag === 'select').length, 0, '独立模式也应改用 ArchivePeriodPicker 而非原生 select')
   assert.equal(metas.at(-1)?.status, 'READY')
   assert.equal(metas.at(-1)?.effectiveDays, 42)
   assert.deepEqual(metas.at(-1)?.availableYears, [2026, 2025])

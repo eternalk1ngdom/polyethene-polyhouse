@@ -373,8 +373,18 @@ test('getTrendWindow 严格解码 7 日统计结构并拒绝越界比例或非�
 
 test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向、零重复黑马、轨迹点阵与全历史站内直达', async (t) => {
   const iconsUrl = dataUrl(
-    'export const ElIcon = { render() { return null } }, ArrowLeft = { render() { return null } }, ArrowRight = { render() { return null } }, TopRight = { render() { return null } }, StarFilled = { render() { return null } };',
+    `import { defineComponent, h } from '${import.meta.resolve('vue')}'; const S = defineComponent({ setup() { return () => h('i') } }); export const ElIcon = defineComponent({ setup(_, { slots }) { return () => h('span', slots.default?.()) } }); export const ArrowDown = S, ArrowLeft = S, ArrowRight = S, Close = S, TopRight = S, StarFilled = S;`,
   )
+  const PickerComp = await compileSfcComponent(
+    new URL('../../src/components/ArchivePeriodPicker.vue', import.meta.url),
+    'trend-window-period-picker',
+    {
+      "'element-plus'": `'${iconsUrl}'`,
+      "'@element-plus/icons-vue'": `'${iconsUrl}'`,
+    },
+  )
+  patchGlobal(t, '__windowPeriodPicker', PickerComp)
+  const pickerUrl = dataUrl('export default globalThis.__windowPeriodPicker;')
   const briefingStubUrl = dataUrl('export default { render() { return null } };')
   const OverviewComp = await compileSfcComponent(
     new URL('../../src/features/trend/TrendWindowOverview.vue', import.meta.url),
@@ -382,6 +392,7 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
     {
       "from 'element-plus'": `from '${iconsUrl}'`,
       "from '@element-plus/icons-vue'": `from '${iconsUrl}'`,
+      "from '../../components/ArchivePeriodPicker.vue'": `from '${pickerUrl}'`,
       "from './presentation'": `from '${presentationUrl}'`,
       "from './languageColors'": `from '${languageColorsUrl}'`,
       "from './TrendWindowBriefing.vue'": `from '${briefingStubUrl}'`,
