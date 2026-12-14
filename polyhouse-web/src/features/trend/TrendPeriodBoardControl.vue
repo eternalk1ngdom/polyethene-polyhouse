@@ -97,7 +97,7 @@ const boardRows = computed(() => {
   return [
     {
       boardType: 'WEEKLY' as const,
-      badge: '官方周榜',
+      badge: '周榜',
       badgeClass: 'board-badge--weekly',
       currentPeriod: current.currentWeeklyPeriod,
       currentLabel: formatPeriodBoardLabel('WEEKLY', current.currentWeeklyPeriod),
@@ -109,7 +109,7 @@ const boardRows = computed(() => {
     },
     {
       boardType: 'MONTHLY' as const,
-      badge: '官方月榜',
+      badge: '月榜',
       badgeClass: 'board-badge--monthly',
       currentPeriod: current.currentMonthlyPeriod,
       currentLabel: formatPeriodBoardLabel('MONTHLY', current.currentMonthlyPeriod),
@@ -128,11 +128,12 @@ const boardRows = computed(() => {
     <header class="panel-head">
       <div>
         <div class="title-row">
-          <h2 id="period-control-heading">官方周/月榜同步</h2>
+          <h2 id="period-control-heading">周/月榜同步</h2>
           <span class="status-pill" :class="pillMeta.tone">{{ pillMeta.text }}</span>
         </div>
         <p class="subtitle">
-          先全量零费用复用站内解读，再按上限限量补读前排慢热新面孔，共用 10 元共享月预算。
+          抓取 GitHub Trending 周/月榜，先全量零费用复用站内解读，再按上限限量补读前排慢热新面孔，共用
+          10 元共享月预算。
         </p>
       </div>
       <div class="actions">
@@ -144,7 +145,7 @@ const boardRows = computed(() => {
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="note" class="note" role="status">{{ note }}</p>
-    <p v-if="!status && !error" class="empty" role="status">正在读取官方周/月榜状态…</p>
+    <p v-if="!status && !error" class="empty" role="status">正在读取周/月榜状态…</p>
 
     <template v-if="status">
       <div class="grid">

@@ -685,7 +685,7 @@ export function useTrendOwner() {
       if (session !== current) return
       periodBoardError.value =
         (failure instanceof ApiError && failure.message) ||
-        '暂时无法读取官方周/月榜同步状态，请稍后重试。'
+        '暂时无法读取周/月榜同步状态，请稍后重试。'
     } finally {
       if (session === current) periodBoardBusy.value = false
     }
@@ -723,7 +723,7 @@ export function useTrendOwner() {
           : '操作过于频繁，请稍后再试。'
       } else {
         periodBoardError.value =
-          (failure instanceof ApiError && failure.message) || '官方周期榜同步失败，请稍后重试。'
+          (failure instanceof ApiError && failure.message) || '周期榜同步失败，请稍后重试。'
       }
     } finally {
       if (session === current) periodBoardSyncingType.value = null

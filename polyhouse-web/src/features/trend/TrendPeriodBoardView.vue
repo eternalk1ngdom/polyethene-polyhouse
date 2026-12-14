@@ -41,9 +41,7 @@ let controller: AbortController | null = null
 let requestSeq = 0
 let lastFailedWasRateLimit = false
 
-const boardTitle = computed(() =>
-  props.boardType === 'WEEKLY' ? 'GitHub 官方周榜' : 'GitHub 官方月榜',
-)
+const boardTitle = computed(() => (props.boardType === 'WEEKLY' ? '开源周刊' : '开源月刊'))
 const unitText = computed(() => (props.boardType === 'WEEKLY' ? '本周新增星标' : '本月新增星标'))
 const unitShort = computed(() => (props.boardType === 'WEEKLY' ? '本周' : '本月'))
 const defaultSourceUrl = computed(() =>
@@ -114,7 +112,7 @@ async function fetchBoard(): Promise<void> {
     } else if (failure instanceof ApiError && failure.message) {
       errorMessage.value = failure.message
     } else {
-      errorMessage.value = '暂时无法读取官方周期榜，请稍后重试。'
+      errorMessage.value = '暂时无法读取周期榜，请稍后重试。'
     }
   } finally {
     if (seq === requestSeq) {
@@ -182,12 +180,12 @@ onScopeDispose(() => {
     </div>
 
     <div v-else-if="board?.status === 'BOARD_UNAVAILABLE'" class="state" role="status">
-      <h3>官方{{ boardType === 'WEEKLY' ? '周榜' : '月榜' }}尚未启用</h3>
-      <p>当前环境尚未完成官方周期榜数据表初始化，开源日刊与趋势风向不受影响。</p>
+      <h3>{{ boardTitle }}尚未启用</h3>
+      <p>当前环境尚未完成周期榜数据表初始化，开源日刊与趋势风向不受影响。</p>
     </div>
 
     <div v-else-if="board?.status === 'EMPTY'" class="state" role="status">
-      <h3>暂无已归档的官方{{ boardType === 'WEEKLY' ? '周榜' : '月榜' }}</h3>
+      <h3>暂无已归档的{{ boardTitle }}</h3>
       <p>
         {{
           boardType === 'WEEKLY'

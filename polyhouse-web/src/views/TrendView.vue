@@ -205,7 +205,7 @@ const headerMeta = computed(() => {
   if (isPeriodBoardView.value) {
     const key = effectivePeriodBoardKey.value
     const label = formatPeriodBoardLabel(activePeriodBoardType.value, key || null)
-    const kindName = activeBoardKind.value === 'weekly' ? 'GitHub 官方周榜' : 'GitHub 官方月榜'
+    const kindName = activeBoardKind.value === 'weekly' ? '开源周刊' : '开源月刊'
     let watermark: { eyebrow: string; dayMark: string }
     if (activeBoardKind.value === 'weekly') {
       const m = /^(\d{4})-W(\d{2})$/.exec(key)
@@ -902,7 +902,7 @@ watch(
             <div
               class="period-switcher"
               role="group"
-              :aria-label="activeBoardKind === 'weekly' ? '官方周榜期号切换' : '官方月榜期号切换'"
+              :aria-label="activeBoardKind === 'weekly' ? '周榜期号切换' : '月榜期号切换'"
             >
               <button
                 type="button"
@@ -967,9 +967,9 @@ watch(
         ><ElIcon aria-hidden="true"><Back /></ElIcon>
         {{
           returnBoardKind === 'weekly'
-            ? '返回官方周榜'
+            ? '返回开源周刊'
             : returnBoardKind === 'monthly'
-              ? '返回官方月榜'
+              ? '返回开源月刊'
               : returnView === 'archive'
                 ? '返回开源资料库'
                 : returnView === 'window'
@@ -1010,7 +1010,7 @@ watch(
               @focus="prefetchRoute('/trend-period-board')"
               @click="selectBoardKind('weekly')"
             >
-              官方周榜
+              周榜
             </button>
             <button
               type="button"
@@ -1022,7 +1022,7 @@ watch(
               @focus="prefetchRoute('/trend-period-board')"
               @click="selectBoardKind('monthly')"
             >
-              官方月榜
+              月榜
             </button>
           </div>
         </template>
@@ -1082,7 +1082,7 @@ watch(
                 @focus="prefetchRoute('/trend-period-board')"
                 @click="selectBoardKind('weekly')"
               >
-                官方周榜
+                周榜
               </button>
               <button
                 type="button"
@@ -1093,7 +1093,7 @@ watch(
                 @focus="prefetchRoute('/trend-period-board')"
                 @click="selectBoardKind('monthly')"
               >
-                官方月榜
+                月榜
               </button>
             </div>
           </div>
@@ -1119,7 +1119,7 @@ watch(
               aria-selected="false"
               @click="selectBoardKind('weekly')"
             >
-              官方周榜
+              周榜
             </button>
             <button
               type="button"
@@ -1128,7 +1128,7 @@ watch(
               aria-selected="false"
               @click="selectBoardKind('monthly')"
             >
-              官方月榜
+              月榜
             </button>
           </div>
         </div>
@@ -1155,7 +1155,7 @@ watch(
               aria-selected="false"
               @click="selectBoardKind('weekly')"
             >
-              官方周榜
+              周榜
             </button>
             <button
               type="button"
@@ -1164,7 +1164,7 @@ watch(
               aria-selected="false"
               @click="selectBoardKind('monthly')"
             >
-              官方月榜
+              月榜
             </button>
           </div>
         </div>
@@ -1214,7 +1214,7 @@ watch(
                   @focus="prefetchRoute('/trend-period-board')"
                   @click="selectBoardKind('weekly')"
                 >
-                  官方周榜
+                  周榜
                 </button>
                 <button
                   type="button"
@@ -1226,7 +1226,7 @@ watch(
                   @focus="prefetchRoute('/trend-period-board')"
                   @click="selectBoardKind('monthly')"
                 >
-                  官方月榜
+                  月榜
                 </button>
               </div>
               <button

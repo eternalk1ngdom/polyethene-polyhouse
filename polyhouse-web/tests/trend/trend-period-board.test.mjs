@@ -300,6 +300,8 @@ test('TrendPeriodBoardView 完整呈现复用/新补/原榜简览三层条目、
   await nextTick()
 
   const text = collectText(mounted.root)
+  assert.match(text, /开源周刊/)
+  assert.doesNotMatch(text, /GitHub 官方/)
   assert.match(text, /复用站内解读 1 篇 · 新补解读 1 篇 · 慢热新面孔 2 个/)
   assert.match(text, /慢热新面孔/)
   assert.match(text, /原榜简览/)
@@ -332,7 +334,8 @@ test('TrendPeriodBoardView 完整呈现复用/新补/原榜简览三层条目、
   })
   await flushMicrotasks()
   await nextTick()
-  assert.match(collectText(errMounted.root), /暂时无法读取官方周期榜/)
+  assert.match(collectText(errMounted.root), /开源月刊/)
+  assert.match(collectText(errMounted.root), /暂时无法读取周期榜/)
 
   state.handler = async () => ({
     ...makeReadyWeeklyPayload(),
@@ -381,6 +384,9 @@ test('TrendPeriodBoardControl 按当前期归档与 006 迁移状态正确控制
   await nextTick()
 
   const text = collectText(mounted.root)
+  assert.match(text, /周\/月榜同步/)
+  assert.match(text, /GitHub Trending 周\/月榜/)
+  assert.doesNotMatch(text, /官方周榜|官方月榜/)
   assert.match(text, /自动采编运行中/)
   assert.match(text, /最多 5 仓/)
   assert.match(text, /周榜 1\/1 · 月榜 0\/1/)
