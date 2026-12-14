@@ -4,7 +4,7 @@
 
 ## 当前焦点
 
-- **dev.40（星潮 `v1.3.0` 周/月榜与年榜）**：计划已批准（补解读上限 5 仓、开启自动调度），按 P1→P2→P3 推进（[计划](docs/plans/startide-v1.3-periodic-boards-and-annual.md)）。
+- **dev.40（星潮 `v1.3.0` 周/月榜与年榜）**：P1～P3、L2、浏览器与全仓总检全绿合本地 `dev`，待确认推送与发版（[计划](docs/plans/startide-v1.3-periodic-boards-and-annual.md)）。
 
 ## 🔒 永久钉选区（未经用户确认禁止删除）
 
