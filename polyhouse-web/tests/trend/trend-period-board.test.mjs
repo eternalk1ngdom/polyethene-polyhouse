@@ -227,9 +227,21 @@ async function setupPeriodBoardComponents(t, initialResponse) {
     const Stub = defineComponent({ setup() { return () => h('i') } })
     export const ArrowDown = Stub
     export const ArrowUp = Stub
+    export const Right = Stub
     export const StarFilled = Stub
     export const TopRight = Stub
   `)
+  const fakeRouterUrl = dataUrl(`
+    import { defineComponent, h } from '${import.meta.resolve('vue')}'
+    export const RouterLink = defineComponent({
+      name: 'RouterLink',
+      props: { to: [String, Object] },
+      setup(props, { slots }) {
+        return () => h('a', { 'data-to': JSON.stringify(props.to) }, slots.default?.())
+      },
+    })
+  `)
+  const fakeStarTideUrl = dataUrl(`export const starTide = { route: '/trend', name: 'trend' }`)
   const fakeSkeletonUrl = dataUrl(`
     import { defineComponent, h } from '${import.meta.resolve('vue')}'
     export default defineComponent({ setup() { return () => h('div', { class: 'skeleton' }, 'loading') } })
@@ -261,8 +273,11 @@ async function setupPeriodBoardComponents(t, initialResponse) {
     new URL('../../src/features/trend/TrendPeriodBoardControl.vue', import.meta.url),
     'trend-period-board-control',
     {
+      "'vue-router'": `'${fakeRouterUrl}'`,
       "'element-plus'": `'${fakeEpUrl}'`,
+      "'@element-plus/icons-vue'": `'${fakeIconsUrl}'`,
       "'../../api/trend'": `'${fakeTrendUrl}'`,
+      "'../../config/starTide'": `'${fakeStarTideUrl}'`,
       "'./presentation'": `'${fakePresentationUrl}'`,
     },
   )
@@ -368,6 +383,11 @@ test('TrendPeriodBoardControl 按当前期归档与 006 迁移状态正确控制
   const text = collectText(mounted.root)
   assert.match(text, /自动采编运行中/)
   assert.match(text, /最多 5 仓/)
+  assert.match(text, /周榜 1\/1 · 月榜 0\/1/)
+  const links = findAll(mounted.root, (node) => node.tag === 'a')
+  assert.equal(links.length, 2, '应提供查看周榜与查看月榜两个直达阅读页链接')
+  assert.match(String(links[0].props?.['data-to']), /"board":"weekly"/)
+  assert.match(String(links[1].props?.['data-to']), /"board":"monthly"/)
   const buttons = findAll(mounted.root, (node) => node.tag === 'button')
   const weeklyBtn = buttons.find((b) => collectText(b).includes('本周已归档'))
   const monthlyBtn = buttons.find((b) => collectText(b).includes('立即采编本月榜'))

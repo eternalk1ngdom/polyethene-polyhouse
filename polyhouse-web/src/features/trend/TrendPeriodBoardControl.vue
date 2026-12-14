@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ElButton } from 'element-plus'
+import { RouterLink } from 'vue-router'
+import { ElButton, ElIcon } from 'element-plus'
+import { Right } from '@element-plus/icons-vue'
 import {
   formatPeriodBoardLabel,
   type TrendPeriodBoardAdminStatus,
   type TrendPeriodBoardType,
 } from '../../api/trend'
+import { starTide } from '../../config/starTide'
 import { trendTime } from './presentation'
 
 interface Props {
@@ -26,12 +29,14 @@ const emit = defineEmits<Emits>()
 
 const pillMeta = computed(() => {
   const current = props.status
-  if (!current) return { text: props.busy ? '读取中' : '暂未读取', tone: 'idle' }
-  if (!current.tableAvailable) return { text: '待迁移 006', tone: 'warn' }
-  if (!current.moduleEnabled) return { text: '星潮未开启', tone: 'idle' }
-  if (current.autoEnabled) return { text: '自动采编运行中', tone: 'ready' }
-  if (current.autoConfigured && current.schedulePaused) return { text: '已随急停暂停', tone: 'warn' }
-  return { text: '本地仅手动', tone: 'idle' }
+  if (!current) return { text: props.busy ? '读取中' : '暂未读取', tone: 'idle' as const }
+  if (!current.tableAvailable) return { text: '待迁移 006', tone: 'warn' as const }
+  if (!current.moduleEnabled) return { text: '星潮未开启', tone: 'idle' as const }
+  if (current.autoEnabled) return { text: '自动采编运行中', tone: 'ready' as const }
+  if (current.autoConfigured && current.schedulePaused) {
+    return { text: '已随急停暂停', tone: 'warn' as const }
+  }
+  return { text: '本地仅手动', tone: 'idle' as const }
 })
 
 const weeklyCurrentDone = computed(
@@ -49,10 +54,77 @@ const monthlyCurrentDone = computed(
 const canManualSync = computed(() =>
   Boolean(props.status?.tableAvailable && props.status?.moduleEnabled),
 )
+
+const autoMetric = computed(() => {
+  const current = props.status
+  if (!current || !current.moduleEnabled) {
+    return {
+      value: '未开启',
+      tone: 'tone-muted',
+      hint: '星潮模块未启用 · 无法执行周/月榜采编',
+    }
+  }
+  if (current.autoEnabled) {
+    return {
+      value: '生产已开启',
+      tone: 'tone-ok',
+      hint: '每周一 07:00 周榜 · 每月 1 日 07:15 月榜',
+    }
+  }
+  if (current.autoConfigured && current.schedulePaused) {
+    return {
+      value: '已随急停暂停',
+      tone: 'tone-warn',
+      hint: '已随上方自动采集急停暂停 · 不影响手动采编',
+    }
+  }
+  return {
+    value: '本地仅手动',
+    tone: 'tone-muted',
+    hint: '生产周一 07:00 / 1 日 07:15 自动 · 避免本地误抓外网',
+  }
+})
+
+const archiveMetricTone = computed(() => {
+  if (weeklyCurrentDone.value && monthlyCurrentDone.value) return 'tone-ok'
+  if (weeklyCurrentDone.value || monthlyCurrentDone.value) return 'tone-info'
+  return 'tone-muted'
+})
+
+const boardRows = computed(() => {
+  const current = props.status
+  if (!current) return []
+  return [
+    {
+      boardType: 'WEEKLY' as const,
+      badge: '官方周榜',
+      badgeClass: 'board-badge--weekly',
+      currentPeriod: current.currentWeeklyPeriod,
+      currentLabel: formatPeriodBoardLabel('WEEKLY', current.currentWeeklyPeriod),
+      latest: current.latestWeekly,
+      done: weeklyCurrentDone.value,
+      viewText: '查看周榜',
+      viewTo: { path: starTide.route, query: { board: 'weekly' } },
+      actionLabel: weeklyCurrentDone.value ? '本周已归档' : '立即采编本周榜',
+    },
+    {
+      boardType: 'MONTHLY' as const,
+      badge: '官方月榜',
+      badgeClass: 'board-badge--monthly',
+      currentPeriod: current.currentMonthlyPeriod,
+      currentLabel: formatPeriodBoardLabel('MONTHLY', current.currentMonthlyPeriod),
+      latest: current.latestMonthly,
+      done: monthlyCurrentDone.value,
+      viewText: '查看月榜',
+      viewTo: { path: starTide.route, query: { board: 'monthly' } },
+      actionLabel: monthlyCurrentDone.value ? '本月已归档' : '立即采编本月榜',
+    },
+  ]
+})
 </script>
 
 <template>
-  <section class="period-control" aria-labelledby="period-control-heading">
+  <section class="period-panel" aria-labelledby="period-control-heading">
     <header class="panel-head">
       <div>
         <div class="title-row">
@@ -75,238 +147,350 @@ const canManualSync = computed(() =>
     <p v-if="!status && !error" class="empty" role="status">正在读取官方周/月榜状态…</p>
 
     <template v-if="status">
-      <div class="summary-bar">
-        <span>
-          单次补解读上限：
-          <strong>{{
-            status.maxNewInsightsPerRun === 0
-              ? '0 仓（严格 0 额外费用）'
-              : `最多 ${status.maxNewInsightsPerRun} 仓`
-          }}</strong>
-        </span>
-        <span>
-          自动排期：
-          <strong>{{
-            status.autoConfigured
-              ? '每周一 07:00 周榜 · 每月 1 日 07:15 月榜'
-              : '当前环境仅手动（生产周一 07:00 / 1 日 07:15 自动）'
-          }}</strong>
-        </span>
+      <div class="grid">
+        <div class="metric">
+          <span class="label">自动周期采编</span>
+          <strong class="value" :class="autoMetric.tone">{{ autoMetric.value }}</strong>
+          <span class="hint">{{ autoMetric.hint }}</span>
+        </div>
+
+        <div class="metric">
+          <span class="label">单次补解读上限</span>
+          <strong
+            class="value"
+            :class="status.maxNewInsightsPerRun === 0 ? 'tone-ok' : 'tone-info'"
+          >
+            {{
+              status.maxNewInsightsPerRun === 0
+                ? '0 仓（严格零费用）'
+                : `最多 ${status.maxNewInsightsPerRun} 仓 / 期`
+            }}
+          </strong>
+          <span class="hint">优先复用站内解读 · 设 0 切换纯零费用模式</span>
+        </div>
+
+        <div class="metric">
+          <span class="label">当前周期归档</span>
+          <strong class="value" :class="archiveMetricTone">
+            周榜 {{ weeklyCurrentDone ? 1 : 0 }}/1 · 月榜 {{ monthlyCurrentDone ? 1 : 0 }}/1
+          </strong>
+          <span class="hint">
+            {{ status.currentWeeklyPeriod }} · {{ status.currentMonthlyPeriod }}
+          </span>
+        </div>
       </div>
 
-      <p v-if="!status.tableAvailable" class="warn-tip" role="status">
+      <p v-if="!status.tableAvailable" class="auto-hint" role="status">
         当前数据库尚未执行 <code>006_trend_period_boards.sql</code> 迁移脚本，请先建表后再执行采编。
       </p>
 
-      <div class="board-grid">
-        <div class="board-card">
-          <div class="board-card-head">
-            <div>
-              <h3>GitHub 官方周榜</h3>
-              <p class="period-hint">
-                本周：{{ formatPeriodBoardLabel('WEEKLY', status.currentWeeklyPeriod) }}
-              </p>
-            </div>
-            <ElButton
-              size="small"
-              type="primary"
-              plain
-              :loading="syncingType === 'WEEKLY'"
-              :disabled="!canManualSync || Boolean(syncingType) || weeklyCurrentDone"
-              @click="emit('sync', 'WEEKLY')"
-            >
-              {{ weeklyCurrentDone ? '本周已归档' : '立即采编本周榜' }}
-            </ElButton>
-          </div>
-          <p v-if="status.latestWeekly" class="board-meta">
-            最近归档：<strong>{{
-              formatPeriodBoardLabel('WEEKLY', status.latestWeekly.periodKey)
-            }}</strong>
-            · 收录 {{ status.latestWeekly.itemCount }} 仓（复用
-            {{ status.latestWeekly.reusedInsightCount }} / 新补
-            {{ status.latestWeekly.freshInsightCount }} / 新面孔
-            {{ status.latestWeekly.newFaceCount }}）·
-            {{ trendTime(status.latestWeekly.publishedAt) }}
-          </p>
-          <p v-else class="board-meta board-meta--empty">暂无已归档周榜快照</p>
+      <div class="board-section">
+        <div class="section-head">
+          <h3>本期周/月榜采编</h3>
+          <span class="section-tip">每期同周期幂等防重 · 采编后阅读页自动生效</span>
         </div>
+        <ul class="board-list">
+          <li v-for="row in boardRows" :key="row.boardType" class="board-row">
+            <div class="row-main">
+              <span class="board-badge" :class="row.badgeClass">{{ row.badge }}</span>
+              <div class="row-copy">
+                <strong class="row-period">{{ row.currentLabel }}</strong>
+                <p v-if="row.latest && row.done" class="row-meta">
+                  已收录 {{ row.latest.itemCount }} 仓（复用 {{ row.latest.reusedInsightCount }} /
+                  新补 {{ row.latest.freshInsightCount }} / 新面孔
+                  {{ row.latest.newFaceCount }}）· {{ trendTime(row.latest.publishedAt) }}
+                </p>
+                <p v-else-if="row.latest" class="row-meta">
+                  本期尚待采编 · 最近归档
+                  {{ formatPeriodBoardLabel(row.boardType, row.latest.periodKey) }}（收录
+                  {{ row.latest.itemCount }} 仓 · {{ trendTime(row.latest.publishedAt) }}）
+                </p>
+                <p v-else class="row-meta row-meta--empty">暂无已归档快照</p>
+              </div>
+            </div>
 
-        <div class="board-card">
-          <div class="board-card-head">
-            <div>
-              <h3>GitHub 官方月榜</h3>
-              <p class="period-hint">
-                本月：{{ formatPeriodBoardLabel('MONTHLY', status.currentMonthlyPeriod) }}
-              </p>
+            <div class="row-actions">
+              <RouterLink class="preview-link" :to="row.viewTo">
+                {{ row.viewText }} <ElIcon aria-hidden="true"><Right /></ElIcon>
+              </RouterLink>
+              <ElButton
+                class="trigger-btn"
+                type="primary"
+                :loading="syncingType === row.boardType"
+                :disabled="!canManualSync || Boolean(syncingType) || row.done"
+                @click="emit('sync', row.boardType)"
+              >
+                {{ row.actionLabel }}
+              </ElButton>
             </div>
-            <ElButton
-              size="small"
-              type="primary"
-              plain
-              :loading="syncingType === 'MONTHLY'"
-              :disabled="!canManualSync || Boolean(syncingType) || monthlyCurrentDone"
-              @click="emit('sync', 'MONTHLY')"
-            >
-              {{ monthlyCurrentDone ? '本月已归档' : '立即采编本月榜' }}
-            </ElButton>
-          </div>
-          <p v-if="status.latestMonthly" class="board-meta">
-            最近归档：<strong>{{
-              formatPeriodBoardLabel('MONTHLY', status.latestMonthly.periodKey)
-            }}</strong>
-            · 收录 {{ status.latestMonthly.itemCount }} 仓（复用
-            {{ status.latestMonthly.reusedInsightCount }} / 新补
-            {{ status.latestMonthly.freshInsightCount }} / 新面孔
-            {{ status.latestMonthly.newFaceCount }}）·
-            {{ trendTime(status.latestMonthly.publishedAt) }}
-          </p>
-          <p v-else class="board-meta board-meta--empty">暂无已归档月榜快照</p>
-        </div>
+          </li>
+        </ul>
       </div>
     </template>
   </section>
 </template>
 
 <style scoped>
-.period-control {
-  margin-top: 22px;
-  padding: 20px 22px;
-  border-radius: 14px;
+.period-panel {
+  margin: 20px 0;
   border: 1px solid var(--st-line);
+  border-radius: 14px;
   background: var(--st-card);
+  padding: clamp(18px, 2.4vw, 26px);
 }
 .panel-head {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   align-items: flex-start;
-  gap: 12px 18px;
+  justify-content: space-between;
+  gap: 12px 16px;
 }
 .title-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px 10px;
 }
-.title-row h2 {
+h2 {
   margin: 0;
   color: var(--st-ink-deep);
-  font-size: 18px;
-  font-weight: 700;
-}
-.subtitle {
-  margin: 6px 0 0;
-  color: var(--st-muted);
-  font-size: 13.5px;
-  line-height: 1.5;
+  font-size: 22px;
+  line-height: 1.3;
 }
 .status-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 600;
-  border: 1px solid var(--st-line);
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.status-pill.idle {
   background: var(--st-card-soft);
   color: var(--st-muted);
 }
 .status-pill.ready {
-  color: var(--ph-success-ink, #1f7a4c);
-  border-color: color-mix(in srgb, var(--ph-success-ink, #1f7a4c) 35%, transparent);
+  background: var(--st-good-bg);
+  color: var(--st-good-ink);
 }
 .status-pill.warn {
-  color: var(--ph-warning-ink, #a05b00);
-  border-color: color-mix(in srgb, var(--ph-warning-ink, #a05b00) 35%, transparent);
+  background: var(--st-warn-bg);
+  color: var(--st-warn-ink);
 }
-.actions {
-  display: flex;
-  gap: 8px;
-}
-.summary-bar {
-  margin-top: 14px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--st-line);
-  background: var(--st-card-soft);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  font-size: 13px;
-  color: var(--st-muted);
-}
-.summary-bar strong {
-  color: var(--st-ink-deep);
-}
-.warn-tip {
-  margin: 12px 0 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--st-line-strong);
-  background: var(--st-card-soft);
-  color: var(--ph-warning-ink, #a05b00);
-  font-size: 13px;
-}
-.board-grid {
-  margin-top: 14px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-.board-card {
-  padding: 14px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--st-line);
-  background: var(--st-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.board-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-.board-card-head h3 {
-  margin: 0;
-  color: var(--st-ink-deep);
-  font-size: 15px;
-  font-weight: 700;
-}
-.period-hint {
-  margin: 3px 0 0;
-  color: var(--st-muted);
-  font-size: 12.5px;
-}
-.board-meta {
-  margin: 0;
-  color: var(--st-ink);
-  font-size: 13px;
+.subtitle,
+.empty,
+.error,
+.note {
+  margin: 6px 0 0;
+  font-size: 14px;
   line-height: 1.55;
-}
-.board-meta--empty {
   color: var(--st-muted);
 }
 .error {
-  margin: 12px 0 0;
-  color: var(--ph-danger-ink);
-  font-size: 13.5px;
+  color: var(--st-bad-ink);
 }
 .note {
-  margin: 12px 0 0;
-  color: var(--st-link);
-  font-size: 13.5px;
+  color: var(--st-accent);
+  font-weight: 600;
 }
-.empty {
-  margin: 14px 0 0;
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 15px;
+}
+.metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--st-line);
+  border-radius: 10px;
+  background: var(--st-card-soft);
+}
+.label {
+  font-size: 12.5px;
   color: var(--st-muted);
-  font-size: 13.5px;
 }
-@media (max-width: 760px) {
-  .board-grid {
-    grid-template-columns: minmax(0, 1fr);
+.value {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.hint {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--st-muted);
+  font-variant-numeric: tabular-nums;
+}
+.tone-ok {
+  color: var(--st-good-ink);
+}
+.tone-info {
+  color: var(--st-accent);
+}
+.tone-warn {
+  color: var(--st-warn-ink);
+}
+.tone-muted {
+  color: var(--st-muted);
+}
+.auto-hint {
+  margin: 12px 0 0;
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: var(--st-warn-bg);
+  border: 1px solid var(--st-line);
+  color: var(--st-warn-ink);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.board-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--st-line);
+}
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+.board-section h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--st-ink-deep);
+}
+.section-tip {
+  font-size: 12px;
+  color: var(--st-muted);
+}
+.board-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.board-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 0;
+  border-bottom: 1px dashed var(--st-line);
+}
+.board-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.row-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.board-badge {
+  flex-shrink: 0;
+  margin-top: 1px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.board-badge--weekly {
+  background: var(--st-pill-bg);
+  color: var(--st-pill-ink);
+}
+.board-badge--monthly {
+  background: var(--st-teal-bg);
+  color: var(--st-teal-ink);
+}
+.row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.row-period {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--st-ink-deep);
+  font-variant-numeric: tabular-nums;
+}
+.row-meta {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--st-ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.row-meta--empty {
+  color: var(--st-muted);
+}
+.row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  flex-shrink: 0;
+}
+.preview-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  color: var(--st-link);
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.preview-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.trigger-btn {
+  --el-button-bg-color: var(--st-accent-solid);
+  --el-button-border-color: var(--st-accent-solid);
+  --el-button-hover-bg-color: var(--st-accent-solid-hover);
+  --el-button-hover-border-color: var(--st-accent-solid-hover);
+  --el-button-active-bg-color: var(--st-accent-solid-hover);
+  --el-button-active-border-color: var(--st-accent-solid-hover);
+  --el-button-text-color: var(--st-on-accent);
+  --el-button-hover-text-color: var(--st-on-accent);
+  --el-button-active-text-color: var(--st-on-accent);
+  --el-button-disabled-bg-color: var(--st-muted);
+  --el-button-disabled-border-color: var(--st-muted);
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+  .row-main {
+    flex-basis: 100%;
+  }
+  .row-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .trigger-btn {
+    min-height: 44px;
   }
 }
 </style>
