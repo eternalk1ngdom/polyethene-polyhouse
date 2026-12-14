@@ -1071,3 +1071,138 @@ export function getTrendPeriodBoard(
     periodBoard,
   )
 }
+
+/** 趋势风向三周期切换键（7 日 / 30 日 / 年度）。 */
+export type TrendWindowCycle = 7 | 30 | 'annual'
+
+const annualStatuses = ['READY', 'EMPTY', 'INDEX_UNAVAILABLE'] as const
+export type TrendAnnualStatus = (typeof annualStatuses)[number]
+
+/** 年度技术赛道去重占比条目。 */
+export interface TrendAnnualCategory {
+  category: string
+  count: number
+  share: number
+}
+
+/** 年度编程语言去重占比条目。 */
+export interface TrendAnnualLanguage {
+  language: string | null
+  count: number
+  share: number
+}
+
+/** 年度常青霸榜 / 爆发黑马项目条目。 */
+export interface TrendAnnualRepoItem {
+  rank: number
+  repositoryId: string | null
+  fullName: string
+  repoUrl: string
+  primaryLanguage: string | null
+  category: string | null
+  effectiveDays: number
+  bestRank: number
+  peakStarsAdded: number | null
+  latestTotalStars: number | null
+  risingStar: boolean
+  latestPeriodDate: string
+  definition: string | null
+}
+
+/** 自有「年度风向（年榜）」只读视图（严格基于 005 轻表确定性聚合，零费用）。 */
+export interface TrendAnnualStats {
+  status: TrendAnnualStatus
+  year: number
+  inProgress: boolean
+  availableYears: number[]
+  effectiveDays: number
+  skippedFreezeDays: number
+  firstEffectiveDate: string | null
+  latestEffectiveDate: string | null
+  uniqueRepoCount: number
+  risingStarCount: number
+  averageTurnoverRate: number | null
+  categories: TrendAnnualCategory[]
+  languages: TrendAnnualLanguage[]
+  evergreenRepos: TrendAnnualRepoItem[]
+  breakoutRepos: TrendAnnualRepoItem[]
+}
+
+function annualYearNumber(value: unknown): number {
+  const num = whole(value)
+  if (num < 2020 || num > 2099) {
+    throw new Error('年度风向年份超出范围')
+  }
+  return num
+}
+
+function annualCategory(value: unknown): TrendAnnualCategory {
+  const row = object(value)
+  return {
+    category: text(row.category),
+    count: whole(row.count),
+    share: ratio(row.share),
+  }
+}
+
+function annualLanguage(value: unknown): TrendAnnualLanguage {
+  const row = object(value)
+  return {
+    language: optional(row.language, text),
+    count: whole(row.count),
+    share: ratio(row.share),
+  }
+}
+
+function annualRepoItem(value: unknown): TrendAnnualRepoItem {
+  const row = object(value)
+  const { fullName, repoUrl } = repoIdentity(row)
+  return {
+    rank: whole(row.rank),
+    repositoryId: optional(row.repositoryId, text),
+    fullName,
+    repoUrl,
+    primaryLanguage: optional(row.primaryLanguage, text),
+    category: optional(row.category, text),
+    effectiveDays: whole(row.effectiveDays),
+    bestRank: whole(row.bestRank),
+    peakStarsAdded: optional(row.peakStarsAdded, whole),
+    latestTotalStars: optional(row.latestTotalStars, whole),
+    risingStar: truth(row.risingStar),
+    latestPeriodDate: date(row.latestPeriodDate),
+    definition: optional(row.definition, text),
+  }
+}
+
+function annualStats(value: unknown): TrendAnnualStats {
+  const row = object(value)
+  return {
+    status: choice(row.status, annualStatuses),
+    year: annualYearNumber(row.year),
+    inProgress: truth(row.inProgress),
+    availableYears: list(row.availableYears, 30, annualYearNumber),
+    effectiveDays: whole(row.effectiveDays),
+    skippedFreezeDays: whole(row.skippedFreezeDays),
+    firstEffectiveDate: optional(row.firstEffectiveDate, date),
+    latestEffectiveDate: optional(row.latestEffectiveDate, date),
+    uniqueRepoCount: whole(row.uniqueRepoCount),
+    risingStarCount: whole(row.risingStarCount),
+    averageTurnoverRate: optional(row.averageTurnoverRate, ratio),
+    categories: list(row.categories, 16, annualCategory),
+    languages: list(row.languages, 120, annualLanguage),
+    evergreenRepos: list(row.evergreenRepos, 10, annualRepoItem),
+    breakoutRepos: list(row.breakoutRepos, 5, annualRepoItem),
+  }
+}
+
+/** 公开只读查询自有「年度风向（年榜）」（零 AI 费用，旧库未迁 005 返回 INDEX_UNAVAILABLE）。 */
+export function getTrendAnnual(year?: number | null, signal?: AbortSignal): Promise<TrendAnnualStats> {
+  return apiRequest(
+    {
+      url: '/trend/annual',
+      params: { year: year ?? undefined },
+      signal,
+    },
+    annualStats,
+  )
+}

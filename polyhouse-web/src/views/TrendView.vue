@@ -12,6 +12,7 @@ import {
   type TrendArchiveSort,
   type TrendPeriodBoard,
   type TrendPeriodBoardType,
+  type TrendWindowCycle,
   type TrendWindowDays,
 } from '../api/trend'
 import ArchiveDatePicker, {
@@ -117,6 +118,15 @@ const canStepOlderPeriod = computed(
 )
 const canStepNewerPeriod = computed(() => currentPeriodIndex.value > 0)
 const windowDays = computed<TrendWindowDays>(() => (route.query.wdays === '30' ? 30 : 7))
+const isAnnualWindowView = computed(
+  () => isWindowView.value && route.query.wdays === 'annual',
+)
+const selectedAnnualYear = computed<number | null>(() => {
+  const raw = typeof route.query.year === 'string' ? Number(route.query.year) : Number.NaN
+  return Number.isInteger(raw) && raw >= 2020 && raw <= 2099 ? raw : null
+})
+const loadedAnnualYear = ref<number | null>(null)
+const isRollingWindowView = computed(() => isWindowView.value && !isAnnualWindowView.value)
 const edition = computed(() => (directory.value ? route.query.date : route.params.date))
 const {
   report,
@@ -139,7 +149,7 @@ const {
   windowError,
   loadingWindow,
   loadWindow,
-} = useTrendEdition(edition, directory, isWindowView, windowDays)
+} = useTrendEdition(edition, directory, isRollingWindowView, windowDays)
 const selectedDate = computed(() => (isTrendDate(edition.value) ? edition.value : ''))
 const effectiveLatestDate = computed(() => latestDate.value ?? report.value?.periodKey ?? null)
 const anchorDate = computed(() => selectedDate.value || effectiveLatestDate.value || '')
@@ -201,6 +211,13 @@ const headerMeta = computed(() => {
     return {
       subtitle: `${kindName} · ${label}`,
       watermark: null,
+    }
+  }
+  if (isAnnualWindowView.value) {
+    const yearDisplay = selectedAnnualYear.value ?? loadedAnnualYear.value
+    return {
+      subtitle: yearDisplay ? `年度风向与年榜 · ${yearDisplay} 年` : '年度风向与年榜',
+      watermark: yearDisplay ? { eyebrow: 'ANNUAL', dayMark: String(yearDisplay) } : null,
     }
   }
   return buildTrendHeaderMeta({
@@ -406,6 +423,16 @@ const returnTo = computed(() => {
       },
     }
   }
+  if (returnView.value === 'window' && route.query.wdays === 'annual') {
+    return {
+      name: starTide.name,
+      query: {
+        view: 'window',
+        wdays: 'annual',
+        year: selectedAnnualYear.value ? String(selectedAnnualYear.value) : undefined,
+      },
+    }
+  }
   return directoryLocation(
     returnView.value === 'window' && windowReturnDate.value
       ? windowReturnDate.value
@@ -475,9 +502,23 @@ function detailLocation(name: string, targetDate?: string) {
       fresh: inWindowContext.value ? undefined : onlyNew.value ? '1' : undefined,
       rising: inWindowContext.value ? undefined : onlyRising.value ? '1' : undefined,
       view: inWindowContext.value ? 'window' : undefined,
-      wdays: inWindowContext.value && windowDays.value === 30 ? '30' : undefined,
+      wdays: inWindowContext.value
+        ? route.query.wdays === 'annual'
+          ? 'annual'
+          : windowDays.value === 30
+            ? '30'
+            : undefined
+        : undefined,
+      year:
+        inWindowContext.value && route.query.wdays === 'annual' && selectedAnnualYear.value
+          ? String(selectedAnnualYear.value)
+          : undefined,
       windowDate:
-        inWindowContext.value && windowAnchor && period && windowAnchor !== period
+        inWindowContext.value &&
+        route.query.wdays !== 'annual' &&
+        windowAnchor &&
+        period &&
+        windowAnchor !== period
           ? windowAnchor
           : undefined,
     },
@@ -496,10 +537,11 @@ function ordinaryClick(event: MouseEvent) {
 }
 async function openProject(event: MouseEvent, name: string, targetDate?: string) {
   if (!ordinaryClick(event)) return
-  if (!isArchiveView.value && !isPeriodBoardView.value && !report.value) return
+  if (!isArchiveView.value && !isPeriodBoardView.value && !isAnnualWindowView.value && !report.value)
+    return
   event.preventDefault()
   const destination = detailLocation(name, targetDate)
-  if (isPeriodBoardView.value) {
+  if (isPeriodBoardView.value || isAnnualWindowView.value) {
     await router.push({ ...destination, state: { tideOrigin: router.currentRoute.value.fullPath } })
     return
   }
@@ -524,9 +566,20 @@ async function openProject(event: MouseEvent, name: string, targetDate?: string)
   await router.replace({ ...origin, state: { tideScroll: window.scrollY }, force: true })
   await router.push({ ...destination, state: { tideOrigin: router.currentRoute.value.fullPath } })
 }
-/** 从风向页头部切换 7 日 / 30 日观察周期并同步至 URL。 */
-function selectWindowDays(nextDays: TrendWindowDays) {
-  if (nextDays === windowDays.value) return
+function selectWindowCycle(cycle: TrendWindowCycle) {
+  if (cycle === 'annual') {
+    if (isAnnualWindowView.value) return
+    void router.replace({
+      name: starTide.name,
+      query: {
+        view: 'window',
+        wdays: 'annual',
+        year: selectedAnnualYear.value ? String(selectedAnnualYear.value) : undefined,
+      },
+    })
+    return
+  }
+  if (!isAnnualWindowView.value && cycle === windowDays.value) return
   void router.replace(
     directoryLocation(
       selectedDate.value,
@@ -537,9 +590,22 @@ function selectWindowDays(nextDays: TrendWindowDays) {
       false,
       false,
       undefined,
-      nextDays,
+      cycle,
     ),
   )
+}
+function selectAnnualYear(year: number) {
+  void router.replace({
+    name: starTide.name,
+    query: {
+      view: 'window',
+      wdays: 'annual',
+      year: String(year),
+    },
+  })
+}
+function onAnnualYearLoaded(year: number) {
+  loadedAnnualYear.value = year
 }
 /** 开源资料库查询条件变动时同步更新 URL query，确保刷新与详情返回零丢失。 */
 function updateArchiveQuery(patch: ArchiveQueryPatch) {
@@ -862,7 +928,7 @@ watch(
               </button>
             </div>
           </div>
-          <div v-else-if="!isArchiveView" class="nav-date">
+          <div v-else-if="!isArchiveView && !isAnnualWindowView" class="nav-date">
             <ArchiveDatePicker
               :model-value="selectedDate"
               :latest-date="effectiveLatestDate"
@@ -969,6 +1035,24 @@ watch(
         @update-query="updateArchiveQuery"
         @open-project="openProject"
       />
+      <TrendWindowOverview
+        v-else-if="isAnnualWindowView"
+        :stats="null"
+        :briefing="null"
+        :window-days="windowDays"
+        :annual-mode="true"
+        :annual-year="selectedAnnualYear"
+        :loading="false"
+        error=""
+        :resolve-detail-href="
+          (name, targetDate) => router.resolve(detailLocation(name, targetDate)).href
+        "
+        @update-cycle="selectWindowCycle"
+        @update-annual-year="selectAnnualYear"
+        @loaded-annual-year="onAnnualYearLoaded"
+        @open-project="openProject"
+        @open-date="openDailyDate"
+      />
       <TrendSkeleton v-else-if="loadingReport" :variant="directory ? 'list' : 'detail'" />
       <div v-else-if="reportError" class="state" role="alert">
         <p>{{ reportError }}</p>
@@ -985,13 +1069,15 @@ watch(
           :stats="windowStats"
           :briefing="windowBriefing"
           :window-days="windowDays"
+          :annual-mode="false"
+          :annual-year="selectedAnnualYear"
           :loading="loadingWindow"
           :error="windowError"
           :resolve-detail-href="
             (name, targetDate) => router.resolve(detailLocation(name, targetDate)).href
           "
           @retry="loadWindow()"
-          @update-window-days="selectWindowDays"
+          @update-cycle="selectWindowCycle"
           @open-project="openProject"
           @open-date="openDailyDate"
         />

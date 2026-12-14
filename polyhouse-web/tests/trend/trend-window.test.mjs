@@ -819,12 +819,13 @@ test('TrendWindowOverview 整版报刊渲染脉搏条、换血率、语言风向
     heatCells[0].props.onClick()
     assert.deepEqual(openedDates, ['2026-11-01'])
 
-    // 点击「近 7 日」切换按钮回传 7
+    // 点击「近 7 日」切换按钮回传 7（周期分段已扩展为 近 7 日 | 近 30 日 | 年度 三项）
     const cycleBtns = findAll(
       root,
       (n) => typeof n.props?.class === 'string' && n.props.class.split(/\s+/).includes('cycle-btn'),
     )
-    assert.equal(cycleBtns.length, 2)
+    assert.equal(cycleBtns.length, 3)
+    assert.equal(collectText(cycleBtns[2]).trim(), '年度')
     cycleBtns[0].props.onClick()
     assert.deepEqual(switchedDays, [7])
   })

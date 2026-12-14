@@ -36,6 +36,7 @@ public class TrendRepoIndexService {
     private final TrendMapper trendMapper;
     private final TrendRepoIndexMapper indexMapper;
     private final TrendReportService reports;
+    private final TrendAnnualService annualService;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
@@ -44,7 +45,16 @@ public class TrendRepoIndexService {
                                  TrendRepoIndexMapper indexMapper,
                                  TrendReportService reports,
                                  PlatformTransactionManager manager) {
-        this(trendMapper, indexMapper, reports, manager, Clock.systemUTC());
+        this(trendMapper, indexMapper, reports, manager, Clock.systemUTC(), null);
+    }
+
+    /** 兼容 5 参测试构造。 */
+    public TrendRepoIndexService(TrendMapper trendMapper,
+                                 TrendRepoIndexMapper indexMapper,
+                                 TrendReportService reports,
+                                 PlatformTransactionManager manager,
+                                 Clock clock) {
+        this(trendMapper, indexMapper, reports, manager, clock, null);
     }
 
     /** 使用独立短事务维护派生双表，不延长 tool_trend_daily 主发布行锁。 */
@@ -53,10 +63,12 @@ public class TrendRepoIndexService {
                                  TrendRepoIndexMapper indexMapper,
                                  TrendReportService reports,
                                  PlatformTransactionManager manager,
-                                 Clock clock) {
+                                 Clock clock,
+                                 @Autowired(required = false) TrendAnnualService annualService) {
         this.trendMapper = trendMapper;
         this.indexMapper = indexMapper;
         this.reports = reports;
+        this.annualService = annualService;
         this.transaction = new TransactionTemplate(manager);
         // 独立新事务：即便被外层事务调用，005 未迁移或同步异常也绝不将外层主发布事务标为 rollback-only。
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -75,6 +87,9 @@ public class TrendRepoIndexService {
         }
         try {
             syncPublishedReport(published);
+            if (annualService != null) {
+                annualService.evictHotCache();
+            }
             return true;
         } catch (BadSqlGrammarException unmigrated) {
             // 005 派生双表尚未迁移时静默降级，绝不影响既有日报与 7 日风向主流程。

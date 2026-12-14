@@ -5,6 +5,7 @@ import com.polyethene.polyhouse.common.constant.UserRoleEnum;
 import com.polyethene.polyhouse.common.exception.BusinessException;
 import com.polyethene.polyhouse.model.entity.TrendCollection;
 import com.polyethene.polyhouse.service.TrendJobRunner;
+import com.polyethene.polyhouse.service.TrendAnnualService;
 import com.polyethene.polyhouse.service.TrendArchiveService;
 import com.polyethene.polyhouse.service.TrendBriefingService;
 import com.polyethene.polyhouse.service.TrendPeriodBoardService;
@@ -46,6 +47,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
     @Autowired private TrendReportService reportService;
     @Autowired private TrendBriefingService briefingService;
     @Autowired private TrendPeriodBoardService periodBoardService;
+    @Autowired private TrendAnnualService annualService;
     @MockBean private GithubTrendClient source;
     @MockBean private DeepSeekGateway gateway;
     private final AtomicInteger collected = new AtomicInteger();
@@ -90,6 +92,7 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
         reportService.evictHotCache();
         briefingService.evictHotCache();
         periodBoardService.evictHotCache();
+        annualService.evictHotCache();
     }
 
     @AfterAll void dropRandomDatabase() throws Exception {
@@ -363,6 +366,21 @@ class TrendHttpAcceptanceTest extends TrendHttpAcceptanceSupport {
             var badRss = call("GET", "/api/trend/rss.xml?cat=HACKED", null, null);
             assertThat(badRss.statusCode()).isEqualTo(400);
             assertThat(badRss.headers().firstValue("Cache-Control")).contains("no-store");
+
+            // 验证自有「年度风向（年榜）」基于 005 派生轻表零费用聚合：READY + 300s 公共缓存 + 常青/黑马榜，非法年份返 400 + no-store。
+            var annualResp = call("GET", "/api/trend/annual?year=2026", null, null);
+            assertThat(annualResp.statusCode()).isEqualTo(200);
+            assertThat(annualResp.headers().firstValue("Cache-Control")).contains("max-age=300, public");
+            var annualBody = data(annualResp);
+            assertThat(annualBody.path("status").asText()).isEqualTo("READY");
+            assertThat(annualBody.path("year").asInt()).isEqualTo(2026);
+            assertThat(annualBody.path("effectiveDays").asInt()).isEqualTo(2);
+            assertThat(annualBody.path("uniqueRepoCount").asInt()).isEqualTo(2);
+            assertThat(annualBody.path("evergreenRepos").get(0).path("fullName").asText()).isEqualTo("acme/rising-cli");
+
+            var badAnnualYear = call("GET", "/api/trend/annual?year=1999", null, null);
+            assertThat(badAnnualYear.statusCode()).isEqualTo(400);
+            assertThat(badAnnualYear.headers().firstValue("Cache-Control")).contains("no-store");
         } finally {
             if (migrated) {
                 jdbc.execute("DROP TABLE IF EXISTS tool_trend_repo_appearance");

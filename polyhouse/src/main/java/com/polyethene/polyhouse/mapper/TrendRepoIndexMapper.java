@@ -314,4 +314,16 @@ public interface TrendRepoIndexMapper {
         """)
     @Options(timeout = 5)
     List<TrendRepoCatalogRecord> findCatalogByFullNames(@Param("fullNames") List<String> fullNames);
+
+    /**
+     * 倒序查询 005 流水表中拥有至少一个有效更新日（UPDATED）的自然年份列表，供年度风向年份切换器使用。
+     */
+    @Select("""
+        SELECT DISTINCT YEAR(period_date) AS year_num
+        FROM tool_trend_repo_appearance
+        WHERE board_status = 'UPDATED'
+        ORDER BY year_num DESC
+        """)
+    @Options(timeout = 3)
+    List<Integer> findAvailableYears();
 }

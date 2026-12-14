@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { ElIcon } from 'element-plus'
 import { StarFilled, TopRight } from '@element-plus/icons-vue'
 import type {
   TrendBriefing,
   TrendWindowAppearancePoint,
   TrendWindowCategoryStat,
+  TrendWindowCycle,
   TrendWindowDailyPulse,
   TrendWindowDays,
   TrendWindowRecurringRepo,
@@ -28,6 +29,8 @@ import {
   trendWowDeltaBadge,
 } from './presentation'
 
+const TrendAnnualPanel = defineAsyncComponent(() => import('./TrendAnnualPanel.vue'))
+
 interface Props {
   /** 7/30 日确定性统计数据，加载中或失败时为 null。 */
   stats: TrendWindowStats | null
@@ -35,6 +38,10 @@ interface Props {
   briefing?: TrendBriefing | null
   /** 当前观察周期天数（7 或 30），缺省默认 7。 */
   windowDays?: TrendWindowDays
+  /** 是否处于「年度风向（年榜）」模式。 */
+  annualMode?: boolean
+  /** 年度风向当前选中年份；缺省由服务端返回最新有效年份。 */
+  annualYear?: number | null
   /** 正在请求风向统计。 */
   loading: boolean
   /** 加载失败提示。 */
@@ -46,6 +53,9 @@ interface Props {
 interface Emits {
   retry: []
   updateWindowDays: [days: TrendWindowDays]
+  updateCycle: [cycle: TrendWindowCycle]
+  updateAnnualYear: [year: number]
+  loadedAnnualYear: [year: number]
   openProject: [event: MouseEvent, fullName: string, targetDate?: string]
   openDate: [date: string]
 }
@@ -101,7 +111,16 @@ const activeWindowDays = computed<TrendWindowDays>(() =>
     ? 30
     : 7,
 )
-const isMonthWindow = computed(() => activeWindowDays.value === 30)
+const isAnnualMode = computed(() => Boolean(props.annualMode))
+const isMonthWindow = computed(() => !isAnnualMode.value && activeWindowDays.value === 30)
+const isWeekWindow = computed(() => !isAnnualMode.value && activeWindowDays.value === 7)
+
+function selectCycle(cycle: TrendWindowCycle): void {
+  emit('updateCycle', cycle)
+  if (cycle === 7 || cycle === 30) {
+    emit('updateWindowDays', cycle)
+  }
+}
 const isCompactPulse = computed(() => (props.stats?.dailyPulse.length ?? 0) > 10)
 
 const hasMoreRecurring = computed(
@@ -402,11 +421,14 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
 </script>
 
 <template>
-  <section class="window-view" :aria-label="isMonthWindow ? '近 30 日风向观察' : '七日风向观察'">
+  <section
+    class="window-view"
+    :aria-label="isAnnualMode ? '年度风向与年榜' : isMonthWindow ? '近 30 日风向观察' : '七日风向观察'"
+  >
     <header class="window-head">
       <div class="head-title">
-        <h2>{{ isMonthWindow ? '近 30 日风向观察' : '七日风向观察' }}</h2>
-        <span v-if="stats" class="status-tag" :class="stats.sampleStatus.toLowerCase()">
+        <h2>{{ isAnnualMode ? '年度风向与年榜' : isMonthWindow ? '近 30 日风向观察' : '七日风向观察' }}</h2>
+        <span v-if="!isAnnualMode && stats" class="status-tag" :class="stats.sampleStatus.toLowerCase()">
           {{ windowCoverageLabel }}
         </span>
       </div>
@@ -415,9 +437,9 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
           <button
             type="button"
             class="cycle-btn"
-            :class="{ active: !isMonthWindow }"
-            :aria-pressed="!isMonthWindow"
-            @click="emit('updateWindowDays', 7)"
+            :class="{ active: isWeekWindow }"
+            :aria-pressed="isWeekWindow"
+            @click="selectCycle(7)"
           >
             近 7 日
           </button>
@@ -426,18 +448,35 @@ function buildTrajectoryCells(repo: TrendWindowRecurringRepo): TrajectoryCell[] 
             class="cycle-btn"
             :class="{ active: isMonthWindow }"
             :aria-pressed="isMonthWindow"
-            @click="emit('updateWindowDays', 30)"
+            @click="selectCycle(30)"
           >
             近 30 日
           </button>
+          <button
+            type="button"
+            class="cycle-btn"
+            :class="{ active: isAnnualMode }"
+            :aria-pressed="isAnnualMode"
+            @click="selectCycle('annual')"
+          >
+            年度
+          </button>
         </div>
-        <time v-if="stats" class="window-range"
+        <time v-if="!isAnnualMode && stats" class="window-range"
           >{{ stats.windowStart }} ～ {{ stats.windowEnd }}</time
         >
       </div>
     </header>
 
-    <div v-if="loading && !stats" class="window-skeleton" role="status" aria-busy="true">
+    <TrendAnnualPanel
+      v-if="isAnnualMode"
+      :year="annualYear ?? null"
+      :resolve-detail-href="resolveDetailHref"
+      @update-year="(y) => emit('updateAnnualYear', y)"
+      @loaded-year="(y) => emit('loadedAnnualYear', y)"
+      @open-project="(event, name, targetDate) => emit('openProject', event, name, targetDate)"
+    />
+    <div v-else-if="loading && !stats" class="window-skeleton" role="status" aria-busy="true">
       <p class="skeleton-sr">正在汇总{{ isMonthWindow ? '近 30 日' : '七日' }}风向统计…</p>
       <div class="kpi-strip" aria-hidden="true">
         <div v-for="idx in skeletonKpis" :key="idx" class="sk-card">
